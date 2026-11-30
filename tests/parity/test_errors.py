@@ -15,6 +15,9 @@ CASES = [
     ("counter subscription without name", "GET", "/subscribe/counter", None, None, 400, "BAD_REQUEST"),
     ("failure switch neither true nor false", "POST", "/audit/failing", {"on": "maybe"}, None, 400, "BAD_REQUEST"),
     ("audit note with a blank key", "POST", "/audit/notes", None, {"key": " ", "text": "x"}, 400, "BAD_REQUEST"),
+    ("audit note with a number as key", "POST", "/audit/notes", None, {"key": 5, "text": "x"}, 400, "BAD_REQUEST"),
+    ("audit note with a number as text", "POST", "/audit/notes", None, {"key": "k", "text": 5}, 400, "BAD_REQUEST"),
+    ("audit note with null as text", "POST", "/audit/notes", None, {"key": "k", "text": None}, 400, "BAD_REQUEST"),
     ("dead letters of an unknown processor", "GET", "/audit/dead-letters", {"processor": "nope"}, None, 400, "BAD_REQUEST"),
     ("unknown path", "GET", "/no/such/path", None, None, 404, "NOT_FOUND"),
 ]

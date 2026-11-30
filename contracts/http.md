@@ -10,6 +10,10 @@ shown in the path as its default, except `value` (`/ring/query`, `/toy/query`) a
 which are required, and the filters marked optional. A JSON example is given for every request body and every answer;
 the values in them are examples.
 
+A body field has the JSON type its endpoint names. A string field given as a number, boolean, object, array or `null`,
+and a number field given as a string or with a fraction, is a 400 `BAD_REQUEST`; no service converts one type into
+another.
+
 Each service has a **neighbour**, the next one in the ring: `example-a` → `example-b` → `example-c` → `example-d` →
 `example-a`.
 
@@ -32,7 +36,7 @@ Every error answer has this body, except `POST /printer/webhook` (its answers ha
 
 | Status | `error` | When |
 |---|---|---|
-| 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON or whose `value` is not a string |
+| 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON, or a body field of another JSON type than its endpoint names (`value` not a string, `key` given as a number, a number given as a string or with a fraction) |
 | 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome, an order, payment or shipment the instance does not know) |
 
 and, when a request through the hub fails, the name of the hub's error code (`ErrorCode` of the hub protocol), or

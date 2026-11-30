@@ -15,10 +15,8 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.JsonNode
 import java.time.Instant
-
-/** Body of `POST /audit/notes`. */
-data class AuditRequest(val key: String, val text: String)
 
 /** One dead letter: what it is, why it is parked and what it waits behind. */
 data class LetterView(
@@ -48,10 +46,8 @@ class AuditController(
 ) {
     @PostMapping("/audit/notes")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    fun publish(@RequestBody request: AuditRequest): AuditNote {
-        requireRequest(request.key.isNotBlank()) { "key must not be blank" }
-        return notes.publish(request.key, request.text)
-    }
+    fun publish(@RequestBody body: JsonNode): AuditNote =
+        notes.publish(textField(body, "key"), textField(body, "text", blankAllowed = true))
 
     @PostMapping("/audit/failing")
     fun failing(@RequestParam(required = false) on: String?): Map<String, Boolean> {
