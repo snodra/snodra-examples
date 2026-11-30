@@ -203,11 +203,21 @@ func (s *server) publishNote(r *http.Request) (int, any, error) {
 	if request.Text == nil {
 		return 0, nil, badRequest("text is required")
 	}
-	note := AuditNote{Key: *request.Key, Text: *request.Text, At: now()}
-	if err := snodra.Publish(r.Context(), s.app, note, snodra.Key(note.Key)); err != nil {
+	note, err := s.publishAuditNote(r.Context(), *request.Key, *request.Text)
+	if err != nil {
 		return 0, nil, err
 	}
 	return http.StatusAccepted, note, nil
+}
+
+// publishAuditNote publishes an examples.AuditNote with `at` now, keyed by key: POST /audit/notes, and the built-in
+// schedule.
+func (s *server) publishAuditNote(ctx context.Context, key, text string) (AuditNote, error) {
+	note := AuditNote{Key: key, Text: text, At: now()}
+	if err := snodra.Publish(ctx, s.app, note, snodra.Key(note.Key)); err != nil {
+		return AuditNote{}, err
+	}
+	return note, nil
 }
 
 // setFailing is POST /audit/failing?on=true|false; anything else is a 400 and leaves the switch as it was.

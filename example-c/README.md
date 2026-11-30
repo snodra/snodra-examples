@@ -15,6 +15,9 @@ sandbox.
   five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-d`**: `/ring/command` and `/ring/query` send `examples.FlipCoin` and
   `examples.CountFlips` to it by wire name. While no `example-d` runs they answer the hub's `NO_HANDLER` (503).
+- **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
+  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
+  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the roll counts, the counters, the events seen, the audit lists) except what the library keeps
 in its PostgreSQL database `example_c` (the outbox, the processed events, the dead letters, the processor control); the
@@ -50,6 +53,7 @@ All sources are in this directory, each with its `_test.go`.
 | The toy events seen by the `default` processor; `/events/seen` | `events.go` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.go` |
 | The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.go` |
+| The built-in schedule and `GET /schedule` | `schedule.go` |
 | HTTP: the router, `/info`, the parameters, the error answers | `http.go` |
 | Metrics over OTLP | `telemetry.go` |
 | Image (built with the repository root as context; refuses copies of the schemas that drifted) | `Dockerfile` |
@@ -87,6 +91,7 @@ go run .
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_SQL_URL` | `postgres://examples:examples@localhost:5432/example_c` | PostgreSQL, the message store |
 | `EXAMPLES_NEIGHBOUR` | `example-d` | the ring neighbour |
+| `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |
@@ -98,6 +103,6 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 
 `go test -race ./...` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the
 outbox), the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the
-ring's by-name messages, the events seen, the error answers and parameters, the settings, and the schema overrides
-against `contracts/schemas/`. `go vet ./...` and `gofmt -l .` keep it tidy. The behaviour shared with the other
-services is tested over HTTP by the suite in [tests/](../tests/).
+ring's by-name messages, the events seen, the error answers and parameters, the settings and the schedule's, and the
+schema overrides against `contracts/schemas/`. `go vet ./...` and `gofmt -l .` keep it tidy. The behaviour shared with
+the other services, the schedule's rounds included, is tested over HTTP by the suite in [tests/](../tests/).

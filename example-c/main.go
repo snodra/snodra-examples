@@ -1,8 +1,8 @@
 // example-c, the Go example service of the Snodra examples, on the library github.com/snodra/snodra-messaging-go:
 // the dice toy (dice.go), its share of the shared queries (shared.go), the toy events it sees (events.go) and the
-// audit (audit.go, deadletters.go), with the HTTP API every example service serves (http.go, ring.go). Kafka is its
-// event store; PostgreSQL, through the SQL store add-on, its message store (the outbox, the processed events, the
-// dead letters and the processor control).
+// audit (audit.go, deadletters.go), with the HTTP API every example service serves (http.go, ring.go) and the built-in
+// schedule that calls it (schedule.go). Kafka is its event store; PostgreSQL, through the SQL store add-on, its
+// message store (the outbox, the processed events, the dead letters and the processor control).
 package main
 
 import (
@@ -36,9 +36,15 @@ func main() {
 		}
 		return
 	}
+	// The schedule's settings first: a wrong value stops the service with one line, `<VARIABLE>: <what is wrong>`.
+	schedule, err := scheduleSettingsFromEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
+	if err := run(ctx, schedule); err != nil {
 		slog.Error("example-c stopped", "error", err)
 		os.Exit(1)
 	}
@@ -58,7 +64,7 @@ func healthCheck(base string) error {
 	return nil
 }
 
-func run(ctx context.Context) error {
+func run(ctx context.Context, schedule ScheduleSettings) error {
 	settings, err := settingsFromEnv()
 	if err != nil {
 		return err
@@ -106,6 +112,7 @@ func run(ctx context.Context) error {
 		seen:     newEventsSeen(),
 		audit:    newAudit(),
 		letters:  newHubControl(settings.HubHTTPURLs, settings.HubTokenFile, settings.Service),
+		schedule: newSchedule(schedule),
 	}
 	if err := errors.Join(
 		registerDice(app, s.dice),
@@ -136,6 +143,15 @@ func run(ctx context.Context) error {
 		}
 	}()
 
+	// The built-in schedule: it waits for the hub's confirmation of the registration itself.
+	scheduling, stopSchedule := context.WithCancel(ctx)
+	defer stopSchedule()
+	scheduled := make(chan struct{})
+	go func() {
+		defer close(scheduled)
+		s.runSchedule(scheduling)
+	}()
+
 	var failure error
 	select {
 	case <-ctx.Done():
@@ -143,6 +159,9 @@ func run(ctx context.Context) error {
 		failure = fmt.Errorf("the HTTP server: %w", err)
 	}
 	slog.Info("shutting down")
+	// Before the app shuts down: the round in flight ends with its context, nothing is logged for it.
+	stopSchedule()
+	<-scheduled
 	stopping, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(stopping)

@@ -205,22 +205,27 @@ func (s *server) scatterInventory(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	return answer(s.scatter(r.Context(), item, maxResults))
+}
+
+// scatter sends examples.Inventory for item as a scatter-gather: GET /scatter/inventory, and the built-in schedule.
+func (s *server) scatter(ctx context.Context, item string, maxResults int64) (InventoryGather, error) {
 	options := []snodra.SendOption{snodra.Timeout(gatherDeadline)}
 	if maxResults > 0 {
 		options = append(options, snodra.MaxResults(clampUint32(maxResults)))
 	}
-	gathered, err := snodra.Gather[InventoryLevel](r.Context(), s.app, Inventory{Item: item}, options...)
+	gathered, err := snodra.Gather[InventoryLevel](ctx, s.app, Inventory{Item: item}, options...)
 	if err != nil {
-		return 0, nil, err
+		return InventoryGather{}, err
 	}
 	if gathered.Targets == 0 {
-		return 0, nil, &snodra.Error{Code: snodra.CodeNoHandler, Message: "no instance serves examples.Inventory"}
+		return InventoryGather{}, &snodra.Error{Code: snodra.CodeNoHandler, Message: "no instance serves examples.Inventory"}
 	}
-	answer := InventoryGather{Parts: []InventoryPart{}, Failed: gathered.Failed, TimedOut: gathered.TimedOut}
+	result := InventoryGather{Parts: []InventoryPart{}, Failed: gathered.Failed, TimedOut: gathered.TimedOut}
 	for _, part := range gathered.Parts {
-		answer.Parts = append(answer.Parts, partView(part))
+		result.Parts = append(result.Parts, partView(part))
 	}
-	return http.StatusOK, answer, nil
+	return result, nil
 }
 
 // RowsResult is GET /stream/rows's answer: the rows in arrival order, their number, and the service of the first row.
@@ -255,18 +260,30 @@ func (s *server) streamRows(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	options := []snodra.SendOption{snodra.Timeout(streamIdleTimeout), snodra.InitialCredit(clampUint32(credit))}
-	if maxResults > 0 {
-		options = append(options, snodra.MaxResults(clampUint32(maxResults)))
+	return answer(s.collectRows(r.Context(), RowsRequest{
+		Count: count, Credit: credit, MaxResults: maxResults, Take: take, FailAt: failAt,
+	}))
+}
+
+// RowsRequest is what GET /stream/rows asks for (its parameters, read).
+type RowsRequest struct {
+	Count, Credit, MaxResults, Take, FailAt int64
+}
+
+// collectRows streams examples.Rows from one instance and collects it: GET /stream/rows, and the built-in schedule.
+func (s *server) collectRows(ctx context.Context, q RowsRequest) (RowsResult, error) {
+	options := []snodra.SendOption{snodra.Timeout(streamIdleTimeout), snodra.InitialCredit(clampUint32(q.Credit))}
+	if q.MaxResults > 0 {
+		options = append(options, snodra.MaxResults(clampUint32(q.MaxResults)))
 	}
 	rows := []Row{}
 	// Breaking out of the loop (take) cancels the stream at the hub, which cancels the handler.
-	for row, err := range snodra.Stream[Row](r.Context(), s.app, Rows{Count: count, FailAt: failAt}, options...) {
+	for row, err := range snodra.Stream[Row](ctx, s.app, Rows{Count: q.Count, FailAt: q.FailAt}, options...) {
 		if err != nil {
-			return 0, nil, err
+			return RowsResult{}, err
 		}
 		rows = append(rows, row)
-		if take > 0 && int64(len(rows)) >= take {
+		if q.Take > 0 && int64(len(rows)) >= q.Take {
 			break
 		}
 	}
@@ -274,7 +291,7 @@ func (s *server) streamRows(r *http.Request) (int, any, error) {
 	if len(rows) > 0 {
 		result.Service = &rows[0].Service
 	}
-	return http.StatusOK, result, nil
+	return result, nil
 }
 
 // CounterWatch is GET /subscribe/counter's answer.
@@ -306,19 +323,26 @@ func (s *server) subscribeCounter(r *http.Request) (int, any, error) {
 	}
 	timeout := time.Duration(min(timeoutMs, int64(24*time.Hour/time.Millisecond))) * time.Millisecond
 
-	ctx, cancel := context.WithCancel(r.Context())
+	return answer(s.watchCounter(r.Context(), name, wanted, timeout, func() {}))
+}
+
+// watchCounter subscribes to the counter name, calls opened once the initial result is in (the subscription is open),
+// collects up to wanted updates within timeout, and closes the subscription in every case: GET /subscribe/counter,
+// and the built-in schedule.
+func (s *server) watchCounter(ctx context.Context, name string, wanted int64, timeout time.Duration,
+	opened func()) (CounterWatch, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sub, err := snodra.Subscribe[Counter, CounterChanged](ctx, s.app, WatchCounter{Name: name}, snodra.Timeout(timeout))
 	if err != nil {
-		return 0, nil, err
+		return CounterWatch{}, err
 	}
+	opened()
 	updates, failure := collectUpdates(sub, int(min(wanted, 1<<20)), timeout)
 	if failure != nil {
-		return 0, nil, failure
+		return CounterWatch{}, failure
 	}
-	return http.StatusOK, CounterWatch{
-		Initial: sub.Initial, Updates: updates, Complete: int64(len(updates)) == wanted,
-	}, nil
+	return CounterWatch{Initial: sub.Initial, Updates: updates, Complete: int64(len(updates)) == wanted}, nil
 }
 
 // collectUpdates reads up to wanted updates of sub within timeout and closes sub. failure is the error the

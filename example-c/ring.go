@@ -10,6 +10,7 @@ package main
 // schema to agree on.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -89,12 +90,7 @@ func (s *server) ringCommand(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	toy := s.neighbour()
-	reply, err := snodra.Send[json.RawMessage](r.Context(), s.app, toy.command(value))
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusOK, ToyAnswer{Target: toy.Owner, Type: toy.Command, Reply: reply}, nil
+	return answer(s.callRingCommand(r.Context(), value))
 }
 
 func (s *server) ringQuery(r *http.Request) (int, any, error) {
@@ -106,12 +102,7 @@ func (s *server) ringQuery(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	toy := s.neighbour()
-	reply, err := snodra.Query[json.RawMessage](r.Context(), s.app, toy.query(value))
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusOK, ToyAnswer{Target: toy.Owner, Type: toy.Query, Reply: reply}, nil
+	return answer(s.callRingQuery(r.Context(), value))
 }
 
 func (s *server) toyCommand(r *http.Request) (int, any, error) {
@@ -123,15 +114,7 @@ func (s *server) toyCommand(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	roll, err := snodra.Send[Roll](r.Context(), s.app, RollDice{Player: value})
-	if err != nil {
-		return 0, nil, err
-	}
-	reply, err := json.Marshal(roll)
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusOK, ToyAnswer{Target: s.settings.Service, Type: RollDice{}.MessageType(), Reply: reply}, nil
+	return answer(s.callToyCommand(r.Context(), value))
 }
 
 func (s *server) toyQuery(r *http.Request) (int, any, error) {
@@ -143,13 +126,52 @@ func (s *server) toyQuery(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	count, err := snodra.Query[RollCount](r.Context(), s.app, CountRolls{Player: value})
+	return answer(s.callToyQuery(r.Context(), value))
+}
+
+// callRingCommand sends the neighbour's toy command for value through the hub: POST /ring/command, and the built-in
+// schedule.
+func (s *server) callRingCommand(ctx context.Context, value string) (ToyAnswer, error) {
+	toy := s.neighbour()
+	reply, err := snodra.Send[json.RawMessage](ctx, s.app, toy.command(value))
 	if err != nil {
-		return 0, nil, err
+		return ToyAnswer{}, err
+	}
+	return ToyAnswer{Target: toy.Owner, Type: toy.Command, Reply: reply}, nil
+}
+
+// callRingQuery sends the neighbour's toy query for value through the hub: GET /ring/query, and the built-in schedule.
+func (s *server) callRingQuery(ctx context.Context, value string) (ToyAnswer, error) {
+	toy := s.neighbour()
+	reply, err := snodra.Query[json.RawMessage](ctx, s.app, toy.query(value))
+	if err != nil {
+		return ToyAnswer{}, err
+	}
+	return ToyAnswer{Target: toy.Owner, Type: toy.Query, Reply: reply}, nil
+}
+
+// callToyCommand sends this service's own RollDice for value: POST /toy/command, and the built-in schedule.
+func (s *server) callToyCommand(ctx context.Context, value string) (ToyAnswer, error) {
+	roll, err := snodra.Send[Roll](ctx, s.app, RollDice{Player: value})
+	if err != nil {
+		return ToyAnswer{}, err
+	}
+	reply, err := json.Marshal(roll)
+	if err != nil {
+		return ToyAnswer{}, err
+	}
+	return ToyAnswer{Target: s.settings.Service, Type: RollDice{}.MessageType(), Reply: reply}, nil
+}
+
+// callToyQuery sends this service's own CountRolls for value: GET /toy/query, and the built-in schedule.
+func (s *server) callToyQuery(ctx context.Context, value string) (ToyAnswer, error) {
+	count, err := snodra.Query[RollCount](ctx, s.app, CountRolls{Player: value})
+	if err != nil {
+		return ToyAnswer{}, err
 	}
 	reply, err := json.Marshal(count)
 	if err != nil {
-		return 0, nil, err
+		return ToyAnswer{}, err
 	}
-	return http.StatusOK, ToyAnswer{Target: s.settings.Service, Type: CountRolls{}.MessageType(), Reply: reply}, nil
+	return ToyAnswer{Target: s.settings.Service, Type: CountRolls{}.MessageType(), Reply: reply}, nil
 }

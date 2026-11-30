@@ -31,12 +31,14 @@ type server struct {
 	seen     *EventsSeen
 	audit    *Audit
 	letters  *hubControl
+	schedule *Schedule
 }
 
 // newRouter is every route of the service; anything else is a 404 NOT_FOUND.
 func newRouter(s *server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /info", endpoint(s.info))
+	s.scheduleRoutes(mux)
 	s.ringRoutes(mux)
 	s.eventRoutes(mux)
 	s.sharedRoutes(mux)
@@ -83,6 +85,14 @@ func (s *server) info(*http.Request) (int, any, error) {
 		Neighbour:      s.settings.Neighbour,
 		Rejection:      rejection,
 	}, nil
+}
+
+// answer is a route's 200 with body, or its error.
+func answer[T any](body T, err error) (int, any, error) {
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, body, nil
 }
 
 // endpoint is a route: its status and its JSON body (none when nil), or an error answered as an error body.
