@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.Inventory.Response",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "item": {
+      "type": "string"
+    },
+    "count": {
+      "type": "integer"
+    },
+    "answered": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "answered",
+    "count",
+    "instance",
+    "item",
+    "service"
+  ]
+}

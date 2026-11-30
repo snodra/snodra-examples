@@ -1,0 +1,173 @@
+"""The HTTP side (contracts/http.md): what every route shares, the FastAPI app, GET /info, the parameters and the error
+answers.
+
+Every error answer is ``{"error", "message"}``: ``BAD_REQUEST`` (400) and ``NOT_FOUND`` (404) are the service's own;
+a request through the hub that fails answers the hub's error code name with its status, ``UNAVAILABLE`` (503) when no
+hub took it (:func:`to_api_error`). The routes read their parameters and bodies themselves (:class:`Params`,
+:func:`body_value`), so a refused one is always the contract's 400 and never FastAPI's own 422.
+"""
+
+import json
+import logging
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import snodra
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.datastructures import QueryParams
+from starlette.exceptions import HTTPException
+
+log = logging.getLogger("example_d.http")
+
+
+class ApiError(Exception):
+    """An error answer: its status, its error code and its message (for people)."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.status = status
+        self.code = code
+        self.message = message
+
+    @classmethod
+    def bad_request(cls, message: str) -> "ApiError":
+        return cls(400, "BAD_REQUEST", message)
+
+    @classmethod
+    def not_found(cls, message: str) -> "ApiError":
+        return cls(404, "NOT_FOUND", message)
+
+    @classmethod
+    def unavailable(cls, message: str) -> "ApiError":
+        return cls(503, "UNAVAILABLE", message)
+
+
+STATUS = {
+    snodra.ErrorCode.NO_HANDLER: 503,
+    snodra.ErrorCode.TIMEOUT: 504,
+    snodra.ErrorCode.HANDLER_DISCONNECTED: 503,
+    snodra.ErrorCode.HANDLER_ERROR: 502,
+    snodra.ErrorCode.UNAUTHENTICATED: 502,
+    snodra.ErrorCode.INVALID_REQUEST: 502,
+    snodra.ErrorCode.PERMISSION_DENIED: 403,
+    snodra.ErrorCode.RESOURCE_EXHAUSTED: 503,
+    snodra.ErrorCode.CANCELLED: 502,
+}
+"""The status of each hub error code (contracts/http.md, "Errors")."""
+
+
+def to_api_error(error: BaseException) -> ApiError:
+    """How ``error`` is answered. The service's own errors keep theirs. A failed request through the hub answers the
+    code of the hub's or the handler's :class:`snodra.HubError`; :class:`snodra.NeverSent` (written to no hub) and
+    :class:`snodra.OutcomeUnknown` (its hub stream was lost) are the service's own ``UNAVAILABLE``; a deadline of the
+    service's own that passed is ``TIMEOUT``; anything else has no code."""
+    if isinstance(error, ApiError):
+        return error
+    message = str(error) or type(error).__name__
+    if isinstance(error, snodra.HubError):
+        code = snodra.ErrorCode(error.code)
+        return ApiError(STATUS.get(code, 502), code.name, error.message)
+    if isinstance(error, snodra.NeverSent | snodra.OutcomeUnknown):
+        return ApiError.unavailable(message)
+    if isinstance(error, TimeoutError):
+        return ApiError(504, "TIMEOUT", message)
+    return ApiError(502, "ERROR_CODE_UNSPECIFIED", message)
+
+
+def answer(error: ApiError) -> JSONResponse:
+    if error.status >= 500:
+        log.warning("request failed: %s %s", error.code, error.message)
+    return JSONResponse({"error": error.code, "message": error.message}, status_code=error.status)
+
+
+class Params:
+    """A request's query parameters."""
+
+    def __init__(self, query: QueryParams) -> None:
+        self._query = query
+
+    def get(self, name: str) -> str | None:
+        """The value of ``name``, ``None`` when it is absent or empty."""
+        return self._query.get(name) or None
+
+    def text(self, name: str, fallback: str | None) -> str:
+        """``name`` as a string that is not blank; ``fallback`` when it is absent (``None``: it is required)."""
+        value = self._query.get(name)
+        if value is None:
+            if fallback is None:
+                raise ApiError.bad_request(f"{name} is required")
+            return fallback
+        if not value.strip():
+            raise ApiError.bad_request(f"{name} must not be blank")
+        return value
+
+    def integer(self, name: str, fallback: int, minimum: int) -> int:
+        """``name`` as an integer of at least ``minimum``; ``fallback`` when it is absent."""
+        value = self._query.get(name)
+        if value is None:
+            return fallback
+        try:
+            number = int(value.strip(), 10)
+        except ValueError:
+            raise ApiError.bad_request(f"{name} must be a number") from None
+        if number < minimum:
+            raise ApiError.bad_request(f"{name} must be at least {minimum}")
+        return number
+
+
+def params(request: Request) -> Params:
+    return Params(request.query_params)
+
+
+def json_object(body: bytes, what: str) -> dict[str, Any]:
+    """The request body as a JSON object; anything else is a 400."""
+    try:
+        value = json.loads(body)
+    except ValueError as e:
+        raise ApiError.bad_request(f"the body is not {what}: {e}") from None
+    if not isinstance(value, dict):
+        raise ApiError.bad_request(f"the body is not {what}: a JSON object is wanted")
+    return value
+
+
+def body_value(body: bytes) -> str:
+    """The value of a request body ``{"value": "..."}``: a JSON string that is not blank."""
+    value = json_object(body, "a JSON object").get("value")
+    if not isinstance(value, str):
+        raise ApiError.bad_request("value must be a JSON string")
+    if not value.strip():
+        raise ApiError.bad_request("value must not be blank")
+    return value
+
+
+def build_http(info: Callable[[], dict[str, Any]], routers: Iterable[APIRouter]) -> FastAPI:
+    """The HTTP app: ``GET /info`` answers ``info()``, then every router; an error raised by a route is answered as an
+    error body, and anything else (an unknown path) as ``NOT_FOUND``."""
+    http = FastAPI(title="example-d", openapi_url=None, docs_url=None, redoc_url=None)
+
+    @http.get("/info")
+    async def get_info() -> JSONResponse:
+        return JSONResponse(info())
+
+    for router in routers:
+        http.include_router(router)
+
+    @http.exception_handler(ApiError)
+    async def api_error(_: Request, error: ApiError) -> JSONResponse:
+        return answer(error)
+
+    @http.exception_handler(HTTPException)
+    async def http_error(_: Request, error: HTTPException) -> JSONResponse:
+        code = "NOT_FOUND" if error.status_code == 404 else "BAD_REQUEST"
+        return JSONResponse({"error": code, "message": str(error.detail)}, status_code=error.status_code)
+
+    # A failed request through the hub, and a deadline of the service's own. Anything else is a bug: Starlette answers
+    # it with this handler too and logs it.
+    for failure in (snodra.SnodraError, TimeoutError, Exception):
+
+        @http.exception_handler(failure)
+        async def request_failed(_: Request, error: Exception) -> JSONResponse:
+            return answer(to_api_error(error))
+
+    return http

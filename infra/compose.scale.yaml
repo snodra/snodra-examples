@@ -16,3 +16,5 @@ services:
     ports: !override ["8080"]
   example-c:
     ports: !override ["8080"]
+  example-d:
+    ports: !override ["8080"]

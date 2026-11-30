@@ -1,0 +1,44 @@
+[project]
+name = "example-d"
+version = "0.0.0"
+description = "example-d, the Python example service of the Snodra examples; not published."
+requires-python = ">=3.13,<3.14"
+license = "Apache-2.0"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "snodra-messaging~=0.12.3",
+    "snodra-messaging-kafka~=0.12.3",
+    "snodra-messaging-mongo~=0.12.3",
+    "snodra-messaging-observability~=0.12.3",
+    "fastapi",
+    "uvicorn",
+    "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.45.2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.2",
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling>=1.33,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/example_d"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF"]
