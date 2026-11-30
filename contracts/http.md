@@ -806,7 +806,7 @@ deadline of 3 seconds for the whole gather; it ends when every target answered, 
 `orderId` is a 400. The answer is exactly as `/scatter/inventory`'s, **200** `{"parts", "failed", "timedOut"}`, each
 part's `result` an `OrderFactsAnswer` exactly as the handler wrote it
 ([messages.md, examples.OrderFacts](messages.md#examplesorderfacts)); a gather with no target at all is a 503
-`NO_HANDLER`.
+`NO_HANDLER`. The example shows two of the four parts:
 
 ```json
 {

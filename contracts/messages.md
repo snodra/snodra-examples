@@ -530,7 +530,7 @@ reads "done". The shared query `examples.OrderFacts` asks every instance what it
 
 **The story's state is per instance and in memory**, like the counts: orders, stock levels, reservations, payments,
 shipments and the facts of `examples.OrderFacts` are lost on restart. The sagas send every command of an order with
-the order's `orderId` as routing key. With several instances of a service, an order's state may sit on another
+the order's `orderId` as routing key; the restock saga's commands, which belong to no order, carry the `sku`. With several instances of a service, an order's state may sit on another
 instance than the one a query or a command reaches; no test runs the story on more than one instance of a service.
 
 ## The story: values
@@ -552,6 +552,7 @@ Fixed constants, the same in every service (not settings):
 none); the payment of an order is `pay-<orderId>`, its shipment `ship-<orderId>` (`orders.Fulfilment` sends them so; the
 HTTP side makes them so when the request has none). `example-b` makes each `restockId` (a random UUID). A command
 repeated with an id already known changes nothing and publishes nothing; its section says what it answers.
+`stock.Restock` has no id: a repeat adds again ([stock.Restock](#stockrestock)).
 
 **Fields.** Every field of the story's types is a string, except:
 
@@ -571,7 +572,7 @@ repeated with an id already known changes nothing and publishes nothing; its sec
 |---|---|---|
 | an order (`Order.status`) | `PLACED`, `CONFIRMED`, `COMPLETED`, `CANCELLED` | `COMPLETED`, `CANCELLED` |
 | a reservation (example-b's view of an order) | `RESERVED`, `RELEASED`, `COMMITTED` | `RELEASED`, `COMMITTED` |
-| an SKU's restock (`StockLevel.restockStatus`) | `NONE`, `ORDERED`, `DELIVERED`, `FAILED` | |
+| an SKU's restock (`StockLevel.restockStatus`) | `NONE`, `ORDERED`, `DELIVERED`, `FAILED` | none: a later `stock.StockLow` makes it `ORDERED` again ([Failing a restock](#the-storys-sagas) says when a restock may set `FAILED`) |
 | a payment (`Payment.status`) | `PENDING`, `AUTHORIZED`, `DECLINED`, `CAPTURED`, `REFUNDED` | `DECLINED`, `REFUNDED` |
 | a shipment (`Shipment.status`) | `CREATED`, `DISPATCHED`, `DELIVERED`, `CANCELLED` | `DELIVERED`, `CANCELLED` |
 
@@ -777,22 +778,25 @@ Event published by `example-a` while handling `orders.CompleteOrder`, keyed by `
 ## Stock (example-b)
 
 `example-b` keeps, per SKU, a `level` (the units free to reserve), `reserved` (the units held by reservations that are
-`RESERVED`), `restockStatus` and `restockReason` (`""` unless `restockStatus` is `FAILED`); and per `orderId` one
+`RESERVED`), `restockStatus` and `restockReason` (`""` unless `restockStatus` is `FAILED`), and the `restockId` of its
+current restock (`""` until the first `stock.StockLow`; internal state, in no reply); and per `orderId` one
 reservation (its `sku`, `quantity`, status and the reply first given). An SKU the instance has not touched starts at
 `INITIAL_STOCK`, `reserved` 0, `restockStatus` `NONE`, `restockReason` `""`. An SKU is touched when a
 `stock.ReserveStock` (whether it succeeds or not) or a `stock.Restock` names it; `stock.GetStockLevel` alone does not
-touch it. `StockLevel{sku, level, reserved, restockStatus, restockReason}` is an SKU as `example-b` keeps it.
+touch it. `StockLevel{sku, level, reserved, restockStatus, restockReason}` is an SKU as `example-b` keeps it, without
+its `restockId`.
 
 A reservation moves `quantity` from `level` to `reserved`; a release moves it back; a commit (`orders.OrderCompleted`)
 takes it out of `reserved`, `level` unchanged; a restock adds to `level`.
 
 ### stock.ReserveStock
 
-Command owned by `example-b`. When `quantity` is above the SKU's `level`, the handler fails (out of stock): nothing is
-recorded and nothing is published. Otherwise the reservation of `orderId` is recorded as `RESERVED`, `level` drops and
-`reserved` grows by `quantity`, `stock.StockReserved` is published, and then, when the new `level` is `LOW_LEVEL` or
-less and `restockStatus` is not `ORDERED`, `restockStatus` becomes `ORDERED` (`restockReason` `""`) and
-`stock.StockLow` is published with a new `restockId`. Reply `StockReservation{orderId, sku, quantity, level}`, `level`
+Command owned by `example-b`. When `quantity` is above the SKU's `level`, the handler fails (out of stock): no
+reservation is recorded, the level does not change and nothing is published (the SKU is still touched). Otherwise the
+reservation of `orderId` is recorded as `RESERVED`, `level` drops and `reserved` grows by `quantity`,
+`stock.StockReserved` is published, and then, when the new `level` is `LOW_LEVEL` or less and `restockStatus` is not
+`ORDERED`, a new `restockId` is made and kept as the SKU's current one, `restockStatus` becomes `ORDERED`
+(`restockReason` `""`), and `stock.StockLow` is published with that `restockId`. Reply `StockReservation{orderId, sku, quantity, level}`, `level`
 the new one. An `orderId` that already has a reservation (whatever its status): the reply it was first given, nothing
 changed, nothing published.
 
@@ -823,7 +827,9 @@ reservation, or one `RELEASED` or `COMMITTED`) `released` is `false` and nothing
 
 Command owned by `example-b` (sent by the restock saga with `RESTOCK_QUANTITY`, or over HTTP): adds `quantity` to the
 SKU's `level`; when `restockStatus` was `ORDERED` it becomes `DELIVERED` (`restockReason` `""`); publishes
-`stock.StockRestocked`. Reply the SKU's `StockLevel` after the command. It has no id: every `stock.Restock` adds.
+`stock.StockRestocked`. Reply the SKU's `StockLevel` after the command. It has no id, on purpose: every
+`stock.Restock` adds, so a `stock.Restock` delivered twice adds twice and publishes twice. It is the one command of the
+story whose repeat changes state.
 
 ```json payload
 {"sku": "mug-blue", "quantity": 100}
@@ -909,7 +915,7 @@ the SKU's level after it.
 
 Event published by `example-b` while handling a `stock.ReserveStock` that left the level at `LOW_LEVEL` or less while
 no restock of the SKU was `ORDERED`, keyed by `sku`; `level` is the level after the reservation, `restockId` a new
-UUID. It starts `stock.Restocking`.
+UUID, kept as the SKU's current `restockId`. Every `stock.StockLow` starts a new instance of `stock.Restocking`.
 
 ```json payload
 {"sku": "mug-blue", "level": 18, "restockId": "2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "at": "2026-11-30T12:00:00.456Z"}
@@ -1390,16 +1396,29 @@ order's fields and three flags: *payment requested*, *shipment requested*, *canc
 Once *cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFailed` of an `orders.*` command changes
 nothing.
 
-**stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `sku` and by `jobId` =
-`restock-<restockId>`. The partner job is `{jobId, name: sku}`; the supplier answers on the service's webhook, on its
-partner topic, or when polled, as the banner saga's partner does.
+**stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `jobId` = `restock-<restockId>` only:
+every `stock.StockLow` starts a new instance, whatever other restock of the SKU is still live. The partner job is
+`{jobId, name: sku}`; the supplier answers on the service's webhook, on its partner topic, or when polled, as the
+banner saga's partner does. Every command it sends (`stock.OrderFromSupplier`, `stock.PollSupplier`, `stock.Restock`)
+belongs to no order and carries `sku` as routing key.
 
 | On | It does |
 |---|---|
 | `stock.StockLow` | sends `stock.OrderFromSupplier{jobId, sku}`; schedules a deadline in `PARTNER_TIMEOUT`; for a `poll-` SKU, sends `stock.PollSupplier{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
-| `stock.SupplierDelivered` | sends `stock.Restock{sku, quantity: RESTOCK_QUANTITY}`; ends |
-| the deadline | publishes `stock.RestockFailed{jobId, sku, reason: TIMEOUT}`; ends |
-| `SagaCommandFailed` | publishes `stock.RestockFailed{jobId, sku, reason: the failure's name}`; ends |
+| `stock.SupplierDelivered` | sends `stock.Restock{sku, quantity: RESTOCK_QUANTITY}`, always; ends |
+| the deadline | fails the restock with `reason` `TIMEOUT` (below); ends |
+| `SagaCommandFailed` | fails the restock with `reason` the failure's name (below); ends |
+
+**Failing a restock.** Only while the SKU's current `restockId` is this saga's and its `restockStatus` is `ORDERED`:
+`restockStatus` becomes `FAILED`, `restockReason` the `reason`, and `stock.RestockFailed{jobId, sku, reason}` is
+published. Otherwise the saga ends and publishes nothing. So:
+
+- a restock whose SKU was restocked by hand meanwhile (`POST /stock/{sku}/restock` turned `ORDERED` into `DELIVERED`)
+  ends at its timeout with nothing published, and `restockStatus` stays `DELIVERED`;
+- a restock whose SKU has a newer current restock (a later `stock.StockLow` after a hand restock) ends at its timeout
+  with nothing published; the newer saga runs on its own and alone decides the SKU's `restockStatus`;
+- a `stock.SupplierDelivered` always sends `stock.Restock`, which adds `RESTOCK_QUANTITY` whatever the SKU's state, and
+  turns `restockStatus` into `DELIVERED` only when it is `ORDERED` (whichever restock made it `ORDERED`).
 
 **payments.Payment** (`example-c`), started by `payments.PaymentRequested`, associated by `paymentId`. The partner job
 is `{jobId: paymentId, name: customer}`. `example-c`: the partner is polled for every job (no reply target is sent).
@@ -1429,8 +1448,9 @@ is `{jobId: shipmentId, name: customer}`. `example-d`: the partner is polled for
 command that follows the event never meets the old status: `payments.PaymentAuthorized` → `AUTHORIZED`;
 `payments.PaymentDeclined` → `DECLINED` with its `reason`; `shipping.ShipmentDispatched` → `DISPATCHED`;
 `shipping.ShipmentCancelled` → `CANCELLED` with its `reason`; `stock.RestockFailed` → `restockStatus` `FAILED` and
-`restockReason` its `reason`. A status that is already final (`REFUNDED`, `CANCELLED`, `DELIVERED`) is never
-overwritten, and the event is then not published.
+`restockReason` its `reason` (only under the condition of *Failing a restock* above). A payment that is
+`REFUNDED`, or a shipment that is `CANCELLED` or `DELIVERED`, is never overwritten by a saga's outcome, and the event
+is then not published.
 
 ## Plain event handlers
 
