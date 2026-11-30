@@ -17,6 +17,9 @@ like the other example services, connected to both hubs of the sandbox.
   the five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-b`**: `/ring/command` and `/ring/query` send `examples.Shout` and
   `examples.Reverse` to it by wire name.
+- **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
+  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
+  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes) except what the
 library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead letters, the saga).
@@ -39,6 +42,7 @@ All sources are under `src/main/kotlin/com/damoreira/snodra/examples/a/`.
 | The partner client and the saga's adapter (submit, poll, the reply topic) | `Partner.kt`, `PartnerAdapter.kt` |
 | The postcard outcomes | `Postcards.kt` |
 | The registration refusals shown by `/info` | `Registration.kt` |
+| The built-in schedule and `GET /schedule` | `Schedule.kt` (its settings are read by `ExampleAApplication.kt`) |
 | HTTP: `/info` | `InfoController.kt` |
 | HTTP: `/ring/*`, `/toy/*` | `ToyController.kt` |
 | HTTP: `/events/seen` | `EventsController.kt` |
@@ -78,11 +82,13 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 | `SNODRA_KAFKA_BOOTSTRAP` | `localhost:9092` | Kafka, the event store |
 | `SNODRA_MONGODB_URI` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, a replica set |
 | `EXAMPLES_NEIGHBOUR` | `example-b` | the ring neighbour |
+| `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |
 | `SNODRA_OTLP_METRICS_ENABLED`, `SNODRA_OTLP_METRICS_ENDPOINT`, `SNODRA_OTLP_METRICS_STEP` | `false`, `http://localhost:4318/v1/metrics`, `60s` | metrics over OTLP/HTTP |
 
 ## Tests
 
 `./gradlew test` (JDK 25, no Docker): the greeting handler on the library's in-memory buses, the postcard saga on its
-saga fixture, the ring's by-name messages, the events seen, and the schema overrides against `contracts/schemas/`.
-The behaviour shared with the other services is tested over HTTP by the suite in [tests/](../tests/).
+saga fixture, the ring's by-name messages, the events seen, the schedule's settings, and the schema overrides against
+`contracts/schemas/`. The behaviour shared with the other services, the schedule's rounds included, is tested over
+HTTP by the suite in [tests/](../tests/).

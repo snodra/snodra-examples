@@ -6,6 +6,7 @@ import com.damoreira.snodra.messaging.deadletter.DeadLetters
 import com.damoreira.snodra.messaging.deadletter.RetryAllResult
 import com.damoreira.snodra.messaging.deadletter.RetryResult
 import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -40,7 +41,7 @@ data class RetryView(val result: String, val detail: String?)
  */
 @RestController
 class AuditController(
-    private val events: EventBus,
+    private val notes: AuditNotes,
     private val audit: AuditHandler,
     private val notifier: AuditNotifier,
     private val deadLetters: DeadLetters,
@@ -49,9 +50,7 @@ class AuditController(
     @ResponseStatus(HttpStatus.ACCEPTED)
     fun publish(@RequestBody request: AuditRequest): AuditNote {
         requireRequest(request.key.isNotBlank()) { "key must not be blank" }
-        val note = AuditNote(request.key, request.text, Instant.now().toString())
-        events.publishBlocking(note, key = request.key)
-        return note
+        return notes.publish(request.key, request.text)
     }
 
     @PostMapping("/audit/failing")
@@ -110,5 +109,15 @@ class AuditController(
         call()
     } catch (e: IllegalArgumentException) {
         throw ApiError.badRequest(e.message ?: "unknown processor")
+    }
+}
+
+/** Publishes an `examples.AuditNote` with `at` now, keyed by [key]: `POST /audit/notes`, and the built-in schedule. */
+@Component
+class AuditNotes(private val events: EventBus) {
+    fun publish(key: String, text: String): AuditNote {
+        val note = AuditNote(key, text, Instant.now().toString())
+        events.publishBlocking(note, key = key)
+        return note
     }
 }

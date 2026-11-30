@@ -7,6 +7,7 @@ import com.damoreira.snodra.messaging.SubscriptionOptions
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeoutOrNull
+import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -31,10 +32,14 @@ data class CounterWatch(val initial: Counter, val updates: List<CounterChanged>,
 
 /**
  * The caller side of the four shared queries (contracts/http.md, "Shared queries"), and the increment of this instance's own
- * counter ([CounterHandler]).
+ * counter ([CounterHandler]). The calls themselves are [SharedCaller]'s, which the built-in schedule calls too.
  */
 @RestController
-class SharedQueriesController(private val queries: QueryBus, private val counters: CounterHandler) {
+class SharedQueriesController(
+    private val queries: QueryBus,
+    private val shared: SharedCaller,
+    private val counters: CounterHandler,
+) {
 
     @GetMapping("/inventory")
     suspend fun inventory(@RequestParam(defaultValue = "widget") item: String): InventoryLevel {
@@ -49,14 +54,7 @@ class SharedQueriesController(private val queries: QueryBus, private val counter
     ): InventoryGather {
         requireRequest(item.isNotBlank()) { "item must not be blank" }
         requireRequest(maxResults >= 0) { "maxResults must not be negative" }
-        val result = queries.scatterGather(Inventory(item), ScatterOptions(timeout = GATHER_DEADLINE, maxResults = maxResults))
-        return InventoryGather(
-            parts = result.parts.map { p ->
-                InventoryPart(p.service, p.instance, p.result, p.error?.let { PartError(it.code, it.message.orEmpty()) })
-            },
-            failed = result.failed,
-            timedOut = result.timedOut,
-        )
+        return shared.scatter(item, maxResults)
     }
 
     /**
@@ -77,10 +75,7 @@ class SharedQueriesController(private val queries: QueryBus, private val counter
         requireRequest(maxResults >= 0) { "maxResults must not be negative" }
         requireRequest(take >= 0) { "take must not be negative" }
         requireRequest(failAt >= 0) { "failAt must not be negative" }
-        var flow = queries.stream(Rows(count, failAt), StreamOptions(timeout = STREAM_IDLE_TIMEOUT, maxResults = maxResults, initialCredit = credit))
-        if (take > 0) flow = flow.take(take)
-        val rows = flow.toList()
-        return RowsResult(rows, rows.size, rows.firstOrNull()?.service)
+        return shared.rows(count, credit, maxResults, take, failAt)
     }
 
     /**
@@ -96,15 +91,7 @@ class SharedQueriesController(private val queries: QueryBus, private val counter
         requireRequest(name.isNotBlank()) { "name must not be blank" }
         requireRequest(updates >= 0) { "updates must not be negative" }
         requireRequest(timeoutMs >= 1) { "timeoutMs must be at least 1" }
-        val subscription = queries.subscribe(WatchCounter(name), SubscriptionOptions(timeout = Duration.ofMillis(timeoutMs)))
-        val collected = mutableListOf<CounterChanged>()
-        try {
-            if (updates > 0) withTimeoutOrNull(timeoutMs) { subscription.updates.take(updates).collect { collected += it } }
-        } finally {
-            // A failing cancel must not hide the outcome of the collection.
-            runCatching { subscription.cancel() }
-        }
-        return CounterWatch(subscription.initial, collected, complete = collected.size == updates)
+        return shared.watch(name, updates, timeoutMs)
     }
 
     @PostMapping("/counters/{name}/increment")
@@ -124,5 +111,46 @@ class SharedQueriesController(private val queries: QueryBus, private val counter
 
         /** The stream's idle timeout: the hub ends it with `TIMEOUT` when no row arrives within it. */
         val STREAM_IDLE_TIMEOUT: Duration = Duration.ofSeconds(5)
+    }
+}
+
+/** The calls of the shared queries, as `GET /scatter/inventory`, `GET /stream/rows` and `GET /subscribe/counter` make them. */
+@Component
+class SharedCaller(private val queries: QueryBus) {
+    suspend fun scatter(item: String, maxResults: Int): InventoryGather {
+        val options = ScatterOptions(timeout = SharedQueriesController.GATHER_DEADLINE, maxResults = maxResults)
+        val result = queries.scatterGather(Inventory(item), options)
+        return InventoryGather(
+            parts = result.parts.map { p ->
+                InventoryPart(p.service, p.instance, p.result, p.error?.let { PartError(it.code, it.message.orEmpty()) })
+            },
+            failed = result.failed,
+            timedOut = result.timedOut,
+        )
+    }
+
+    suspend fun rows(count: Int, credit: Int, maxResults: Int, take: Int, failAt: Int): RowsResult {
+        val options = StreamOptions(timeout = SharedQueriesController.STREAM_IDLE_TIMEOUT, maxResults = maxResults, initialCredit = credit)
+        var flow = queries.stream(Rows(count, failAt), options)
+        if (take > 0) flow = flow.take(take)
+        val rows = flow.toList()
+        return RowsResult(rows, rows.size, rows.firstOrNull()?.service)
+    }
+
+    /**
+     * Subscribes to the counter [name], calls [opened] once the initial result is in (the subscription is open), collects up
+     * to [updates] updates, and cancels the subscription in every case.
+     */
+    suspend fun watch(name: String, updates: Int, timeoutMs: Long, opened: () -> Unit = {}): CounterWatch {
+        val subscription = queries.subscribe(WatchCounter(name), SubscriptionOptions(timeout = Duration.ofMillis(timeoutMs)))
+        val collected = mutableListOf<CounterChanged>()
+        try {
+            opened()
+            if (updates > 0) withTimeoutOrNull(timeoutMs) { subscription.updates.take(updates).collect { collected += it } }
+        } finally {
+            // A failing cancel must not hide the outcome of the collection.
+            runCatching { subscription.cancel() }
+        }
+        return CounterWatch(subscription.initial, collected, complete = collected.size == updates)
     }
 }
