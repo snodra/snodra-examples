@@ -18,12 +18,17 @@ MESSAGES_MD = CONTRACTS / "messages.md"
 
 DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
 COLUMNS = ["Type", "Kind", "Owner", "Declared by", "Shared schema", "Schema files", "Example"]
-KINDS = {"command", "query", "event", "shared query", "shared streaming query", "shared subscription query"}
+KINDS = {
+    "command", "query", "streaming query", "subscription query", "event",
+    "shared query", "shared streaming query", "shared subscription query",
+}
 SERVICES = {"example-a", "example-b", "example-c", "example-d", "all four"}
 # The JSON blocks a type's section must have, by kind, besides `payload`.
 RESPONSE_TAGS = {
     "command": {"reply"},
     "query": {"reply"},
+    "streaming query": {"item"},
+    "subscription query": {"initial", "update"},
     "shared query": {"reply"},
     "shared streaming query": {"item"},
     "shared subscription query": {"initial", "update"},
@@ -190,3 +195,24 @@ def test_examples_in_messages_md_match_their_schema():
         else:
             (tag,) = wanted - {"payload"}
             _validate(response, blocks[tag][0], f"{r.type} {tag}")
+
+
+STORY_EVENTS = [
+    "orders.OrderPlaced", "orders.OrderConfirmed", "orders.OrderCancelled", "orders.OrderCompleted",
+    "stock.StockReserved", "stock.StockReleased", "stock.StockRestocked", "stock.StockLow",
+    "payments.PaymentAuthorized", "payments.PaymentDeclined", "payments.PaymentCaptured", "payments.PaymentRefunded",
+    "shipping.ShipmentCreated", "shipping.ShipmentDispatched", "shipping.ShipmentDelivered", "shipping.ShipmentCancelled",
+]
+
+
+def test_the_story_is_in_the_types_table():
+    rows = {r.type: r for r in type_rows()}
+    for t in STORY_EVENTS:
+        assert (rows[t].kind, rows[t].declared_by, rows[t].shared) == ("event", "all four", True), t
+    assert (rows["examples.OrderFacts"].kind, rows["examples.OrderFacts"].owner) == ("shared query", "all four")
+    owners = {"orders": "example-a", "stock": "example-b", "payments": "example-c", "shipping": "example-d"}
+    for domain, owner in owners.items():
+        kinds = sorted(r.kind for r in rows.values() if r.type.startswith(domain + ".") and r.owner == owner and not r.shared)
+        assert kinds.count("query") == 1 and kinds.count("streaming query") == 1 and kinds.count("subscription query") == 1, domain
+        assert kinds.count("command") >= 3, domain
+    assert len(list(SCHEMAS.glob("*.json"))) == 32

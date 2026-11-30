@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.OrderFacts.Response",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "at",
+          "type"
+        ]
+      }
+    }
+  },
+  "required": [
+    "facts",
+    "instance",
+    "orderId",
+    "service",
+    "status"
+  ]
+}

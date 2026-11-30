@@ -10,8 +10,8 @@
 -->
 
 The message types of the four example services (`example-a`, `example-b`, `example-c`, `example-d`): their wire
-names, kinds, owners, JSON fields and replies. Every service implements exactly these. The HTTP side of the services is
-in [http.md](http.md).
+names, kinds, owners, JSON fields and replies, the toys, the shared queries, the partner sagas and the order story.
+Every service implements exactly these. The HTTP side of the services is in [http.md](http.md).
 
 ## Conventions
 
@@ -20,7 +20,9 @@ in [http.md](http.md).
   are plain structures; their names in this page are documentation only), so the response document of a request type
   is titled `<request type>.Response`, version 1.
 - **Values.** `at` is an RFC 3339 timestamp in UTC with a trailing `Z` (fractional seconds allowed, any number of
-  digits): `"2026-11-30T12:00:00.123Z"`. Counts, values and row numbers are integers. Every other field is a string.
+  digits): `"2026-11-30T12:00:00.123Z"`. Counts, values, row numbers and poll attempts are integers. Every other field
+  is a string, except in the order story, whose integers, flags and lists are named in
+  [The story: values](#the-story-values).
 - **A sender writes every field**, optional ones included: `Rows.failAt` is `0` when no row should fail,
   `OpenSubscriptions.scope` is `"all"`.
 - **`service`** in a reply is the answering service's name (`example-a` … `example-d`); **`instance`** is the answering
@@ -29,10 +31,11 @@ in [http.md](http.md).
   (`"straße-é"` → `"STRAßE-é"`); reversing reverses the Unicode code points; `len(x)` counts Unicode code points. The
   tests use ASCII values only.
 - **Counts are per instance and in memory**: lost on restart, and with several instances of one service a count
-  query answers for the instance it reaches.
-- **Events** go to the event store's default source, except the two `…Printed` events, see their sections. Each
-  service consumes the five toy events in its `default` processor and `examples.AuditNote` in its `audit` processor.
-  The key of each event is given with the type.
+  query answers for the instance it reaches. So is the order story's state ([The story](#the-story)).
+- **Events** go to the event store's default source; an event that reports a partner's answer (`…Printed`,
+  `stock.SupplierDelivered`, `payments.GatewayAnswered`, `shipping.LabelReady`) is published only by its poll handler,
+  see their sections. Each service consumes the five toy events and the sixteen story events in its `default`
+  processor and `examples.AuditNote` in its `audit` processor. The key of each event is given with the type.
 
 ## Which types have schema files
 
@@ -44,13 +47,14 @@ type it **consumes**; a sender and a publisher declare nothing.
 
 **The rule applied here: a type has schema files when more than one service declares it.** That is:
 
-- the four shared queries, which all four services serve: `<type>.json` (the payload) and `<type>.response.json`
+- the five shared queries, which all four services serve: `<type>.json` (the payload) and `<type>.response.json`
   (the response: the reply, the stream item, or the subscription's initial and update together under `$defs`);
-- the five toy events and `examples.AuditNote`, which all four services consume: `<type>.json`.
+- the five toy events, `examples.AuditNote` and the sixteen story events, which all four services consume:
+  `<type>.json`.
 
-The toy commands and queries are handled by their owner only (the neighbour sends them by wire name and declares
-nothing), and the partner sagas' types are handled and consumed only by the saga's own service, so they have none; each
-library generates their documents.
+The toy commands and queries and the story's commands and queries are handled by their owner only (another service
+sends them by wire name and declares nothing), and the sagas' private types are handled and consumed only by the saga's
+own service, so they have none; each library generates their documents.
 
 The files are in [schemas/](schemas/), and **the checked-in bytes are canonical**: every service declares each file as
 its override for the type exactly as it is here, byte for byte (a copy in its build, checked by its tests against this
@@ -65,9 +69,11 @@ directory), never reformatted or regenerated. Through its library:
 
 ## Types
 
-Owner: the service that handles a command or query (`all four` for a shared one), or the service that publishes an
-event. Declared by: the services that declare it to the hub (handle it, or consume the event). Shared schema: `yes`
-when more than one service declares it.
+Kind: `command`, `query` (a point query), `streaming query`, `subscription query` or `event`, and `shared query`,
+`shared streaming query`, `shared subscription query` for a query all four services serve. Owner: the service that
+handles a command or query (`all four` for a shared one), or the service that publishes an event. Declared by: the
+services that declare it to the hub (handle it, or consume the event). Shared schema: `yes` when more than one service
+declares it.
 
 | Type | Kind | Owner | Declared by | Shared schema | Schema files | Example |
 |---|---|---|---|---|---|---|
@@ -97,6 +103,59 @@ when more than one service declares it.
 | `examples.PollBannerJob` | command | example-b | example-b | no | – | [example](#examplespollbannerjob) |
 | `examples.BannerPrinted` | event | example-b | example-b | no | – | [example](#examplesbannerprinted) |
 | `examples.BannerFailed` | event | example-b | example-b | no | – | [example](#examplesbannerfailed) |
+| `orders.PlaceOrder` | command | example-a | example-a | no | – | [example](#ordersplaceorder) |
+| `orders.CancelOrder` | command | example-a | example-a | no | – | [example](#orderscancelorder) |
+| `orders.ConfirmOrder` | command | example-a | example-a | no | – | [example](#ordersconfirmorder) |
+| `orders.CompleteOrder` | command | example-a | example-a | no | – | [example](#orderscompleteorder) |
+| `orders.GetOrder` | query | example-a | example-a | no | – | [example](#ordersgetorder) |
+| `orders.ListOrders` | streaming query | example-a | example-a | no | – | [example](#orderslistorders) |
+| `orders.WatchOrder` | subscription query | example-a | example-a | no | – | [example](#orderswatchorder) |
+| `orders.OrderPlaced` | event | example-a | all four | yes | `orders.OrderPlaced.json` | [example](#ordersorderplaced) |
+| `orders.OrderConfirmed` | event | example-a | all four | yes | `orders.OrderConfirmed.json` | [example](#ordersorderconfirmed) |
+| `orders.OrderCancelled` | event | example-a | all four | yes | `orders.OrderCancelled.json` | [example](#ordersordercancelled) |
+| `orders.OrderCompleted` | event | example-a | all four | yes | `orders.OrderCompleted.json` | [example](#ordersordercompleted) |
+| `stock.ReserveStock` | command | example-b | example-b | no | – | [example](#stockreservestock) |
+| `stock.ReleaseStock` | command | example-b | example-b | no | – | [example](#stockreleasestock) |
+| `stock.Restock` | command | example-b | example-b | no | – | [example](#stockrestock) |
+| `stock.GetStockLevel` | query | example-b | example-b | no | – | [example](#stockgetstocklevel) |
+| `stock.ListStock` | streaming query | example-b | example-b | no | – | [example](#stockliststock) |
+| `stock.WatchStockLevel` | subscription query | example-b | example-b | no | – | [example](#stockwatchstocklevel) |
+| `stock.StockReserved` | event | example-b | all four | yes | `stock.StockReserved.json` | [example](#stockstockreserved) |
+| `stock.StockReleased` | event | example-b | all four | yes | `stock.StockReleased.json` | [example](#stockstockreleased) |
+| `stock.StockRestocked` | event | example-b | all four | yes | `stock.StockRestocked.json` | [example](#stockstockrestocked) |
+| `stock.StockLow` | event | example-b | all four | yes | `stock.StockLow.json` | [example](#stockstocklow) |
+| `stock.OrderFromSupplier` | command | example-b | example-b | no | – | [example](#stockorderfromsupplier) |
+| `stock.PollSupplier` | command | example-b | example-b | no | – | [example](#stockpollsupplier) |
+| `stock.SupplierDelivered` | event | example-b | example-b | no | – | [example](#stocksupplierdelivered) |
+| `stock.RestockFailed` | event | example-b | example-b | no | – | [example](#stockrestockfailed) |
+| `payments.AuthorizePayment` | command | example-c | example-c | no | – | [example](#paymentsauthorizepayment) |
+| `payments.CapturePayment` | command | example-c | example-c | no | – | [example](#paymentscapturepayment) |
+| `payments.RefundPayment` | command | example-c | example-c | no | – | [example](#paymentsrefundpayment) |
+| `payments.GetPayment` | query | example-c | example-c | no | – | [example](#paymentsgetpayment) |
+| `payments.ListPayments` | streaming query | example-c | example-c | no | – | [example](#paymentslistpayments) |
+| `payments.WatchPayment` | subscription query | example-c | example-c | no | – | [example](#paymentswatchpayment) |
+| `payments.PaymentAuthorized` | event | example-c | all four | yes | `payments.PaymentAuthorized.json` | [example](#paymentspaymentauthorized) |
+| `payments.PaymentDeclined` | event | example-c | all four | yes | `payments.PaymentDeclined.json` | [example](#paymentspaymentdeclined) |
+| `payments.PaymentCaptured` | event | example-c | all four | yes | `payments.PaymentCaptured.json` | [example](#paymentspaymentcaptured) |
+| `payments.PaymentRefunded` | event | example-c | all four | yes | `payments.PaymentRefunded.json` | [example](#paymentspaymentrefunded) |
+| `payments.PaymentRequested` | event | example-c | example-c | no | – | [example](#paymentspaymentrequested) |
+| `payments.SubmitToGateway` | command | example-c | example-c | no | – | [example](#paymentssubmittogateway) |
+| `payments.PollGateway` | command | example-c | example-c | no | – | [example](#paymentspollgateway) |
+| `payments.GatewayAnswered` | event | example-c | example-c | no | – | [example](#paymentsgatewayanswered) |
+| `shipping.CreateShipment` | command | example-d | example-d | no | – | [example](#shippingcreateshipment) |
+| `shipping.CancelShipment` | command | example-d | example-d | no | – | [example](#shippingcancelshipment) |
+| `shipping.MarkDelivered` | command | example-d | example-d | no | – | [example](#shippingmarkdelivered) |
+| `shipping.GetShipment` | query | example-d | example-d | no | – | [example](#shippinggetshipment) |
+| `shipping.ListShipments` | streaming query | example-d | example-d | no | – | [example](#shippinglistshipments) |
+| `shipping.WatchShipment` | subscription query | example-d | example-d | no | – | [example](#shippingwatchshipment) |
+| `shipping.ShipmentCreated` | event | example-d | all four | yes | `shipping.ShipmentCreated.json` | [example](#shippingshipmentcreated) |
+| `shipping.ShipmentDispatched` | event | example-d | all four | yes | `shipping.ShipmentDispatched.json` | [example](#shippingshipmentdispatched) |
+| `shipping.ShipmentDelivered` | event | example-d | all four | yes | `shipping.ShipmentDelivered.json` | [example](#shippingshipmentdelivered) |
+| `shipping.ShipmentCancelled` | event | example-d | all four | yes | `shipping.ShipmentCancelled.json` | [example](#shippingshipmentcancelled) |
+| `shipping.RequestLabel` | command | example-d | example-d | no | – | [example](#shippingrequestlabel) |
+| `shipping.PollCarrier` | command | example-d | example-d | no | – | [example](#shippingpollcarrier) |
+| `shipping.LabelReady` | event | example-d | example-d | no | – | [example](#shippinglabelready) |
+| `examples.OrderFacts` | shared query | all four | all four | yes | `examples.OrderFacts.json`, `examples.OrderFacts.response.json` | [example](#examplesorderfacts) |
 
 No message increments a counter: a command has one owner and the counter is served by all four, so each service
 increments its own counter over HTTP (`POST /counters/{name}/increment`).
@@ -361,7 +420,8 @@ a lower-case prefix of the job's name: `webhook-`, `topic-`, `poll-`, `silent-` 
 during the call). The saga gives the partner 30 seconds; a `poll-` job is polled every 2 seconds. It ends with the
 `…Printed` event, or publishes the `…Failed` event with `reason` `TIMEOUT` or the name of the failure of a command it
 sent (for example `UNKNOWN_OUTCOME`). These types are private to the saga's service. The partner's protocol, the
-settings and the timings are in [partner.md](partner.md).
+settings and the timings are in [partner.md](partner.md). The order story's restock, payment and shipment sagas use
+the same partner as supplier, payment gateway and carrier ([The story's sagas](#the-storys-sagas)).
 
 ### examples.PrintPostcard
 
@@ -455,3 +515,936 @@ Event of `example-b`: the banner of `jobId` was not printed.
 ```json payload
 {"jobId": "banner-silent-ada", "text": "silent-ada", "reason": "TIMEOUT"}
 ```
+
+## The story
+
+An order story across the four services. `example-a` takes orders (`orders`), `example-b` keeps the stock
+(`stock`), `example-c` takes payments (`payments`), `example-d` ships them (`shipping`). Each domain has commands, a
+point query, a streaming query and a subscription query, handled by the owner only (another service sends them by wire
+name and declares nothing), and events, which **all four services consume** ([Plain event handlers](#plain-event-handlers)).
+One saga in each service drives its part: `orders.Fulfilment` takes an order through stock, payment and shipping and
+compensates when a step fails; the restock, payment and shipment sagas get their answer from `fake-partner` playing the
+supplier, the payment gateway and the carrier: the same partner protocol ([partner.md](partner.md)), where "printed"
+reads "done". The shared query `examples.OrderFacts` asks every instance what it knows of an order. The HTTP side is in
+[http.md, The story](http.md#the-story).
+
+**The story's state is per instance and in memory**, like the counts: orders, stock levels, reservations, payments,
+shipments and the facts of `examples.OrderFacts` are lost on restart. The sagas send every command of an order with
+the order's `orderId` as routing key. With several instances of a service, an order's state may sit on another
+instance than the one a query or a command reaches; no test runs the story on more than one instance of a service.
+
+## The story: values
+
+Fixed constants, the same in every service (not settings):
+
+| Name | Value | Meaning |
+|---|---|---|
+| `INITIAL_STOCK` | 100, or 0 for an SKU that starts with `out-` | the level of an SKU the instance has not touched before |
+| `LOW_LEVEL` | 20 | a reservation that leaves the level at this or less asks for a restock (`stock.StockLow`) |
+| `RESTOCK_QUANTITY` | 100 | what a delivered restock adds |
+| `UNIT_PRICE` | 10 | an order's `amount` is `quantity × 10` |
+| `PAYMENT_DEADLINE` | 20 s | from `orders.OrderPlaced` to `payments.PaymentAuthorized`, in `orders.Fulfilment` |
+| `PARTNER_TIMEOUT` | 30 s | what the restock, payment and shipment sagas give the partner, from their start |
+| `POLL_EVERY` | 2 s | how often a saga polls the partner |
+| `DELIVERY_TIME` | 3 s | from `shipping.ShipmentDispatched` to `shipping.MarkDelivered` |
+
+**Ids.** The caller gives the ids: an order's `orderId` (made as `ord-<uuid>` by `POST /orders` when the request has
+none); the payment of an order is `pay-<orderId>`, its shipment `ship-<orderId>` (`orders.Fulfilment` sends them so; the
+HTTP side makes them so when the request has none). `example-b` makes each `restockId` (a random UUID). A command
+repeated with an id already known changes nothing and publishes nothing; its section says what it answers.
+
+**Fields.** Every field of the story's types is a string, except:
+
+- integers: `quantity`, `amount`, `level`, `reserved`, `attempt`;
+- booleans (the flags): `released`, `dispatched`, `refunded`, `stockReleased`, `shipmentCancelled`, `orderCancelled`,
+  `settled`, `paid`;
+- `facts` (of `examples.OrderFacts`): a list of objects `{type, at}`;
+- `at`: a timestamp, as in [Conventions](#conventions).
+
+**Keys.** Every event of an order is keyed by `orderId`; `stock.StockRestocked`, `stock.StockLow`,
+`stock.SupplierDelivered` and `stock.RestockFailed` by `sku`; `payments.GatewayAnswered` by `paymentId`;
+`shipping.LabelReady` by `shipmentId`.
+
+**Statuses.**
+
+| Of | Values | Final |
+|---|---|---|
+| an order (`Order.status`) | `PLACED`, `CONFIRMED`, `COMPLETED`, `CANCELLED` | `COMPLETED`, `CANCELLED` |
+| a reservation (example-b's view of an order) | `RESERVED`, `RELEASED`, `COMMITTED` | `RELEASED`, `COMMITTED` |
+| an SKU's restock (`StockLevel.restockStatus`) | `NONE`, `ORDERED`, `DELIVERED`, `FAILED` | |
+| a payment (`Payment.status`) | `PENDING`, `AUTHORIZED`, `DECLINED`, `CAPTURED`, `REFUNDED` | `DECLINED`, `REFUNDED` |
+| a shipment (`Shipment.status`) | `CREATED`, `DISPATCHED`, `DELIVERED`, `CANCELLED` | `DELIVERED`, `CANCELLED` |
+
+A reply about an order, payment or shipment the instance does not know has the status `UNKNOWN`.
+
+**Failure names.** Where a saga writes "the failure's name" (a `reason`, or the `<REASON>` of a `detail`), it is the
+`reason` of the library's local `SagaCommandFailed` notice for the command: `NO_HANDLER`, `DENIED`, `INVALID`,
+`FAILED` (the handler failed: an out-of-stock reservation, a refused capture), `UNKNOWN_OUTCOME` (the partner call's
+outcome is unknown: a `crash-` job) or `EXHAUSTED` (the library-author page *Writing a library*, sagas).
+
+## Outcomes by prefix
+
+A lower-case prefix of a field decides the outcome; it is matched at the start of the value, case-sensitive.
+
+| Field | Prefix | Outcome |
+|---|---|---|
+| `sku` | `out-` | no stock: `stock.ReserveStock` fails |
+| `sku` | `webhook-`, `topic-`, `poll-`, `silent-`, `crash-` | how the supplier answers a restock of that SKU |
+| `customer` | `declined-` | the gateway answers, the payment is declined (`reason` `DECLINED`) |
+| `customer` | `nocapture-` | the payment is authorized; `payments.CapturePayment` fails |
+| `customer` | `webhook-`, `topic-`, `poll-`, `silent-`, `crash-` | how the gateway and the carrier answer |
+
+The supplier's job is named by the SKU, the gateway's and the carrier's by the customer, so the partner prefixes act
+as [partner.md](partner.md) says: `webhook-`, `topic-` and a name with no partner prefix are answered after the print
+delay (1 s), `poll-` after the poll delay (5 s, the slow partner), `silent-` never (the timeout path), and `crash-`
+stops the partner during the submit (the unknown-outcome path). `declined-` and `nocapture-` are no partner prefixes:
+the partner answers such a job after 1 s.
+
+What an order placed on `example-a` becomes, by its customer, for an SKU with no prefix (it follows from the sections
+below):
+
+| Customer | The order ends | `reason` | `detail` |
+|---|---|---|---|
+| no prefix, `webhook-`, `topic-`, `poll-` | `COMPLETED` | `""` | `""` |
+| `declined-` | `CANCELLED` | `PAYMENT_DECLINED` | `DECLINED` |
+| `nocapture-` | `CANCELLED` | `STEP_FAILED` | `payments.CapturePayment: FAILED` |
+| `silent-` | `CANCELLED`, after `PAYMENT_DEADLINE` | `PAYMENT_TIMEOUT` | `""` |
+| `crash-` | `CANCELLED` | `PAYMENT_DECLINED` | `UNKNOWN_OUTCOME` |
+
+and an order of an `out-` SKU ends `CANCELLED` with `OUT_OF_STOCK` and `stock.ReserveStock: FAILED`.
+
+## Orders (example-a)
+
+`Order{orderId, customer, sku, quantity, amount, status, reason, detail, dispatched, refunded, stockReleased,
+shipmentCancelled}` is an order as `example-a` keeps it: `amount` is `quantity × UNIT_PRICE`; `reason` and `detail` are
+those of its cancellation (`""` otherwise); the four flags are set by `example-a`'s event handlers
+([Plain event handlers](#plain-event-handlers)). An order the instance does not know is written with the asked
+`orderId`, `status` `UNKNOWN`, every other string `""`, the numbers 0 and the flags `false`.
+
+### orders.PlaceOrder
+
+Command owned by `example-a`: records the order `orderId` with `status` `PLACED`, `amount` `quantity × UNIT_PRICE`,
+`reason` and `detail` `""` and the flags `false`; publishes `orders.OrderPlaced`; replies `OrderStatus{orderId, status}`
+with `PLACED`. An `orderId` already known: replies its current status, changes nothing and publishes nothing. Every
+`orders.OrderPlaced` starts `orders.Fulfilment`.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "PLACED"}
+```
+
+### orders.CancelOrder
+
+Command owned by `example-a`: `reason` is one of the reasons of `orders.OrderCancelled`, `detail` a text (`""` when
+there is none). An order `PLACED` or `CONFIRMED` becomes `CANCELLED` with that `reason` and `detail`, and
+`orders.OrderCancelled` is published. An order `CANCELLED` or `COMPLETED` is unchanged (it keeps its first `reason` and
+`detail`) and nothing is published. Reply `OrderStatus{orderId, status}`: the status after the command, `UNKNOWN` for
+an order the instance does not know (nothing is recorded).
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "reason": "REQUESTED", "detail": ""}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CANCELLED"}
+```
+
+### orders.ConfirmOrder
+
+Command owned by `example-a`: an order `PLACED` becomes `CONFIRMED` and `orders.OrderConfirmed` is published; any other
+order is unchanged and nothing is published. Reply `OrderStatus{orderId, status}`: the status after the command,
+`UNKNOWN` for an order the instance does not know.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CONFIRMED"}
+```
+
+### orders.CompleteOrder
+
+Command owned by `example-a`: an order `CONFIRMED` becomes `COMPLETED` and `orders.OrderCompleted` is published; any
+other order is unchanged and nothing is published. Reply `OrderStatus{orderId, status}`: the status after the command,
+`UNKNOWN` for an order the instance does not know.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "COMPLETED"}
+```
+
+### orders.GetOrder
+
+Query owned by `example-a`: replies the `Order` of `orderId` (status `UNKNOWN` when the instance does not know it).
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "status": "COMPLETED", "reason": "", "detail": "", "dispatched": true, "refunded": false,
+ "stockReleased": false, "shipmentCancelled": false}
+```
+
+### orders.ListOrders
+
+Streaming query owned by `example-a`: streams, as items `Order`, the orders this instance knows whose `orderId` starts
+with `prefix` (`""`: all of them), in the order they were placed. No order matches: an empty stream.
+
+```json payload
+{"prefix": "ord-"}
+```
+
+```json item
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false, "refunded": false,
+ "stockReleased": false, "shipmentCancelled": false}
+```
+
+### orders.WatchOrder
+
+Subscription query owned by `example-a` on the order `orderId`: the initial result is its `Order` (status `UNKNOWN`
+when the instance does not know it), and an update `Order` is emitted each time its status changes on the instance
+(`UNKNOWN` to `PLACED` included); a change of a flag alone emits nothing.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json initial
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false, "refunded": false,
+ "stockReleased": false, "shipmentCancelled": false}
+```
+
+```json update
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "status": "CONFIRMED", "reason": "", "detail": "", "dispatched": false, "refunded": false,
+ "stockReleased": false, "shipmentCancelled": false}
+```
+
+### orders.OrderPlaced
+
+Event published by `example-a` while handling `orders.PlaceOrder`, keyed by `orderId`. It starts `orders.Fulfilment`.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "at": "2026-11-30T12:00:00.123Z"}
+```
+
+### orders.OrderConfirmed
+
+Event published by `example-a` while handling `orders.ConfirmOrder`, keyed by `orderId`.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "at": "2026-11-30T12:00:02.123Z"}
+```
+
+### orders.OrderCancelled
+
+Event published by `example-a` while handling `orders.CancelOrder`, keyed by `orderId`. `reason`:
+
+| `reason` | Sent by | `detail` |
+|---|---|---|
+| `OUT_OF_STOCK` | `orders.Fulfilment`: `stock.ReserveStock` failed with `FAILED` | `stock.ReserveStock: FAILED` |
+| `PAYMENT_DECLINED` | `orders.Fulfilment`: `payments.PaymentDeclined` | the event's `reason` |
+| `PAYMENT_TIMEOUT` | `orders.Fulfilment`: no `payments.PaymentAuthorized` within `PAYMENT_DEADLINE` | `""` |
+| `SHIPMENT_CANCELLED` | `orders.Fulfilment`: `shipping.ShipmentCancelled` | the event's `reason` |
+| `STEP_FAILED` | `orders.Fulfilment`: any other failed command | `<commandType>: <REASON>` |
+| `REQUESTED` | `POST /orders/{orderId}/cancel` | `""` |
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "reason": "PAYMENT_DECLINED", "detail": "DECLINED",
+ "at": "2026-11-30T12:00:02.123Z"}
+```
+
+### orders.OrderCompleted
+
+Event published by `example-a` while handling `orders.CompleteOrder`, keyed by `orderId`.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "at": "2026-11-30T12:00:06.123Z"}
+```
+
+## Stock (example-b)
+
+`example-b` keeps, per SKU, a `level` (the units free to reserve), `reserved` (the units held by reservations that are
+`RESERVED`), `restockStatus` and `restockReason` (`""` unless `restockStatus` is `FAILED`); and per `orderId` one
+reservation (its `sku`, `quantity`, status and the reply first given). An SKU the instance has not touched starts at
+`INITIAL_STOCK`, `reserved` 0, `restockStatus` `NONE`, `restockReason` `""`. An SKU is touched when a
+`stock.ReserveStock` (whether it succeeds or not) or a `stock.Restock` names it; `stock.GetStockLevel` alone does not
+touch it. `StockLevel{sku, level, reserved, restockStatus, restockReason}` is an SKU as `example-b` keeps it.
+
+A reservation moves `quantity` from `level` to `reserved`; a release moves it back; a commit (`orders.OrderCompleted`)
+takes it out of `reserved`, `level` unchanged; a restock adds to `level`.
+
+### stock.ReserveStock
+
+Command owned by `example-b`. When `quantity` is above the SKU's `level`, the handler fails (out of stock): nothing is
+recorded and nothing is published. Otherwise the reservation of `orderId` is recorded as `RESERVED`, `level` drops and
+`reserved` grows by `quantity`, `stock.StockReserved` is published, and then, when the new `level` is `LOW_LEVEL` or
+less and `restockStatus` is not `ORDERED`, `restockStatus` becomes `ORDERED` (`restockReason` `""`) and
+`stock.StockLow` is published with a new `restockId`. Reply `StockReservation{orderId, sku, quantity, level}`, `level`
+the new one. An `orderId` that already has a reservation (whatever its status): the reply it was first given, nothing
+changed, nothing published.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "sku": "mug-blue", "quantity": 2}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "sku": "mug-blue", "quantity": 2, "level": 98}
+```
+
+### stock.ReleaseStock
+
+Command owned by `example-b`: a reservation of `orderId` that is `RESERVED` becomes `RELEASED`, its `quantity` goes
+back from `reserved` to `level`, `stock.StockReleased` is published, and the reply has `released` `true`. Otherwise (no
+reservation, or one `RELEASED` or `COMMITTED`) `released` is `false` and nothing is published. It never fails. Reply
+`StockRelease{orderId, released}`.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "released": true}
+```
+
+### stock.Restock
+
+Command owned by `example-b` (sent by the restock saga with `RESTOCK_QUANTITY`, or over HTTP): adds `quantity` to the
+SKU's `level`; when `restockStatus` was `ORDERED` it becomes `DELIVERED` (`restockReason` `""`); publishes
+`stock.StockRestocked`. Reply the SKU's `StockLevel` after the command. It has no id: every `stock.Restock` adds.
+
+```json payload
+{"sku": "mug-blue", "quantity": 100}
+```
+
+```json reply
+{"sku": "mug-blue", "level": 118, "reserved": 82, "restockStatus": "DELIVERED", "restockReason": ""}
+```
+
+### stock.GetStockLevel
+
+Query owned by `example-b`: replies the `StockLevel` of `sku`; an SKU the instance never touched answers its initial
+level (`INITIAL_STOCK`, `reserved` 0, `NONE`, `""`).
+
+```json payload
+{"sku": "mug-blue"}
+```
+
+```json reply
+{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}
+```
+
+### stock.ListStock
+
+Streaming query owned by `example-b`: streams, as items `StockLevel`, the SKUs this instance has touched whose `sku`
+starts with `prefix` (`""`: all of them), in the order they were first touched.
+
+```json payload
+{"prefix": "mug-"}
+```
+
+```json item
+{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}
+```
+
+### stock.WatchStockLevel
+
+Subscription query owned by `example-b` on `sku`: the initial result is its `StockLevel` (its initial level when never
+touched), and an update `StockLevel` is emitted each time its `level` or its `restockStatus` changes on the instance.
+
+```json payload
+{"sku": "mug-blue"}
+```
+
+```json initial
+{"sku": "mug-blue", "level": 100, "reserved": 0, "restockStatus": "NONE", "restockReason": ""}
+```
+
+```json update
+{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}
+```
+
+### stock.StockReserved
+
+Event published by `example-b` while handling `stock.ReserveStock`, keyed by `orderId`; `level` is the SKU's level
+after the reservation.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "sku": "mug-blue", "quantity": 2, "level": 98,
+ "at": "2026-11-30T12:00:00.456Z"}
+```
+
+### stock.StockReleased
+
+Event published by `example-b` when a reservation is released (`stock.ReleaseStock`, or its handler of
+`orders.OrderCancelled`), keyed by `orderId`; `level` is the SKU's level after the release.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "sku": "mug-blue", "quantity": 2, "level": 100,
+ "at": "2026-11-30T12:00:03.456Z"}
+```
+
+### stock.StockRestocked
+
+Event published by `example-b` while handling `stock.Restock`, keyed by `sku`; `quantity` is what was added, `level`
+the SKU's level after it.
+
+```json payload
+{"sku": "mug-blue", "quantity": 100, "level": 118, "at": "2026-11-30T12:00:05.456Z"}
+```
+
+### stock.StockLow
+
+Event published by `example-b` while handling a `stock.ReserveStock` that left the level at `LOW_LEVEL` or less while
+no restock of the SKU was `ORDERED`, keyed by `sku`; `level` is the level after the reservation, `restockId` a new
+UUID. It starts `stock.Restocking`.
+
+```json payload
+{"sku": "mug-blue", "level": 18, "restockId": "2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "at": "2026-11-30T12:00:00.456Z"}
+```
+
+### stock.OrderFromSupplier
+
+Command owned by `example-b`, sent by `stock.Restocking`: submits the partner job `{jobId, name: sku}` with an
+idempotency key and the service's reply webhook and reply topic, as `examples.PrintBanner` does ([partner.md, The
+saga's side](partner.md#the-sagas-side)). No reply content.
+
+```json payload
+{"jobId": "restock-2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "sku": "poll-mug"}
+```
+
+```json reply
+{}
+```
+
+### stock.PollSupplier
+
+Command owned by `example-b`: asks the partner about job `jobId`, poll number `attempt` (from 1), as
+`examples.PollBannerJob` does; the handler publishes `stock.SupplierDelivered` (`sku` the job's `name`) when the job is
+done. No reply content.
+
+```json payload
+{"jobId": "restock-2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "attempt": 1}
+```
+
+```json reply
+{}
+```
+
+### stock.SupplierDelivered
+
+Event of `example-b`, keyed by `sku`: the supplier delivered the restock of `jobId` (reported by webhook, by the
+partner topic, or found by polling). It is published to the event store only when the poll handler finds the job done.
+A notification on the webhook or on the reply topic becomes this event inside the service (the library hands it to
+the service's own handlers and saga) and is not published.
+
+```json payload
+{"jobId": "restock-2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "sku": "poll-mug"}
+```
+
+### stock.RestockFailed
+
+Event of `example-b`, published by `stock.Restocking` keyed by `sku`: the restock of `jobId` was not delivered;
+`reason` is `TIMEOUT` or the failure's name.
+
+```json payload
+{"jobId": "restock-2d7e4f1a-9c3b-4a8e-b6d5-0f1e2a3b4c5d", "sku": "silent-mug", "reason": "TIMEOUT"}
+```
+
+## Payments (example-c)
+
+`Payment{paymentId, orderId, customer, amount, status, reason, orderCancelled, settled}` is a payment as `example-c`
+keeps it: `reason` is that of its `payments.PaymentDeclined` (`""` otherwise); the flags are set by `example-c`'s event
+handlers ([Plain event handlers](#plain-event-handlers)). A payment the instance does not know is written with the
+asked `paymentId`, `status` `UNKNOWN`, every other string `""`, `amount` 0 and the flags `false`. "The payment of an
+order" is every payment the instance recorded with that `orderId`.
+
+### payments.AuthorizePayment
+
+Command owned by `example-c`: records the payment `paymentId` with `status` `PENDING`, `reason` `""` and the flags
+`false`; publishes `payments.PaymentRequested`, which starts `payments.Payment`; replies `PaymentStatus{paymentId,
+status}` with `PENDING`. A `paymentId` already known: replies its current status, changes nothing and publishes
+nothing.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20}
+```
+
+```json reply
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "PENDING"}
+```
+
+### payments.CapturePayment
+
+Command owned by `example-c`: a payment `AUTHORIZED` becomes `CAPTURED` and `payments.PaymentCaptured` is published; a
+payment `CAPTURED` is unchanged and nothing is published. The handler fails (nothing changes, nothing is published)
+for a payment of any other status, for an unknown `paymentId`, and for a payment whose `customer` starts with
+`nocapture-`. Reply `PaymentStatus{paymentId, status}`.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CAPTURED"}
+```
+
+### payments.RefundPayment
+
+Command owned by `example-c`: a payment `PENDING`, `AUTHORIZED` or `CAPTURED` becomes `REFUNDED` and
+`payments.PaymentRefunded` is published; a payment `REFUNDED` or `DECLINED` is unchanged and nothing is published.
+It never fails. Reply `PaymentStatus{paymentId, status}`: the status after the command, `UNKNOWN` for a payment the
+instance does not know (nothing is recorded).
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "REFUNDED"}
+```
+
+### payments.GetPayment
+
+Query owned by `example-c`: replies the `Payment` of `paymentId` (status `UNKNOWN` when the instance does not know it).
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "status": "CAPTURED", "reason": "", "orderCancelled": false,
+ "settled": false}
+```
+
+### payments.ListPayments
+
+Streaming query owned by `example-c`: streams, as items `Payment`, the payments this instance knows whose `paymentId`
+starts with `prefix` (`""`: all of them), in the order they were recorded.
+
+```json payload
+{"prefix": "pay-"}
+```
+
+```json item
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "status": "PENDING", "reason": "", "orderCancelled": false,
+ "settled": false}
+```
+
+### payments.WatchPayment
+
+Subscription query owned by `example-c` on the payment `paymentId`: the initial result is its `Payment` (status
+`UNKNOWN` when the instance does not know it), and an update `Payment` is emitted each time its status changes on the
+instance; a change of a flag alone emits nothing.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json initial
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "status": "PENDING", "reason": "", "orderCancelled": false,
+ "settled": false}
+```
+
+```json update
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "status": "AUTHORIZED", "reason": "", "orderCancelled": false,
+ "settled": false}
+```
+
+### payments.PaymentAuthorized
+
+Event published by `payments.Payment` when the gateway authorized the payment, keyed by `orderId`.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "amount": 20, "at": "2026-11-30T12:00:01.789Z"}
+```
+
+### payments.PaymentDeclined
+
+Event published by `payments.Payment` when the payment is not authorized, keyed by `orderId`. `reason`: `DECLINED`
+(the gateway declined it: a `declined-` customer), `TIMEOUT` (no answer within `PARTNER_TIMEOUT`), or the failure's name
+of a command the saga sent (`UNKNOWN_OUTCOME`, …).
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "reason": "DECLINED", "at": "2026-11-30T12:00:01.789Z"}
+```
+
+### payments.PaymentCaptured
+
+Event published by `example-c` while handling `payments.CapturePayment`, keyed by `orderId`.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "amount": 20, "at": "2026-11-30T12:00:02.789Z"}
+```
+
+### payments.PaymentRefunded
+
+Event published by `example-c` while handling `payments.RefundPayment`, keyed by `orderId`.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "amount": 20, "at": "2026-11-30T12:00:03.789Z"}
+```
+
+### payments.PaymentRequested
+
+Event of `example-c`, published while handling `payments.AuthorizePayment`, keyed by `orderId`. It starts
+`payments.Payment` (a saga starts on an event; `payments.AuthorizePayment` is a command).
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "at": "2026-11-30T12:00:00.789Z"}
+```
+
+### payments.SubmitToGateway
+
+Command owned by `example-c`, sent by `payments.Payment` with `jobId` the `paymentId`: submits the partner job
+`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with no reply target (the
+gateway is polled for every job). No reply content.
+
+```json payload
+{"jobId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
+```
+
+```json reply
+{}
+```
+
+### payments.PollGateway
+
+Command owned by `example-c`: asks the partner about job `jobId`, poll number `attempt` (from 1), as
+`examples.PollBannerJob` does; the handler publishes `payments.GatewayAnswered` (`paymentId` the `jobId`, `customer`
+the job's `name`) when the job is done. No reply content.
+
+```json payload
+{"jobId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "attempt": 1}
+```
+
+```json reply
+{}
+```
+
+### payments.GatewayAnswered
+
+Event of `example-c`, published by the poll handler keyed by `paymentId`: the gateway answered the payment's job. The
+saga decides from `customer` whether it was authorized or declined.
+
+```json payload
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
+```
+
+## Shipping (example-d)
+
+`Shipment{shipmentId, orderId, customer, sku, quantity, status, reason, paid, orderCancelled}` is a shipment as
+`example-d` keeps it: `reason` is that of its cancellation (`""` otherwise); the flags are set by `example-d`'s event
+handlers ([Plain event handlers](#plain-event-handlers)). A shipment the instance does not know is written with the
+asked `shipmentId`, `status` `UNKNOWN`, every other string `""`, `quantity` 0 and the flags `false`. "The shipment of
+an order" is every shipment the instance recorded with that `orderId`.
+
+### shipping.CreateShipment
+
+Command owned by `example-d`: records the shipment `shipmentId` with `status` `CREATED`, `reason` `""` and the flags
+`false`; publishes `shipping.ShipmentCreated`; replies `ShipmentStatus{shipmentId, status}` with `CREATED`. A
+`shipmentId` already known: replies its current status, changes nothing and publishes nothing.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2}
+```
+
+```json reply
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CREATED"}
+```
+
+### shipping.CancelShipment
+
+Command owned by `example-d`: a shipment `CREATED` or `DISPATCHED` becomes `CANCELLED` with `reason` `REQUESTED` and
+`shipping.ShipmentCancelled` is published; a shipment `DELIVERED` or `CANCELLED` is unchanged and nothing is published.
+It never fails. Reply `ShipmentStatus{shipmentId, status}`: the status after the command, `UNKNOWN` for a shipment the
+instance does not know (nothing is recorded).
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CANCELLED"}
+```
+
+### shipping.MarkDelivered
+
+Command owned by `example-d` (sent by `shipping.Shipment`, or over HTTP): a shipment `DISPATCHED` becomes `DELIVERED`
+and `shipping.ShipmentDelivered` is published; any other shipment is unchanged and nothing is published. Reply
+`ShipmentStatus{shipmentId, status}`: the status after the command, `UNKNOWN` for a shipment the instance does not
+know.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "DELIVERED"}
+```
+
+### shipping.GetShipment
+
+Query owned by `example-d`: replies the `Shipment` of `shipmentId` (status `UNKNOWN` when the instance does not know
+it).
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "status": "DELIVERED", "reason": "", "paid": true,
+ "orderCancelled": false}
+```
+
+### shipping.ListShipments
+
+Streaming query owned by `example-d`: streams, as items `Shipment`, the shipments this instance knows whose
+`shipmentId` starts with `prefix` (`""`: all of them), in the order they were recorded.
+
+```json payload
+{"prefix": "ship-"}
+```
+
+```json item
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "status": "CREATED", "reason": "", "paid": false,
+ "orderCancelled": false}
+```
+
+### shipping.WatchShipment
+
+Subscription query owned by `example-d` on the shipment `shipmentId`: the initial result is its `Shipment` (status
+`UNKNOWN` when the instance does not know it), and an update `Shipment` is emitted each time its status changes on the
+instance; a change of a flag alone emits nothing.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json initial
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "status": "CREATED", "reason": "", "paid": false,
+ "orderCancelled": false}
+```
+
+```json update
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "status": "DISPATCHED", "reason": "", "paid": true,
+ "orderCancelled": false}
+```
+
+### shipping.ShipmentCreated
+
+Event published by `example-d` while handling `shipping.CreateShipment`, keyed by `orderId`. It starts
+`shipping.Shipment`.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "at": "2026-11-30T12:00:02.012Z"}
+```
+
+### shipping.ShipmentDispatched
+
+Event published by `shipping.Shipment` when the carrier's label is ready, keyed by `orderId`.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "at": "2026-11-30T12:00:03.012Z"}
+```
+
+### shipping.ShipmentDelivered
+
+Event published by `example-d` while handling `shipping.MarkDelivered`, keyed by `orderId`.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "at": "2026-11-30T12:00:06.012Z"}
+```
+
+### shipping.ShipmentCancelled
+
+Event published by `example-d`, keyed by `orderId`: by `shipping.CancelShipment` (`reason` `REQUESTED`), or by
+`shipping.Shipment` (`reason` `TIMEOUT`, no label within `PARTNER_TIMEOUT`, or the failure's name of a command the saga
+sent).
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "reason": "REQUESTED", "at": "2026-11-30T12:00:03.012Z"}
+```
+
+### shipping.RequestLabel
+
+Command owned by `example-d`, sent by `shipping.Shipment` with `jobId` the `shipmentId`: submits the partner job
+`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with no reply target (the
+carrier is polled for every job). No reply content.
+
+```json payload
+{"jobId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
+```
+
+```json reply
+{}
+```
+
+### shipping.PollCarrier
+
+Command owned by `example-d`: asks the partner about job `jobId`, poll number `attempt` (from 1), as
+`examples.PollBannerJob` does; the handler publishes `shipping.LabelReady` (`shipmentId` the `jobId`, `customer` the
+job's `name`) when the job is done. No reply content.
+
+```json payload
+{"jobId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "attempt": 1}
+```
+
+```json reply
+{}
+```
+
+### shipping.LabelReady
+
+Event of `example-d`, published by the poll handler keyed by `shipmentId`: the carrier's label of the shipment is
+ready.
+
+```json payload
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
+```
+
+## The order facts
+
+### examples.OrderFacts
+
+Shared query: what the answering instance knows of the order `orderId`. Reply `OrderFactsAnswer{service, instance,
+orderId, status, facts}`:
+
+- `status` is the answering service's own view of the order: on `example-a` the order's status; on `example-b` the
+  status of the order's reservation (`RESERVED`, `RELEASED`, `COMMITTED`); on `example-c` the status of the payment of
+  the order; on `example-d` the status of the shipment of the order; `UNKNOWN` when the instance knows nothing of it.
+  When the instance recorded several payments or shipments with that `orderId`, it is the status of the last one
+  recorded.
+- `facts` is the list of `Fact{type, at}` of the story events this instance published with that `orderId`: the
+  events of the Types table with `all four` in "Declared by" whose `orderId` is the order (so never `stock.StockLow`
+  nor `stock.StockRestocked`, and never a private type), oldest first: `type` the wire name, `at` the event's `at`.
+  `[]` when there are none.
+
+```json payload
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+```json reply
+{"service": "example-c", "instance": "9d8e7f6a5b4c", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "status": "CAPTURED",
+ "facts": [{"type": "payments.PaymentAuthorized", "at": "2026-11-30T12:00:01.789Z"},
+           {"type": "payments.PaymentCaptured", "at": "2026-11-30T12:00:02.789Z"}]}
+```
+
+## The story's sagas
+
+Each service runs one saga of the story. "Send" is a saga command, through the hub, with the library's idempotency
+key; a command that fails for good comes back to the saga as the library's local `SagaCommandFailed` notice, whose
+`reason` is the failure's name ([The story: values](#the-story-values)). "End" ends the saga: what arrives for it later
+is ignored.
+
+**orders.Fulfilment** (`example-a`), started by `orders.OrderPlaced`, associated by `orderId`. Its state is the
+order's fields and three flags: *payment requested*, *shipment requested*, *cancelling*. Every command it sends carries
+`orderId` as routing key.
+
+| On | It does |
+|---|---|
+| `orders.OrderPlaced` | sends `stock.ReserveStock{orderId, sku, quantity}`; schedules the deadline `payment-deadline` in `PAYMENT_DEADLINE` |
+| `stock.StockReserved` | sends `payments.AuthorizePayment{paymentId: pay-<orderId>, orderId, customer, amount}`; flags *payment requested* |
+| `payments.PaymentAuthorized` | cancels `payment-deadline`; sends `shipping.CreateShipment{shipmentId: ship-<orderId>, orderId, customer, sku, quantity}`; flags *shipment requested* |
+| `shipping.ShipmentCreated` | sends `payments.CapturePayment{paymentId: pay-<orderId>}` |
+| `payments.PaymentCaptured` | sends `orders.ConfirmOrder{orderId}` |
+| `shipping.ShipmentDelivered` | sends `orders.CompleteOrder{orderId}`; ends |
+| `payments.PaymentDeclined` | sends `orders.CancelOrder{orderId, reason: PAYMENT_DECLINED, detail: the event's reason}` |
+| the deadline `payment-deadline` | sends `orders.CancelOrder{orderId, reason: PAYMENT_TIMEOUT, detail: ""}` |
+| `shipping.ShipmentCancelled` | sends `orders.CancelOrder{orderId, reason: SHIPMENT_CANCELLED, detail: the event's reason}` |
+| `SagaCommandFailed` of a command that is not `orders.*` | sends `orders.CancelOrder{orderId, reason, detail}`: `reason` `OUT_OF_STOCK` when the command is `stock.ReserveStock` and the failure `FAILED`, else `STEP_FAILED`; `detail` `<commandType>: <REASON>` (`stock.ReserveStock: FAILED`) |
+| `orders.OrderCancelled` | flags *cancelling*; sends, in this order, `shipping.CancelShipment{shipmentId: ship-<orderId>}` when a shipment was requested, `payments.RefundPayment{paymentId: pay-<orderId>}` when a payment was requested, `stock.ReleaseStock{orderId}` always; ends |
+
+Once *cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFailed` of an `orders.*` command changes
+nothing.
+
+**stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `sku` and by `jobId` =
+`restock-<restockId>`. The partner job is `{jobId, name: sku}`; the supplier answers on the service's webhook, on its
+partner topic, or when polled, as the banner saga's partner does.
+
+| On | It does |
+|---|---|
+| `stock.StockLow` | sends `stock.OrderFromSupplier{jobId, sku}`; schedules a deadline in `PARTNER_TIMEOUT`; for a `poll-` SKU, sends `stock.PollSupplier{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
+| `stock.SupplierDelivered` | sends `stock.Restock{sku, quantity: RESTOCK_QUANTITY}`; ends |
+| the deadline | publishes `stock.RestockFailed{jobId, sku, reason: TIMEOUT}`; ends |
+| `SagaCommandFailed` | publishes `stock.RestockFailed{jobId, sku, reason: the failure's name}`; ends |
+
+**payments.Payment** (`example-c`), started by `payments.PaymentRequested`, associated by `paymentId`. The partner job
+is `{jobId: paymentId, name: customer}`. `example-c`: the partner is polled for every job (no reply target is sent).
+
+| On | It does |
+|---|---|
+| `payments.PaymentRequested` | sends `payments.SubmitToGateway{jobId: paymentId, customer}`; schedules a deadline in `PARTNER_TIMEOUT`; sends `payments.PollGateway{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
+| `payments.GatewayAnswered` | publishes `payments.PaymentDeclined{reason: DECLINED}` for a customer that starts with `declined-`, else `payments.PaymentAuthorized`; ends |
+| the deadline | publishes `payments.PaymentDeclined{reason: TIMEOUT}`; ends |
+| `SagaCommandFailed` | publishes `payments.PaymentDeclined{reason: the failure's name}`; ends |
+| `payments.PaymentRefunded` | ends, publishing nothing |
+
+**shipping.Shipment** (`example-d`), started by `shipping.ShipmentCreated`, associated by `shipmentId`. The partner job
+is `{jobId: shipmentId, name: customer}`. `example-d`: the partner is polled for every job (no reply target is sent).
+
+| On | It does |
+|---|---|
+| `shipping.ShipmentCreated` | sends `shipping.RequestLabel{jobId: shipmentId, customer}`; schedules the deadline `label-timeout` in `PARTNER_TIMEOUT`; sends `shipping.PollCarrier{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
+| `shipping.LabelReady` | cancels `label-timeout` and the polling; publishes `shipping.ShipmentDispatched`; schedules the deadline `deliver` in `DELIVERY_TIME` |
+| the deadline `deliver` | sends `shipping.MarkDelivered{shipmentId}` |
+| `shipping.ShipmentDelivered` | ends |
+| the deadline `label-timeout` | publishes `shipping.ShipmentCancelled{reason: TIMEOUT}`; ends |
+| `SagaCommandFailed` | publishes `shipping.ShipmentCancelled{reason: the failure's name}`; ends |
+| `shipping.ShipmentCancelled` | ends |
+
+**A saga that publishes an outcome sets the status in the instance's memory before it records the event**, so a
+command that follows the event never meets the old status: `payments.PaymentAuthorized` → `AUTHORIZED`;
+`payments.PaymentDeclined` → `DECLINED` with its `reason`; `shipping.ShipmentDispatched` → `DISPATCHED`;
+`shipping.ShipmentCancelled` → `CANCELLED` with its `reason`; `stock.RestockFailed` → `restockStatus` `FAILED` and
+`restockReason` its `reason`. A status that is already final (`REFUNDED`, `CANCELLED`, `DELIVERED`) is never
+overwritten, and the event is then not published.
+
+## Plain event handlers
+
+Every service has one handler per story event (the sixteen of the Types table with `all four` in "Declared by") in its
+`default` processor: it records the event for `GET /events/seen` ([http.md](http.md#get-eventsseentypecontains)) and
+then applies the service's reaction, if it has one:
+
+| Service | Event | Reaction |
+|---|---|---|
+| example-a | `shipping.ShipmentDispatched` / `payments.PaymentRefunded` / `stock.StockReleased` / `shipping.ShipmentCancelled` | the order's flag `dispatched` / `refunded` / `stockReleased` / `shipmentCancelled` becomes `true` |
+| example-b | `orders.OrderCancelled` | releases the order's reservation, exactly as `stock.ReleaseStock` (whichever comes first releases; the other finds nothing) |
+| example-b | `orders.OrderCompleted` | the order's reservation, when `RESERVED`, becomes `COMMITTED` |
+| example-c | `orders.OrderCancelled` / `shipping.ShipmentDelivered` | the payment of that order: `orderCancelled` / `settled` becomes `true` |
+| example-d | `payments.PaymentCaptured` / `orders.OrderCancelled` | the shipment of that order: `paid` / `orderCancelled` becomes `true` |
+
+A reaction to an order, payment or shipment the instance does not know does nothing. These handlers run beside the
+sagas: an event a saga acts on is also recorded and reacted to here.

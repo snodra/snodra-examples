@@ -37,7 +37,7 @@ def test_catalogue_lists_every_contract(service, hub, hub2):
 @pytest.mark.platform
 def test_shared_types_have_four_owners(hub, hub2):
     shared = [row.type for row in type_rows() if row.kind.startswith("shared ")]
-    assert len(shared) == 4, shared
+    assert len(shared) == 5, shared
 
     def owned(h) -> None:
         problems = []

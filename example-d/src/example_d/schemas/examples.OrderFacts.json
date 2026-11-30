@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.OrderFacts",
+  "type": "object",
+  "properties": {
+    "orderId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "orderId"
+  ]
+}

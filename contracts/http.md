@@ -33,7 +33,7 @@ Every error answer has this body, except `POST /printer/webhook` (its answers ha
 | Status | `error` | When |
 |---|---|---|
 | 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON or whose `value` is not a string |
-| 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome) |
+| 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome, an order, payment or shipment the instance does not know) |
 
 and, when a request through the hub fails, the name of the hub's error code (`ErrorCode` of the hub protocol), or
 `UNAVAILABLE` when the service has no connection to any hub:
@@ -157,8 +157,9 @@ Answer of `example-c`:
 ## GET /events/seen?type=&contains=
 
 The toy events (`examples.GreetingDelivered`, `examples.TextShouted`, `examples.TextReversed`, `examples.DiceRolled`,
-`examples.CoinFlipped`) that this instance's `default` processor handled, newest last. The instance keeps the last 200
-in memory; the filters apply to those.
+`examples.CoinFlipped`) and the sixteen story events ([messages.md, Plain event handlers](messages.md#plain-event-handlers))
+that this instance's `default` processor handled, newest last. The instance keeps the last 200 in memory; the filters
+apply to those.
 
 - `type` (optional): only events of exactly this type.
 - `contains` (optional): only events with **any** string value in their payload (any field: `name`, `text`, `id`,
@@ -474,7 +475,8 @@ read, as [partner.md, The webhook](partner.md#the-webhook) says. `deliveryId` is
 per print ([partner.md, The notification](partner.md#the-notification)): the service applies a delivery once, however
 often it is sent and whichever way (webhook or topic) it comes. `example-a`
 turns it into `examples.PostcardPrinted{jobId, name}`, `example-b` into `examples.BannerPrinted{jobId, text}` (`text`
-is `name`).
+is `name`), or, for a restock job (`jobId` starting with `restock-`), into `stock.SupplierDelivered{jobId, sku}`
+(`sku` is `name`) for its restock saga ([messages.md, The story's sagas](messages.md#the-storys-sagas)).
 
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
 signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
@@ -508,6 +510,323 @@ no `reason` field, or `FAILED` with its `reason`. 404 `NOT_FOUND` while the bann
 
 For `GET /postcards/{jobId}` and `GET /banners/{jobId}` alike, the outcome is kept in memory by the instance that
 handled the event; with several instances, ask each.
+
+## The story
+
+The order story of [messages.md, The story](messages.md#the-story): `example-a` serves the orders, `example-b` the
+stock, `example-c` the payments, `example-d` the shipments, and all four serve `GET /scatter/order-facts`. What the
+prefixes of `sku` and `customer` decide is in [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix), the
+values (stock, price, deadlines) in [messages.md, The story: values](messages.md#the-story-values).
+
+- **The story's state is per instance and in memory**: lost on restart; with several instances of a service, an
+  order's state may sit on another instance than the one an endpoint reaches. No test runs the story on more than one
+  instance of a service.
+- **`example-c`: the partner is polled for every job.**
+- **`example-d`: the partner is polled for every job.**
+- **Refused, 400 `BAD_REQUEST`:** a missing or blank string of a body, a blank id in the path, a missing `quantity` or
+  `amount` or one below 1, a negative `take`, a `credit` below 1, a negative `updates`, a `timeoutMs` below 1. An
+  optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`) may be left out; given, it is a string
+  that is not blank.
+- **Commands answer the handler's reply**, as received. A command the handler refuses (out of stock, a refused
+  capture) is a 502 `HANDLER_ERROR`; any other failed request answers as in [Errors](#errors).
+- **Routing keys.** An endpoint sends its command with the order's `orderId` as routing key when the request names it
+  or the endpoint learned it (`…/capture` and `…/refund` ask `payments.GetPayment` first); otherwise with the id it has
+  (`sku` for a restock, `shipmentId` for a shipment's cancel or delivery).
+
+### POST /orders (example-a)
+
+Sends `orders.PlaceOrder`; `orderId` is made as `ord-<uuid>` (a random UUID) when the request has none. Request:
+
+```json
+{"customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+Answer, **202**, the reply (`PLACED`, or the current status of an order already known):
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "PLACED"}
+```
+
+### POST /orders/{orderId}/cancel (example-a)
+
+Sends `orders.CancelOrder{orderId, reason: "REQUESTED", detail: ""}`. No request body. Answer, 200, the reply; 404
+`NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CANCELLED"}
+```
+
+### GET /orders/{orderId} (example-a)
+
+Sends `orders.GetOrder`. Answer, 200, the `Order`; 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "amount": 20, "status": "COMPLETED", "reason": "", "detail": "", "dispatched": true, "refunded": false,
+ "stockReleased": false, "shipmentCancelled": false}
+```
+
+### POST /stock/{sku}/reserve (example-b)
+
+Sends `stock.ReserveStock{orderId, sku, quantity}`, `sku` from the path. Request:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "quantity": 2}
+```
+
+Answer, 200, the reply; out of stock, 502 `HANDLER_ERROR`:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "sku": "mug-blue", "quantity": 2, "level": 98}
+```
+
+### POST /stock/{sku}/release (example-b)
+
+Sends `stock.ReleaseStock{orderId}`; the reservation is found by `orderId`, whatever its SKU (the path's `sku` is not
+sent). Request:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+Answer, 200, the reply (`released` `false` when there was nothing to release):
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "released": true}
+```
+
+### POST /stock/{sku}/restock (example-b)
+
+Sends `stock.Restock{sku, quantity}`, `sku` from the path. Request:
+
+```json
+{"quantity": 100}
+```
+
+Answer, 200, the `StockLevel` after it:
+
+```json
+{"sku": "mug-blue", "level": 198, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}
+```
+
+### GET /stock/{sku} (example-b)
+
+Sends `stock.GetStockLevel`. Answer, 200, the `StockLevel`, never 404 (an SKU never touched answers its initial level):
+
+```json
+{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}
+```
+
+### POST /payments (example-c)
+
+Sends `payments.AuthorizePayment`; `paymentId` is `pay-<orderId>` when the request has none. Request:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "amount": 20,
+ "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+Answer, **202**, the reply (`PENDING`, or the current status of a payment already known):
+
+```json
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "PENDING"}
+```
+
+### POST /payments/{paymentId}/capture (example-c)
+
+Asks `payments.GetPayment` first: an unknown payment is a 404 `NOT_FOUND` and nothing is sent. Then sends
+`payments.CapturePayment{paymentId}`. No request body. Answer, 200, the reply; a refused capture, 502
+`HANDLER_ERROR`:
+
+```json
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CAPTURED"}
+```
+
+### POST /payments/{paymentId}/refund (example-c)
+
+Asks `payments.GetPayment` first: an unknown payment is a 404 `NOT_FOUND` and nothing is sent. Then sends
+`payments.RefundPayment{paymentId}`. No request body. Answer, 200, the reply:
+
+```json
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "REFUNDED"}
+```
+
+### GET /payments/{paymentId} (example-c)
+
+Sends `payments.GetPayment`. Answer, 200, the `Payment`; 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "amount": 20, "status": "CAPTURED", "reason": "", "orderCancelled": false,
+ "settled": false}
+```
+
+### POST /shipments (example-d)
+
+Sends `shipping.CreateShipment`; `shipmentId` is `ship-<orderId>` when the request has none. Request:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
+ "shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+Answer, **202**, the reply (`CREATED`, or the current status of a shipment already known):
+
+```json
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CREATED"}
+```
+
+### POST /shipments/{shipmentId}/cancel (example-d)
+
+Sends `shipping.CancelShipment{shipmentId}`. No request body. Answer, 200, the reply; 404 `NOT_FOUND` when its status
+is `UNKNOWN`:
+
+```json
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CANCELLED"}
+```
+
+### POST /shipments/{shipmentId}/delivered (example-d)
+
+Sends `shipping.MarkDelivered{shipmentId}`. No request body. Answer, 200, the reply (unchanged unless the shipment was
+`DISPATCHED`); 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "DELIVERED"}
+```
+
+### GET /shipments/{shipmentId} (example-d)
+
+Sends `shipping.GetShipment`. Answer, 200, the `Shipment`; 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2, "status": "DELIVERED", "reason": "", "paid": true,
+ "orderCancelled": false}
+```
+
+### Lists: GET R?prefix=&take=0&credit=64
+
+Each service serves one on its resource `R`: `/orders` (`orders.ListOrders`), `/stock` (`stock.ListStock`),
+`/payments` (`payments.ListPayments`), `/shipments` (`shipping.ListShipments`). It streams the type with `{prefix}`
+(`prefix` optional, `""`: all) and collects the stream, then answers **200** `{"items": […], "count": n}`, the items in
+the order they arrived. `credit` is the credit window, as in `/stream/rows`; `take` above 0 stops the collector after
+that many items and cancels the stream (a normal end: 200 with at most `take` items). The stream's idle timeout is
+5 seconds; a stream that ends with an error answers with that error's status and body, as `/stream/rows`.
+
+### GET /orders?prefix=ord-&take=0&credit=64 (example-a)
+
+```json
+{"items": [{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+            "quantity": 2, "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false,
+            "refunded": false, "stockReleased": false, "shipmentCancelled": false}],
+ "count": 1}
+```
+
+### GET /stock?prefix=mug-&take=0&credit=64 (example-b)
+
+```json
+{"items": [{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}], "count": 1}
+```
+
+### GET /payments?prefix=pay-&take=0&credit=64 (example-c)
+
+```json
+{"items": [{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+            "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "amount": 20,
+            "status": "PENDING", "reason": "", "orderCancelled": false, "settled": false}],
+ "count": 1}
+```
+
+### GET /shipments?prefix=ship-&take=0&credit=64 (example-d)
+
+```json
+{"items": [{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+            "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+            "quantity": 2, "status": "CREATED", "reason": "", "paid": false, "orderCancelled": false}],
+ "count": 1}
+```
+
+### Watches: GET R/{id}/watch?updates=1&timeoutMs=10000
+
+Each service serves one on its resource `R`: `/orders/{orderId}/watch` (`orders.WatchOrder`), `/stock/{sku}/watch`
+(`stock.WatchStockLevel`), `/payments/{paymentId}/watch` (`payments.WatchPayment`), `/shipments/{shipmentId}/watch`
+(`shipping.WatchShipment`). It subscribes to the type with the id, collects the initial result and then up to
+`updates` updates, and cancels the subscription, exactly as `/subscribe/counter`: the same parameters, refusals and
+answers, **200** `{"initial", "updates", "complete"}` or an error. An unknown order, payment or shipment is a 200 whose
+`initial.status` is `UNKNOWN`; an SKU never touched is a 200 whose `initial` is its initial level.
+
+### GET /orders/{orderId}/watch?updates=1&timeoutMs=10000 (example-a)
+
+```json
+{"initial": {"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+             "quantity": 2, "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false,
+             "refunded": false, "stockReleased": false, "shipmentCancelled": false},
+ "updates": [{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+              "quantity": 2, "amount": 20, "status": "CONFIRMED", "reason": "", "detail": "", "dispatched": false,
+              "refunded": false, "stockReleased": false, "shipmentCancelled": false}],
+ "complete": true}
+```
+
+### GET /stock/{sku}/watch?updates=1&timeoutMs=10000 (example-b)
+
+```json
+{"initial": {"sku": "mug-blue", "level": 100, "reserved": 0, "restockStatus": "NONE", "restockReason": ""},
+ "updates": [{"sku": "mug-blue", "level": 98, "reserved": 2, "restockStatus": "NONE", "restockReason": ""}],
+ "complete": true}
+```
+
+### GET /payments/{paymentId}/watch?updates=1&timeoutMs=10000 (example-c)
+
+```json
+{"initial": {"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+             "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "amount": 20,
+             "status": "PENDING", "reason": "", "orderCancelled": false, "settled": false},
+ "updates": [{"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+              "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "amount": 20,
+              "status": "AUTHORIZED", "reason": "", "orderCancelled": false, "settled": false}],
+ "complete": true}
+```
+
+### GET /shipments/{shipmentId}/watch?updates=1&timeoutMs=10000 (example-d)
+
+```json
+{"initial": {"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+             "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+             "quantity": 2, "status": "CREATED", "reason": "", "paid": false, "orderCancelled": false},
+ "updates": [{"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+              "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+              "quantity": 2, "status": "DISPATCHED", "reason": "", "paid": true, "orderCancelled": false}],
+ "complete": true}
+```
+
+### GET /scatter/order-facts?orderId=ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17 (all four)
+
+`examples.OrderFacts` `{orderId}` as a scatter-gather to every live instance of every service that serves it, with a
+deadline of 3 seconds for the whole gather; it ends when every target answered, or at the deadline. A missing or blank
+`orderId` is a 400. The answer is exactly as `/scatter/inventory`'s, **200** `{"parts", "failed", "timedOut"}`, each
+part's `result` an `OrderFactsAnswer` exactly as the handler wrote it
+([messages.md, examples.OrderFacts](messages.md#examplesorderfacts)); a gather with no target at all is a 503
+`NO_HANDLER`.
+
+```json
+{
+  "parts": [
+    {"service": "example-a", "instance": "0c2f6e1a-8d4b-4b7e-9a3c-5f1d2e3a4b5c",
+     "result": {"service": "example-a", "instance": "1a2b3c4d5e6f",
+                "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CONFIRMED",
+                "facts": [{"type": "orders.OrderPlaced", "at": "2026-11-30T12:00:00.123Z"},
+                          {"type": "orders.OrderConfirmed", "at": "2026-11-30T12:00:02.123Z"}]},
+     "error": null},
+    {"service": "example-b", "instance": "example-b-3f2a",
+     "result": {"service": "example-b", "instance": "3f2a9c1d0b7e",
+                "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "RESERVED",
+                "facts": [{"type": "stock.StockReserved", "at": "2026-11-30T12:00:00.456Z"}]},
+     "error": null}
+  ],
+  "failed": 0,
+  "timedOut": 0
+}
+```
 
 ## GET /schedule
 
