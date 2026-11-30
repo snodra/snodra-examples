@@ -538,7 +538,7 @@ runs on the host, as each service's README explains). Every service also reads `
 | `EXAMPLES_SCHEDULE` | all four | `on` (`off` under `make quiet`) | `on` | the built-in schedule, `on` or `off` |
 | `EXAMPLES_SCHEDULE_MIN` | all four | `30s` | `30s` | the shortest wait before a round |
 | `EXAMPLES_SCHEDULE_MAX` | all four | `60s` | `60s` | the longest wait before a round |
-| `PARTNER_URL` | a, b, c | `http://fake-partner:8080` | `http://localhost:8095` | where `fake-partner` is |
+| `PARTNER_URL` | all four | `http://fake-partner:8080` | `http://localhost:8095` | where `fake-partner` is |
 | `PARTNER_WEBHOOK_SECRET` | a, b | `dev-only-partner-webhook-secret` | the same | the webhook secret shared with `fake-partner` (a dev-only value) |
 | `PARTNER_REPLY_WEBHOOK` | a, b | `http://example-a:8080/printer/webhook`, `http://example-b:8080/printer/webhook` | `http://localhost:<the HTTP port>/printer/webhook` | the service's webhook as the partner reaches it, sent with every job |
 | `PARTNER_TOPIC` | a, b | `partner.example-a.events`, `partner.example-b.events` | the same | the service's reply topic, sent with every job and consumed by the service |

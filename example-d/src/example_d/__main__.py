@@ -1,9 +1,11 @@
 """example-d, the Python example service of the Snodra examples, on the library ``snodra-messaging``: the coin toy
-(:mod:`example_d.coin`), its share of the shared queries (:mod:`example_d.shared`), the toy events it sees
-(:mod:`example_d.events`) and the audit (:mod:`example_d.audit`, :mod:`example_d.deadletters`), with the HTTP API every
-example service serves (:mod:`example_d.http`, :mod:`example_d.ring`) and the built-in schedule that calls it
-(:mod:`example_d.schedule`). Kafka is its event store; MongoDB, through the MongoDB add-on, its message store (the
-outbox, the processed events, the dead letters and the processor control).
+(:mod:`example_d.coin`), the shipments of the order story (:mod:`example_d.shipments`), their saga
+(:mod:`example_d.shipment_saga`) and the carrier it calls (:mod:`example_d.partner`), its share of the shared queries
+(:mod:`example_d.shared`, :mod:`example_d.facts`), the events it sees (:mod:`example_d.events`) and the audit
+(:mod:`example_d.audit`, :mod:`example_d.deadletters`), with the HTTP API every example service serves
+(:mod:`example_d.http`, :mod:`example_d.ring`) and the built-in schedule that calls it (:mod:`example_d.schedule`).
+Kafka is its event store; MongoDB, through the MongoDB add-on, its message store (the outbox, the processed events, the
+dead letters, the processor control, the sagas, their deadlines and the external calls).
 
 Run it with ``python -m example_d``.
 """
@@ -24,11 +26,15 @@ from example_d.audit import Audit, audit_routes, register_audit
 from example_d.coin import Coin, register_coin
 from example_d.deadletters import HubControl, dead_letter_routes
 from example_d.events import EventsSeen, event_routes, register_events
+from example_d.facts import facts_routes, register_facts
 from example_d.http import build_http
+from example_d.partner import Partner, register_carrier
 from example_d.ring import RingCaller, ring_routes
 from example_d.schedule import Schedule, ScheduleSettings, schedule_routes
 from example_d.settings import Settings
 from example_d.shared import Shared, register_shared, shared_routes
+from example_d.shipment_saga import register_shipment_saga
+from example_d.shipments import Shipments, register_shipments, story_routes
 from example_d.telemetry import init_metrics
 
 log = logging.getLogger("example_d")
@@ -80,10 +86,15 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     shared = Shared(settings.service, settings.instance)
     seen = EventsSeen()
     audit = Audit()
+    shipments = Shipments()
     control = HubControl(settings.hub_http_urls, settings.hub_token_file, settings.service)
     register_coin(app, coin)
     register_shared(app, shared)
-    register_events(app, seen)
+    register_shipments(app, shipments)
+    register_carrier(app, Partner(settings.partner_url))
+    register_shipment_saga(app, shipments)
+    register_facts(app, settings.service, settings.instance, shipments)
+    register_events(app, seen, shipments)
     register_audit(app, audit)
     schedule = Schedule(schedule_settings, app, RingCaller(app, settings.service, settings.neighbour), shared)
 
@@ -94,6 +105,8 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
             ring_routes(app, settings.service, settings.neighbour),
             event_routes(seen),
             shared_routes(app, shared),
+            story_routes(app),
+            facts_routes(app),
             audit_routes(app, audit),
             dead_letter_routes(control),
         ],

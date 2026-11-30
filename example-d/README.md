@@ -12,8 +12,19 @@ PyPI, pinned in `uv.lock`.
 
 - **The coin toy**: the command `examples.FlipCoin` (replies `heads` when `len(caller)` is even, else `tails`, and
   publishes `examples.CoinFlipped`) and the query `examples.CountFlips`.
-- **Its share of what every service does**: the four shared queries (`examples.Inventory` answers a count of 9), the
-  five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
+- **The shipments of the order story** (`shipping`): the commands `shipping.CreateShipment`,
+  `shipping.CancelShipment` and `shipping.MarkDelivered`, the queries `shipping.GetShipment`, `shipping.ListShipments`
+  (streaming) and `shipping.WatchShipment` (subscription), and their endpoints under `/shipments`. A shipment is
+  `ship-<orderId>` unless the request names one.
+- **The shipment saga `shipping.Shipment`**: it takes each shipment to the partner, `fake-partner` as carrier, and
+  publishes `shipping.ShipmentDispatched` once the label is ready, then `shipping.ShipmentDelivered` 3 seconds later, or
+  `shipping.ShipmentCancelled` (no label within 30 s: `TIMEOUT`; a submit whose outcome is unknown:
+  `UNKNOWN_OUTCOME`). See [The carrier is polled](#the-carrier-is-polled).
+- **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 9;
+  `examples.OrderFacts` answers the status of the order's shipment and the shipping events it published for it), the
+  five toy events and the sixteen story events in its `default` processor (`payments.PaymentCaptured` and
+  `orders.OrderCancelled` also set the flags `paid` and `orderCancelled` of the order's shipments), the audit notes in
+  its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-a`**, which closes the ring: `/ring/command` and `/ring/query` send
   `examples.SendGreeting` and `examples.CountGreetings` to it by wire name. While no `example-a` runs they answer the
   hub's `NO_HANDLER` (503).
@@ -21,9 +32,37 @@ PyPI, pinned in `uv.lock`.
   (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
   on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
-Its state is in memory (the flip counts, the counters, the events seen, the audit lists) except what the library keeps
-in its MongoDB database `example-d` (the outbox, the processed events, the dead letters, the processor control); the
-store prepares its collections and indexes at startup.
+Its state is in memory (the flip counts, the counters, the events seen, the audit lists, the shipments and the order
+facts) except what the library keeps in its MongoDB database `example-d` (the outbox, the processed events, the dead
+letters, the processor control, the sagas, their deadlines and the external calls); the store prepares its collections
+and indexes at startup.
+
+## The carrier is polled
+
+The shipment saga starts on `shipping.ShipmentCreated`, which `shipping.CreateShipment` publishes. It sends
+`shipping.RequestLabel` to this service's own idempotent handler, which posts the job
+`{jobId: <shipmentId>, name: <customer>}` to `fake-partner` with the command's `idempotency-key` as its
+`Idempotency-Key` and **no reply target**: the partner notifies nobody of this service's jobs. So the saga asks: from
+its start, every 2 seconds, it sends `shipping.PollCarrier` with the attempt number, whatever the customer's prefix;
+that handler (idempotent too) calls `GET /jobs/{jobId}` once and, when the job reads `DONE`, publishes
+`shipping.LabelReady`, keyed by the shipment. The saga then stops polling, dispatches the shipment
+(`shipping.ShipmentDispatched`) and, 3 seconds later, sends `shipping.MarkDelivered`; the shipment's
+`shipping.ShipmentDelivered` ends it. A carrier that answers slowly (`poll-`, 5 s) is found by a later poll; one that
+never answers (`silent-`) leaves the shipment to the saga's 30-second deadline (`TIMEOUT`).
+
+The partner's errors are classified by the handlers, and the saga relay acts on them: a connection never made, a 5xx
+or a 429 are retryable (the relay sends the command again later, under the same key); a connection that broke after
+the job went out (a `crash-` job) is an unknown outcome, which the saga hears as `UNKNOWN_OUTCOME` and cancels the
+shipment with; another 4xx is a permanent failure (`FAILED`). A poll that fails is always retryable, and a job the
+partner does not know (404) is simply not done yet. Each call to the partner has a connection of its own, 3 seconds to
+connect and 5 to read.
+
+The saga sets the outcome in this instance's memory before it records the event, so a command that follows the event
+never meets the old status. A shipment cancelled on request (`POST /shipments/{id}/cancel`) or delivered is never
+overwritten: the saga ends on the shipment's `shipping.ShipmentCancelled`, and an answer that still arrives publishes
+nothing. The library may run an event and a deadline of one saga side by side and keeps the one that commits first:
+an outcome that meets another outcome of the same saga, not yet committed, fails its handling, which is attempted
+again and then finds the saga ended.
 
 ## Dead letters go through the hub
 
@@ -46,13 +85,18 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | Feature | File |
 |---|---|
 | Main: the stores, the registrations, the HTTP server, the shutdown | `__main__.py` |
-| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_MONGO_*`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, the host name) | `settings.py` |
+| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_MONGO_*`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, `PARTNER_URL`, the host name) | `settings.py` |
 | The message types, with the shared schemas as overrides (`message_type(..., schema=, response_schema=)`) | `messages.py` |
 | The shared schemas: `schemas/`, byte-for-byte copies of `contracts/schemas/`, and `shared_type` | `schemas.py` |
 | The toy: `FlipCoin`, `CountFlips` (`@app.command_handler`, `@app.query_handler`, `app.publish`) | `coin.py` |
-| The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (`gather`, `stream`, `subscribe`) | `shared.py` |
+| The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (`gather`, `stream`, `subscribe`; the scatter-gather, list and watch the story uses too) | `shared.py` |
 | The ring: the toy of every service, the other three sent by wire name (example-d's own by its dataclasses); `/ring/*`, `/toy/*` | `ring.py` |
-| The toy events seen by the `default` processor (`@app.event_handler`); `/events/seen` | `events.py` |
+| The story's message types: the shipments, the saga's private types, the sixteen story events, `examples.OrderFacts` | `story_messages.py` |
+| The shipments: the commands, the queries, the watch; `/shipments/**` | `shipments.py` |
+| The shipment saga `shipping.Shipment` (`@app.saga`, `saga_start`, `saga_event`, `saga_deadline`, `saga_command_failed`) | `shipment_saga.py` |
+| The partner as carrier: `POST /jobs`, `GET /jobs/{jobId}`, the two idempotent handlers (`@app.idempotent_command_handler`) | `partner.py` |
+| `examples.OrderFacts` and `/scatter/order-facts` | `facts.py` |
+| The toy and story events seen by the `default` processor (`@app.event_handler`), and the flags they set; `/events/seen` | `events.py` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.py` |
 | The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.py` |
 | The built-in schedule and `GET /schedule` | `schedule.py` |
@@ -62,14 +106,18 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 
 ## Running it alone
 
-In the sandbox, with only what it needs (the hubs, Kafka, MongoDB, Grafana), from the repository root:
+In the sandbox, with only what it needs (the hubs, Kafka, MongoDB, Grafana, and `fake-partner` for the shipments),
+from the repository root:
 
 ```sh
 infra/scripts/dev-hub-pki.sh
-docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait example-d
+docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait example-d fake-partner
 curl -s localhost:8094/info
 curl -s -X POST localhost:8094/toy/command -H 'content-type: application/json' -d '{"value":"ada"}'
 curl -s 'localhost:8094/toy/query?value=ada'
+curl -s -X POST localhost:8094/shipments -H 'content-type: application/json' \
+  -d '{"orderId":"ord-1","customer":"ada","sku":"mug","quantity":1}'
+curl -s localhost:8094/shipments/ship-ord-1     # DISPATCHED about 2 seconds later, DELIVERED 3 seconds after that
 make down
 ```
 
@@ -83,6 +131,7 @@ SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
 SNODRA_STORE_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0' \
 HUB_HTTP_URL=http://localhost:7001,http://localhost:7011 \
 HUB_WRITE_TOKEN_FILE=../infra/.secrets/hub-control/dashboard-write.token \
+PARTNER_URL=http://localhost:8095 \
 uv run python -m example_d
 ```
 
@@ -98,6 +147,7 @@ uv run python -m example_d
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
+| `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the carrier, is (`http://fake-partner:8080` in the sandbox) |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |
 
 The library's other settings (`SNODRA_*`) are those of its configuration page.
@@ -105,7 +155,10 @@ The library's other settings (`SNODRA_*`) are those of its configuration page.
 ## Tests
 
 `uv run pytest` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the outbox),
-the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the ring's
+the shipments (each command's rule, the outcome a saga sets, the facts, the watch's updates, a failed publish taken
+back, the request bodies), the shipment saga on an app started on the in-memory stores against a fake carrier
+(dispatched then delivered, cancelled meanwhile, unknown outcome), the partner client's error classes, the order facts,
+the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the ring's
 by-name messages, the events seen, the error answers and parameters, the settings and the schedule's, and the schema
 overrides against `contracts/schemas/`. `uv run ruff check` and `uv run ruff format --check` keep it tidy. The
 behaviour shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in

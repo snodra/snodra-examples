@@ -12,13 +12,13 @@ dependencies = [
     "snodra-messaging-observability~=0.12.3",
     "fastapi",
     "uvicorn",
+    "httpx2>=2.16.2",
     "opentelemetry-sdk>=1.45.2",
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.2",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.2",
     "pytest",
     "pytest-asyncio",
     "ruff",

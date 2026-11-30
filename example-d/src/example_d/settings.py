@@ -12,6 +12,7 @@ store is built from the two variables below, with example-d's own defaults.
 | SNODRA_STORE_MONGO_DATABASE | example-d | the service's database |
 | HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
+| PARTNER_URL | http://localhost:8095 | where fake-partner, the carrier, is (a trailing ``/`` is dropped) |
 | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 | OTEL_METRIC_EXPORT_INTERVAL | 60000 | how often the metrics are exported, in milliseconds (read by OpenTelemetry) |
 """
@@ -35,6 +36,7 @@ class Settings:
     hub_http_urls: tuple[str, ...]
     hub_token_file: str | None
     otlp_endpoint: str | None
+    partner_url: str
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Settings":
@@ -69,4 +71,5 @@ class Settings:
             hub_http_urls=hubs,
             hub_token_file=value("HUB_WRITE_TOKEN_FILE", "") or None,
             otlp_endpoint=value("SNODRA_OTLP_ENDPOINT", "") or None,
+            partner_url=value("PARTNER_URL", "http://localhost:8095").rstrip("/"),
         )

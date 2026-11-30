@@ -16,6 +16,7 @@ def test_the_defaults() -> None:
     assert settings.hub_http_urls == ("http://localhost:7001",)
     assert settings.hub_token_file is None
     assert settings.otlp_endpoint is None
+    assert settings.partner_url == "http://localhost:8095"
 
 
 def test_the_environment_wins_and_blank_is_unset() -> None:
@@ -30,6 +31,7 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
             "HUB_HTTP_URL": "http://hub:7001/, http://hub-2:7001",
             "HUB_WRITE_TOKEN_FILE": "/run/secrets/token",
             "SNODRA_OTLP_ENDPOINT": "http://otel-lgtm:4317",
+            "PARTNER_URL": "http://fake-partner:8080/",
         }
     )
     assert settings.instance == "abc123"
@@ -40,6 +42,7 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
     assert settings.hub_http_urls == ("http://hub:7001", "http://hub-2:7001")
     assert settings.hub_token_file == "/run/secrets/token"
     assert settings.otlp_endpoint == "http://otel-lgtm:4317"
+    assert settings.partner_url == "http://fake-partner:8080"
 
 
 @pytest.mark.parametrize(

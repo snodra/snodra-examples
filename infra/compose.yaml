@@ -454,8 +454,9 @@ services:
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
-  # example-d, the Python example service (example-d/README.md): the coin toy and its share of the shared queries and
-  # of the audit. Connected to both hubs; Kafka is its event store, MongoDB its message store (database example-d).
+  # example-d, the Python example service (example-d/README.md): the coin toy, its share of the shared queries and of
+  # the audit, and the shipments of the order story, whose saga polls fake-partner (the carrier) for every job.
+  # Connected to both hubs; Kafka is its event store, MongoDB its message store (database example-d).
   # Its ring neighbour is example-a, which closes the ring. The Python library works dead letters only through the
   # hub, so the service's /audit/dead-letters endpoints call the hubs' HTTP API with the write token (the hubs' own
   # mount of .secrets/hub-control, read-only). Metrics go to otel-lgtm over OTLP/gRPC every 5 s.
@@ -479,6 +480,8 @@ services:
       EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
       EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
       EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
+      # The carrier: the saga submits each job with no reply target and polls it.
+      PARTNER_URL: http://fake-partner:8080
       HUB_HTTP_URL: http://hub:7001,http://hub-2:7001
       HUB_WRITE_TOKEN_FILE: /run/secrets/hub-control/dashboard-write.token
       SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317

@@ -139,6 +139,53 @@ def json_object(body: bytes, what: str) -> dict[str, Any]:
     return value
 
 
+class BodyFields:
+    """The fields of a request body that is a JSON object. Each field has the JSON type its endpoint names: a string
+    given as a number, boolean, object, array or ``null``, and a number given as a string, a boolean or with a fraction
+    (``2.0``, ``1e2``), are a 400; nothing is converted (contracts/http.md)."""
+
+    def __init__(self, body: bytes, what: str) -> None:
+        self._fields = json_object(body, what)
+
+    def has(self, name: str) -> bool:
+        """Whether the body names ``name`` (with any value, ``null`` included)."""
+        return name in self._fields
+
+    def text(self, name: str) -> str:
+        """``name``, a JSON string that is not blank."""
+        value = self._fields.get(name)
+        if not isinstance(value, str):
+            raise ApiError.bad_request(f"{name} must be a JSON string")
+        if not value.strip():
+            raise ApiError.bad_request(f"{name} must not be blank")
+        return value
+
+    def integer(self, name: str, minimum: int) -> int:
+        """``name``, a JSON integer of at least ``minimum`` (``true`` is no integer, although Python's ``bool`` is an
+        ``int``)."""
+        value = self._fields.get(name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ApiError.bad_request(f"{name} must be a JSON integer")
+        if value < minimum:
+            raise ApiError.bad_request(f"{name} must be at least {minimum}")
+        return value
+
+
+def path_id(value: str, name: str) -> str:
+    """An id of the path, a 400 when it is blank."""
+    if not value.strip():
+        raise ApiError.bad_request(f"{name} must not be blank")
+    return value
+
+
+_CODEC = snodra.JsonCodec()
+
+
+def wire(message: object) -> Any:
+    """``message`` as the library writes it on the wire (camelCase field names), for an answer that shows it so."""
+    return json.loads(_CODEC.encode(message))
+
+
 def body_value(body: bytes) -> str:
     """The value of a request body ``{"value": "..."}``: a JSON string that is not blank."""
     value = json_object(body, "a JSON object").get("value")

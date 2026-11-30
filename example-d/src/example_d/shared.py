@@ -7,6 +7,9 @@
 - ``examples.WatchCounter`` (``subscription_handler(shared=True)``) on in-memory counters: ``GET /subscribe/counter``
   subscribes (``subscribe``), ``POST /counters/{name}/increment`` adds one to this instance's counter and emits it;
 - ``examples.OpenSubscriptions`` (``query_handler(shared=True)``): ``GET /subscribe/open`` gathers it.
+
+The scatter-gather, the list and the watch are written once (:func:`gather_view`, :func:`collect_list`,
+:func:`watch`), for these queries and for the story's (``examples.OrderFacts``, the shipments' list and watch).
 """
 
 import asyncio
@@ -18,7 +21,7 @@ from typing import Any, Protocol
 import snodra
 from fastapi import APIRouter, Request
 
-from example_d.http import ApiError, code_name, params
+from example_d.http import ApiError, Params, code_name, params, wire
 from example_d.messages import (
     Counter,
     CounterChanged,
@@ -120,12 +123,13 @@ def register_shared(app: snodra.App, shared: Shared) -> None:
     shared.served = lambda: app.subscriptions_served
 
 
-def _part(part: snodra.Part[InventoryLevel]) -> dict[str, Any]:
-    """A part of ``GET /scatter/inventory``: what the hub says about the target, then its result or its error. A part
-    that failed at its target has the target's code; one whose answer could not be read has none."""
+def _part(part: snodra.Part[Any]) -> dict[str, Any]:
+    """A part of a scatter-gather's answer: what the hub says about the target, then its result as the handler wrote it
+    or its error. A part that failed at its target has the target's code; one whose answer could not be read has
+    none."""
     view: dict[str, Any] = {"service": part.service, "instance": part.instance, "result": None, "error": None}
     if part.error is None and part.value is not None:
-        view["result"] = asdict(part.value)
+        view["result"] = wire(part.value)
     elif isinstance(part.error, snodra.HubError):
         view["error"] = {"code": code_name(part.error.code), "message": part.error.message}
     else:
@@ -133,17 +137,24 @@ def _part(part: snodra.Part[InventoryLevel]) -> dict[str, Any]:
     return view
 
 
-async def scatter(app: snodra.App, item: str, max_results: int) -> dict[str, Any]:
-    """``examples.Inventory`` for ``item`` as a scatter-gather: ``GET /scatter/inventory``, and the built-in
-    schedule."""
-    gathered = await app.gather(Inventory(item=item), InventoryLevel, max_results=max_results, timeout=GATHER_DEADLINE)
+async def gather_view[R](app: snodra.App, query: object, result: type[R], max_results: int = 0) -> dict[str, Any]:
+    """``query`` as a scatter-gather to every live instance of every service that serves it, within
+    :data:`GATHER_DEADLINE`: ``{"parts", "failed", "timedOut"}``; a gather with no target at all is the hub's
+    ``NO_HANDLER``."""
+    gathered = await app.gather(query, result, max_results=max_results, timeout=GATHER_DEADLINE)
     if gathered.targets == 0 and not gathered.parts:
-        raise snodra.HubError(snodra.ErrorCode.NO_HANDLER, "no instance serves examples.Inventory")
+        raise snodra.HubError(snodra.ErrorCode.NO_HANDLER, f"no instance serves {type(query).__name__}")
     return {
         "parts": [_part(part) for part in gathered.parts],
         "failed": gathered.failed,
         "timedOut": gathered.timed_out,
     }
+
+
+async def scatter(app: snodra.App, item: str, max_results: int) -> dict[str, Any]:
+    """``examples.Inventory`` for ``item`` as a scatter-gather: ``GET /scatter/inventory``, and the built-in
+    schedule."""
+    return await gather_view(app, Inventory(item=item), InventoryLevel, max_results)
 
 
 async def collect_rows(
@@ -167,27 +178,58 @@ async def collect_rows(
     return {"rows": rows, "count": len(rows), "service": rows[0]["service"] if rows else None}
 
 
-async def watch_counter(
-    app: snodra.App, name: str, wanted: int, wait: float, opened: Callable[[], object] = lambda: None
+async def collect_list[T](app: snodra.App, query: object, item: type[T], take: int, credit: int) -> dict[str, Any]:
+    """Streams ``query`` from one instance and collects the items, as the library writes them: ``{"items", "count"}``.
+    ``take`` above 0 stops after that many and cancels the stream (a normal end)."""
+    items: list[Any] = []
+    async with app.stream(query, item, initial_credit=credit, timeout=STREAM_IDLE_TIMEOUT) as stream:
+        async for value in stream:
+            items.append(wire(value))
+            if take > 0 and len(items) >= take:
+                break
+    return {"items": items, "count": len(items)}
+
+
+async def watch[I, U](
+    app: snodra.App,
+    query: object,
+    initial: type[I],
+    update: type[U],
+    wanted: int,
+    wait: float,
+    opened: Callable[[], object] = lambda: None,
 ) -> dict[str, Any]:
-    """Subscribes to the counter ``name``, calls ``opened`` once the initial result is in (the subscription is open),
-    collects up to ``wanted`` updates within ``wait`` seconds, and closes the subscription in every case:
-    ``GET /subscribe/counter``, and the built-in schedule. ``wait`` is also the subscription's timeout."""
-    updates: list[dict[str, Any]] = []
+    """Subscribes to ``query``, calls ``opened`` once the initial result is in (the subscription is open), collects up
+    to ``wanted`` updates within ``wait`` seconds, and closes the subscription in every case. ``wait`` is also the
+    subscription's timeout. The results are written as the library writes them."""
+    updates: list[Any] = []
     # Leaving the block, however it is left, cancels the subscription at the hub.
-    async with app.subscribe(WatchCounter(name=name), Counter, CounterChanged, timeout=wait) as subscription:
-        initial = asdict(subscription.initial)
+    async with app.subscribe(query, initial, update, timeout=wait) as subscription:
+        first = wire(subscription.initial)
         opened()
         if wanted > 0:
             try:
                 async with asyncio.timeout(wait):
-                    async for update in subscription:
-                        updates.append(asdict(update))
+                    async for value in subscription:
+                        updates.append(wire(value))
                         if len(updates) >= wanted:
                             break
             except TimeoutError:
                 pass  # the wait ran out: complete is false
-    return {"initial": initial, "updates": updates, "complete": len(updates) == wanted}
+    return {"initial": first, "updates": updates, "complete": len(updates) == wanted}
+
+
+async def watch_counter(
+    app: snodra.App, name: str, wanted: int, wait: float, opened: Callable[[], object] = lambda: None
+) -> dict[str, Any]:
+    """The counter ``name`` watched (:func:`watch`): ``GET /subscribe/counter``, and the built-in schedule."""
+    return await watch(app, WatchCounter(name=name), Counter, CounterChanged, wanted, wait, opened)
+
+
+def watch_params(p: Params) -> tuple[int, float]:
+    """The parameters of a watch, as ``/subscribe/counter`` reads them: how many updates (``updates``, default 1) and
+    the wait in seconds (``timeoutMs``, default 10 000)."""
+    return p.integer("updates", 1, 0), p.integer("timeoutMs", 10_000, 1) / 1000
 
 
 def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
@@ -220,8 +262,7 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
         updates."""
         p = params(request)
         name = p.text("name", None)
-        wanted = p.integer("updates", 1, 0)
-        timeout = p.integer("timeoutMs", 10_000, 1) / 1000
+        wanted, timeout = watch_params(p)
         return await watch_counter(app, name, wanted, timeout)
 
     @router.post("/counters/{name}/increment")
