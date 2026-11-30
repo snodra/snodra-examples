@@ -4,7 +4,8 @@ between EXAMPLES_SCHEDULE_MIN and EXAMPLES_SCHEDULE_MAX.
 The tests of `TestScheduleOn` recreate the four services once, through `make up`, with a round every 2 to 3 seconds,
 and put the sandbox back under `make quiet` afterwards. Every service consumes every service's audit notes, so the
 `fail-` note of every sixth round parks a dead letter on every service: the letters of the schedule's notes (keyed
-`<service>-<run>-r<round>`) are discarded on every service once the schedule is off again."""
+`<service>-<run>-r<round>`) that the run caused are discarded on every service once the schedule is off again; the
+letters there were before are left alone."""
 
 import re
 import time
@@ -59,12 +60,15 @@ def _letter_ids() -> dict[str, set[str]]:
     return ids
 
 
-def _discard_schedule_letters() -> int:
-    """Discards the letters of the schedule's notes on every service; how many there were."""
+def _discard_schedule_letters(keep: dict[str, set[str]]) -> int:
+    """Discards the letters of the schedule's notes on every service, except the ids in `keep` (by service): those
+    were there before the run; how many were discarded."""
     found = 0
-    for url in SERVICES.values():
+    for name, url in SERVICES.items():
         with httpx.Client(base_url=url, timeout=30.0) as client:
             for letter in _schedule_letters(client):
+                if letter["id"] in keep.get(name, set()):
+                    continue
                 found += 1
                 response = client.delete(f"/audit/dead-letters/{letter['id']}")
                 assert response.status_code in (200, 404), response.text
@@ -81,7 +85,7 @@ def fast_schedule():
     finally:
         make("quiet", **DEFAULTS)
         settled, limit = time.monotonic() + SETTLE, time.monotonic() + 3 * SETTLE
-        while (_discard_schedule_letters() or time.monotonic() < settled) and time.monotonic() < limit:
+        while (_discard_schedule_letters(before) or time.monotonic() < settled) and time.monotonic() < limit:
             time.sleep(5)
 
 
@@ -142,7 +146,7 @@ class TestScheduleOn:
         try:
             eventually(parked, timeout=60, interval=2)
         finally:
-            _discard_schedule_letters()
+            _discard_schedule_letters(before)
 
     @pytest.mark.disruptive
     def test_round_survives_a_stopped_neighbour(self, fast_schedule):
