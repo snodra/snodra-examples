@@ -112,11 +112,19 @@ def register_audit(app: snodra.App, audit: Audit) -> None:
         await audit.reset(reset)
 
 
+async def publish_note(app: snodra.App, key: str, text: str) -> AuditNote:
+    """Publishes an ``examples.AuditNote`` with ``at`` now, keyed by ``key``: ``POST /audit/notes``, and the built-in
+    schedule."""
+    note = AuditNote(key=key, text=text, at=now())
+    await app.publish(note, key=note.key)
+    return note
+
+
 def audit_routes(app: snodra.App, audit: Audit) -> APIRouter:
     router = APIRouter()
 
     @router.post("/audit/notes")
-    async def publish_note(request: Request) -> JSONResponse:
+    async def post_note(request: Request) -> JSONResponse:
         """Publishes the note with ``at`` now, keyed by its key; 202 with the note."""
         fields = json_object(await request.body(), "a note")
         key, text = fields.get("key"), fields.get("text")
@@ -124,8 +132,7 @@ def audit_routes(app: snodra.App, audit: Audit) -> APIRouter:
             raise ApiError.bad_request("key must be a string that is not blank")
         if not isinstance(text, str):
             raise ApiError.bad_request("text must be a string (it may be empty)")
-        note = AuditNote(key=key, text=text, at=now())
-        await app.publish(note, key=note.key)
+        note = await publish_note(app, key, text)
         return JSONResponse(asdict(note), status_code=202)
 
     @router.post("/audit/failing")

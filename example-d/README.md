@@ -17,6 +17,9 @@ PyPI, pinned in `uv.lock`.
 - **Its ring neighbour is `example-a`**, which closes the ring: `/ring/command` and `/ring/query` send
   `examples.SendGreeting` and `examples.CountGreetings` to it by wire name. While no `example-a` runs they answer the
   hub's `NO_HANDLER` (503).
+- **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
+  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
+  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the flip counts, the counters, the events seen, the audit lists) except what the library keeps
 in its MongoDB database `example-d` (the outbox, the processed events, the dead letters, the processor control); the
@@ -52,6 +55,7 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | The toy events seen by the `default` processor (`@app.event_handler`); `/events/seen` | `events.py` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.py` |
 | The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.py` |
+| The built-in schedule and `GET /schedule` | `schedule.py` |
 | HTTP: the FastAPI app, `/info`, the parameters, the error answers | `http.py` |
 | Metrics over OTLP | `telemetry.py` |
 | Image (built with the repository root as context; refuses copies of the schemas that drifted) | `Dockerfile` |
@@ -91,6 +95,7 @@ uv run python -m example_d
 | `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store (a replica set) |
 | `SNODRA_STORE_MONGO_DATABASE` | `example-d` | the service's database |
 | `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour, one of the other three services |
+| `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |
@@ -101,6 +106,7 @@ The library's other settings (`SNODRA_*`) are those of its configuration page.
 
 `uv run pytest` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the outbox),
 the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the ring's
-by-name messages, the events seen, the error answers and parameters, the settings, and the schema overrides against
-`contracts/schemas/`. `uv run ruff check` and `uv run ruff format --check` keep it tidy. The behaviour shared with the
-other services is tested over HTTP by the suite in [tests/](../tests/).
+by-name messages, the events seen, the error answers and parameters, the settings and the schedule's, and the schema
+overrides against `contracts/schemas/`. `uv run ruff check` and `uv run ruff format --check` keep it tidy. The
+behaviour shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in
+[tests/](../tests/).

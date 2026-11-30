@@ -77,36 +77,55 @@ def _answer(target: str, type_: str, reply: Any) -> dict[str, Any]:
     return {"target": target, "type": type_, "reply": reply}
 
 
+class RingCaller:
+    """The calls of the ring and toy endpoints: the neighbour's toy through the hub, and this service's own. The HTTP
+    routes and the built-in schedule call them. ``neighbour`` is another service of the ring (``ValueError`` for
+    example-d itself, whose toy has no wire-name class)."""
+
+    def __init__(self, app: snodra.App, service: str, neighbour: str) -> None:
+        if neighbour == OWNER:
+            raise ValueError(f"{OWNER} is not its own neighbour")
+        self._app = app
+        self._service = service
+        self._toy = toy_of(neighbour)
+
+    async def ring_command(self, value: str) -> dict[str, Any]:
+        reply = await self._app.send(wire_command(self._toy, value), snodra.RawJson)
+        return _answer(self._toy.owner, self._toy.command_type, reply.value)
+
+    async def ring_query(self, value: str) -> dict[str, Any]:
+        reply = await self._app.query(wire_query(self._toy, value), snodra.RawJson)
+        return _answer(self._toy.owner, self._toy.query_type, reply.value)
+
+    async def toy_command(self, value: str) -> dict[str, Any]:
+        flip = await self._app.send(FlipCoin(caller=value), Flip)
+        return _answer(self._service, toy_of(OWNER).command_type, asdict(flip))
+
+    async def toy_query(self, value: str) -> dict[str, Any]:
+        count = await self._app.query(CountFlips(caller=value), FlipCount)
+        return _answer(self._service, toy_of(OWNER).query_type, asdict(count))
+
+
 def ring_routes(app: snodra.App, service: str, neighbour: str) -> APIRouter:
     """The ring and toy routes; ``neighbour`` is another service of the ring (``ValueError`` for example-d itself, whose
     toy has no wire-name class)."""
-    if neighbour == OWNER:
-        raise ValueError(f"{OWNER} is not its own neighbour")
+    caller = RingCaller(app, service, neighbour)
     router = APIRouter()
-    toy = toy_of(neighbour)
 
     @router.post("/ring/command")
     async def ring_command(request: Request) -> dict[str, Any]:
-        value = body_value(await request.body())
-        reply = await app.send(wire_command(toy, value), snodra.RawJson)
-        return _answer(toy.owner, toy.command_type, reply.value)
+        return await caller.ring_command(body_value(await request.body()))
 
     @router.get("/ring/query")
     async def ring_query(request: Request) -> dict[str, Any]:
-        value = params(request).text("value", None)
-        reply = await app.query(wire_query(toy, value), snodra.RawJson)
-        return _answer(toy.owner, toy.query_type, reply.value)
+        return await caller.ring_query(params(request).text("value", None))
 
     @router.post("/toy/command")
     async def toy_command(request: Request) -> dict[str, Any]:
-        value = body_value(await request.body())
-        flip = await app.send(FlipCoin(caller=value), Flip)
-        return _answer(service, toy_of(OWNER).command_type, asdict(flip))
+        return await caller.toy_command(body_value(await request.body()))
 
     @router.get("/toy/query")
     async def toy_query(request: Request) -> dict[str, Any]:
-        value = params(request).text("value", None)
-        count = await app.query(CountFlips(caller=value), FlipCount)
-        return _answer(service, toy_of(OWNER).query_type, asdict(count))
+        return await caller.toy_query(params(request).text("value", None))
 
     return router

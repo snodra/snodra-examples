@@ -2,8 +2,10 @@
 
 import pytest
 import snodra
+from fastapi.testclient import TestClient
 
-from example_d.audit import Audit, reset_view
+from example_d.audit import Audit, audit_routes, reset_view
+from example_d.http import build_http
 from example_d.messages import AuditNote
 
 
@@ -50,3 +52,11 @@ async def test_a_reset_is_recorded_with_its_target_and_ranges() -> None:
     }
     assert [r["target"] for r in audit.resets] == ["earliest", "timestamp 1700", "offsets {0=5, 3=2}", "latest"]
     assert reset_view(snodra.ResetContext("audit", "op", snodra.Latest(), ranges[:1]))["operationId"] == "op"
+
+
+def test_post_audit_notes_publishes_the_note(app: snodra.App) -> None:
+    http = build_http(lambda: {}, [audit_routes(app, Audit())])
+    with TestClient(http) as client:
+        response = client.post("/audit/notes", json={"key": "k1", "text": "hello"})
+    assert response.status_code == 202, response.text
+    assert (response.json()["key"], response.json()["text"]) == ("k1", "hello")

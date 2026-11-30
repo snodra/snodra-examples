@@ -133,6 +133,63 @@ def _part(part: snodra.Part[InventoryLevel]) -> dict[str, Any]:
     return view
 
 
+async def scatter(app: snodra.App, item: str, max_results: int) -> dict[str, Any]:
+    """``examples.Inventory`` for ``item`` as a scatter-gather: ``GET /scatter/inventory``, and the built-in
+    schedule."""
+    gathered = await app.gather(Inventory(item=item), InventoryLevel, max_results=max_results, timeout=GATHER_DEADLINE)
+    if gathered.targets == 0 and not gathered.parts:
+        raise snodra.HubError(snodra.ErrorCode.NO_HANDLER, "no instance serves examples.Inventory")
+    return {
+        "parts": [_part(part) for part in gathered.parts],
+        "failed": gathered.failed,
+        "timedOut": gathered.timed_out,
+    }
+
+
+async def collect_rows(
+    app: snodra.App, count_: int, credit: int, max_results: int = 0, take: int = 0, fail_at: int = 0
+) -> dict[str, Any]:
+    """Streams ``examples.Rows`` from one instance and collects it: ``GET /stream/rows``, and the built-in schedule."""
+    rows: list[dict[str, Any]] = []
+    stream = app.stream(
+        Rows(count=count_, fail_at=fail_at),
+        Row,
+        initial_credit=credit,
+        max_results=max_results,
+        timeout=STREAM_IDLE_TIMEOUT,
+    )
+    # Leaving the block before the end (take) cancels the stream at the hub, which cancels the handler.
+    async with stream as items:
+        async for row in items:
+            rows.append(asdict(row))
+            if take > 0 and len(rows) >= take:
+                break
+    return {"rows": rows, "count": len(rows), "service": rows[0]["service"] if rows else None}
+
+
+async def watch_counter(
+    app: snodra.App, name: str, wanted: int, wait: float, opened: Callable[[], object] = lambda: None
+) -> dict[str, Any]:
+    """Subscribes to the counter ``name``, calls ``opened`` once the initial result is in (the subscription is open),
+    collects up to ``wanted`` updates within ``wait`` seconds, and closes the subscription in every case:
+    ``GET /subscribe/counter``, and the built-in schedule. ``wait`` is also the subscription's timeout."""
+    updates: list[dict[str, Any]] = []
+    # Leaving the block, however it is left, cancels the subscription at the hub.
+    async with app.subscribe(WatchCounter(name=name), Counter, CounterChanged, timeout=wait) as subscription:
+        initial = asdict(subscription.initial)
+        opened()
+        if wanted > 0:
+            try:
+                async with asyncio.timeout(wait):
+                    async for update in subscription:
+                        updates.append(asdict(update))
+                        if len(updates) >= wanted:
+                            break
+            except TimeoutError:
+                pass  # the wait ran out: complete is false
+    return {"initial": initial, "updates": updates, "complete": len(updates) == wanted}
+
+
 def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
     router = APIRouter()
 
@@ -144,18 +201,7 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
     @router.get("/scatter/inventory")
     async def scatter_inventory(request: Request) -> dict[str, Any]:
         p = params(request)
-        item = p.text("item", "widget")
-        max_results = p.integer("maxResults", 0, 0)
-        gathered = await app.gather(
-            Inventory(item=item), InventoryLevel, max_results=max_results, timeout=GATHER_DEADLINE
-        )
-        if gathered.targets == 0 and not gathered.parts:
-            raise snodra.HubError(snodra.ErrorCode.NO_HANDLER, "no instance serves examples.Inventory")
-        return {
-            "parts": [_part(part) for part in gathered.parts],
-            "failed": gathered.failed,
-            "timedOut": gathered.timed_out,
-        }
+        return await scatter(app, p.text("item", "widget"), p.integer("maxResults", 0, 0))
 
     @router.get("/stream/rows")
     async def stream_rows(request: Request) -> dict[str, Any]:
@@ -165,21 +211,7 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
         max_results = p.integer("maxResults", 0, 0)
         take = p.integer("take", 0, 0)
         fail_at = p.integer("failAt", 0, 0)
-        rows: list[dict[str, Any]] = []
-        stream = app.stream(
-            Rows(count=count_, fail_at=fail_at),
-            Row,
-            initial_credit=credit,
-            max_results=max_results,
-            timeout=STREAM_IDLE_TIMEOUT,
-        )
-        # Leaving the block before the end (take) cancels the stream at the hub, which cancels the handler.
-        async with stream as items:
-            async for row in items:
-                rows.append(asdict(row))
-                if take > 0 and len(rows) >= take:
-                    break
-        return {"rows": rows, "count": len(rows), "service": rows[0]["service"] if rows else None}
+        return await collect_rows(app, count_, credit, max_results, take, fail_at)
 
     @router.get("/subscribe/counter")
     async def subscribe_counter(request: Request) -> dict[str, Any]:
@@ -190,20 +222,7 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
         name = p.text("name", None)
         wanted = p.integer("updates", 1, 0)
         timeout = p.integer("timeoutMs", 10_000, 1) / 1000
-        updates: list[dict[str, Any]] = []
-        # Leaving the block, however it is left, cancels the subscription at the hub.
-        async with app.subscribe(WatchCounter(name=name), Counter, CounterChanged, timeout=timeout) as subscription:
-            initial = asdict(subscription.initial)
-            if wanted > 0:
-                try:
-                    async with asyncio.timeout(timeout):
-                        async for update in subscription:
-                            updates.append(asdict(update))
-                            if len(updates) >= wanted:
-                                break
-                except TimeoutError:
-                    pass  # the wait ran out: complete is false
-        return {"initial": initial, "updates": updates, "complete": len(updates) == wanted}
+        return await watch_counter(app, name, wanted, timeout)
 
     @router.post("/counters/{name}/increment")
     async def increment_counter(name: str) -> dict[str, Any]:
