@@ -1,6 +1,11 @@
-//! The five toy events, consumed by this service's `default` processor: every service's, so this instance sees its
-//! own shouts and reversals and, across the ring, everyone else's toys. It keeps the last [`CAPACITY`] in memory,
-//! newest last, for `GET /events/seen?type=&contains=` (contracts/http.md).
+//! The five toy events and the sixteen story events, consumed by this service's `default` processor: every service's,
+//! so this instance sees its own shouts, reversals and stock events and, across the ring, everyone else's toys and
+//! story. It keeps the last [`CAPACITY`] in memory, newest last, for `GET /events/seen?type=&contains=`
+//! (contracts/http.md).
+//!
+//! Each story event's handler records it, then applies example-b's reaction, if it has one (contracts/messages.md,
+//! "Plain event handlers"): `orders.OrderCancelled` releases the order's reservation exactly as `stock.ReleaseStock`
+//! does (publishing `stock.StockReleased`), `orders.OrderCompleted` commits it.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -14,6 +19,12 @@ use snodra_messaging::{Event, SnodraMessagingBuilder};
 
 use crate::http::{AppState, Params};
 use crate::messages::{CoinFlipped, DiceRolled, GreetingDelivered, TextReversed, TextShouted};
+use crate::stock::Stock;
+use crate::story_messages::{
+    OrderCancelled, OrderCompleted, OrderConfirmed, OrderPlaced, PaymentAuthorized,
+    PaymentCaptured, PaymentDeclined, PaymentRefunded, ShipmentCancelled, ShipmentCreated,
+    ShipmentDelivered, ShipmentDispatched, StockLow, StockReleased, StockReserved, StockRestocked,
+};
 
 /// How many events an instance keeps.
 pub const CAPACITY: usize = 200;
@@ -66,8 +77,12 @@ fn has_string_containing(json: &Value, text: &str) -> bool {
     }
 }
 
-/// The five handlers of the `default` processor.
-pub fn register(builder: SnodraMessagingBuilder, seen: &EventsSeen) -> SnodraMessagingBuilder {
+/// The handlers of the `default` processor: the five toy events and the sixteen story events.
+pub fn register(
+    builder: SnodraMessagingBuilder,
+    seen: &EventsSeen,
+    stock: &Stock,
+) -> SnodraMessagingBuilder {
     fn handler<E: Event>(
         builder: SnodraMessagingBuilder,
         seen: &EventsSeen,
@@ -82,7 +97,44 @@ pub fn register(builder: SnodraMessagingBuilder, seen: &EventsSeen) -> SnodraMes
     let builder = handler::<TextShouted>(builder, seen);
     let builder = handler::<TextReversed>(builder, seen);
     let builder = handler::<DiceRolled>(builder, seen);
-    handler::<CoinFlipped>(builder, seen)
+    let builder = handler::<CoinFlipped>(builder, seen);
+
+    let builder = handler::<OrderPlaced>(builder, seen);
+    let builder = handler::<OrderConfirmed>(builder, seen);
+    let builder = handler::<StockReserved>(builder, seen);
+    let builder = handler::<StockReleased>(builder, seen);
+    let builder = handler::<StockRestocked>(builder, seen);
+    let builder = handler::<StockLow>(builder, seen);
+    let builder = handler::<PaymentAuthorized>(builder, seen);
+    let builder = handler::<PaymentDeclined>(builder, seen);
+    let builder = handler::<PaymentCaptured>(builder, seen);
+    let builder = handler::<PaymentRefunded>(builder, seen);
+    let builder = handler::<ShipmentCreated>(builder, seen);
+    let builder = handler::<ShipmentDispatched>(builder, seen);
+    let builder = handler::<ShipmentDelivered>(builder, seen);
+    let builder = handler::<ShipmentCancelled>(builder, seen);
+
+    let events = builder.events();
+    let (cancelled_seen, completed_seen) = (seen.clone(), seen.clone());
+    let (releasing, committing) = (stock.clone(), stock.clone());
+    builder
+        .event::<OrderCancelled, _, _>(move |e, _ctx| {
+            cancelled_seen.add(&e);
+            // Whichever comes first, this or stock.ReleaseStock, releases; the other finds nothing.
+            let released = releasing.release(&e.order_id);
+            let events = events.clone();
+            async move {
+                if let Some(released) = released {
+                    events.publish(&released, Some(&released.order_id)).await?;
+                }
+                Ok(())
+            }
+        })
+        .event::<OrderCompleted, _, _>(move |e, _ctx| {
+            completed_seen.add(&e);
+            committing.commit(&e.order_id);
+            async { Ok(()) }
+        })
 }
 
 pub fn routes() -> Router<AppState> {

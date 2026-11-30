@@ -21,8 +21,8 @@ use futures::stream::BoxStream;
 use serde::Serialize;
 use snodra_messaging::hub::{ScatterOptions, ScatterPart};
 use snodra_messaging::{
-    MessagingError, QueryUpdateEmitter, SendOptions, SnodraMessagingBuilder, StreamOptions,
-    SubscriptionOptions,
+    MessagingError, Query, QueryUpdateEmitter, SendOptions, SnodraMessagingBuilder, StreamOptions,
+    SubscriptionOptions, SubscriptionQuery,
 };
 
 use crate::http::{ApiError, AppState, Params, fits};
@@ -201,19 +201,20 @@ pub struct PartError {
     pub message: String,
 }
 
-/// One part of `GET /scatter/inventory`: what the hub says about the target, then its result or its error.
+/// One part of a scatter-gather (`GET /scatter/inventory`, `GET /scatter/order-facts`): what the hub says about the
+/// target, then its result or its error.
 #[derive(Serialize, Debug, PartialEq, Eq)]
-pub struct InventoryPart {
+pub struct Part<R> {
     pub service: String,
     pub instance: String,
-    pub result: Option<InventoryLevel>,
+    pub result: Option<R>,
     pub error: Option<PartError>,
 }
 
-impl From<ScatterPart<InventoryLevel>> for InventoryPart {
-    fn from(part: ScatterPart<InventoryLevel>) -> InventoryPart {
+impl<R> From<ScatterPart<R>> for Part<R> {
+    fn from(part: ScatterPart<R>) -> Part<R> {
         let (result, error) = match part.outcome {
-            Ok(level) => (Some(level), None),
+            Ok(result) => (Some(result), None),
             Err(e) => (
                 None,
                 Some(PartError {
@@ -222,7 +223,7 @@ impl From<ScatterPart<InventoryLevel>> for InventoryPart {
                 }),
             ),
         };
-        InventoryPart {
+        Part {
             service: part.service,
             instance: part.instance,
             result,
@@ -231,13 +232,35 @@ impl From<ScatterPart<InventoryLevel>> for InventoryPart {
     }
 }
 
-/// `GET /scatter/inventory`'s answer.
+/// The answer of a scatter-gather: the parts in arrival order, the failed ones, the targets the deadline left out.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct InventoryGather {
-    pub parts: Vec<InventoryPart>,
+pub struct Gather<R> {
+    pub parts: Vec<Part<R>>,
     pub failed: u32,
     pub timed_out: u32,
+}
+
+pub type InventoryGather = Gather<InventoryLevel>;
+
+/// `query` as a scatter-gather to every live instance of every service that serves it, within [`GATHER_DEADLINE`],
+/// ending early after `max_results` successful parts when that is above 0. No target at all: 503 `NO_HANDLER`.
+pub async fn gather<Q: Query>(
+    state: &AppState,
+    query: &Q,
+    max_results: u32,
+) -> Result<Gather<Q::Reply>, ApiError> {
+    let options = ScatterOptions {
+        timeout: Some(GATHER_DEADLINE),
+        max_results,
+        priority: None,
+    };
+    let result = state.app.queries().scatter_gather(query, options).await?;
+    Ok(Gather {
+        parts: result.parts.into_iter().map(Part::from).collect(),
+        failed: result.failed,
+        timed_out: result.timed_out,
+    })
 }
 
 async fn scatter_inventory(
@@ -255,21 +278,7 @@ pub async fn scatter(
     item: String,
     max_results: u32,
 ) -> Result<InventoryGather, ApiError> {
-    let options = ScatterOptions {
-        timeout: Some(GATHER_DEADLINE),
-        max_results,
-        priority: None,
-    };
-    let result = state
-        .app
-        .queries()
-        .scatter_gather(&Inventory { item }, options)
-        .await?;
-    Ok(InventoryGather {
-        parts: result.parts.into_iter().map(InventoryPart::from).collect(),
-        failed: result.failed,
-        timed_out: result.timed_out,
-    })
+    gather(state, &Inventory { item }, max_results).await
 }
 
 /// `GET /stream/rows`'s answer: the rows in arrival order, their number, and the service of the first row.
@@ -346,13 +355,17 @@ pub async fn collect_rows(state: &AppState, request: RowsRequest) -> Result<Rows
     })
 }
 
-/// `GET /subscribe/counter`'s answer.
+/// The answer of a watch (`GET /subscribe/counter`, `GET /stock/{sku}/watch`): the initial result, the updates that
+/// arrived, and whether all those asked for did.
 #[derive(Serialize, Debug, PartialEq, Eq)]
-pub struct CounterWatch {
-    pub initial: Counter,
-    pub updates: Vec<CounterChanged>,
+pub struct Watch<I, U> {
+    pub initial: I,
+    pub updates: Vec<U>,
     pub complete: bool,
 }
+
+/// `GET /subscribe/counter`'s answer.
+pub type CounterWatch = Watch<Counter, CounterChanged>;
 
 /// Subscribes to the counter `name`, collects the initial result and up to `updates` updates, and cancels the
 /// subscription in every case. `timeoutMs` bounds the initial result and, separately, the wait for the updates.
@@ -379,15 +392,24 @@ pub async fn watch_counter(
     timeout: Duration,
     opened: impl FnOnce(),
 ) -> Result<CounterWatch, ApiError> {
+    watch(state, &WatchCounter { name }, wanted, timeout, opened).await
+}
+
+/// Subscribes to `query`, calls `opened` once the initial result is in (the subscription is open), collects up to
+/// `wanted` updates within `timeout`, and cancels the subscription in every case. `timeout` also bounds the initial
+/// result.
+pub async fn watch<Q: SubscriptionQuery>(
+    state: &AppState,
+    query: &Q,
+    wanted: usize,
+    timeout: Duration,
+    opened: impl FnOnce(),
+) -> Result<Watch<Q::Initial, Q::Update>, ApiError> {
     let options = SubscriptionOptions {
         timeout: Some(timeout),
         ..SubscriptionOptions::default()
     };
-    let subscription = state
-        .app
-        .sender()
-        .subscribe(&WatchCounter { name }, options)
-        .await?;
+    let subscription = state.app.sender().subscribe(query, options).await?;
     let initial = subscription.initial;
     let mut stream = subscription.updates;
     opened();
@@ -415,7 +437,7 @@ pub async fn watch_counter(
         return Err(e.into());
     }
     let complete = updates.len() == wanted;
-    Ok(CounterWatch {
+    Ok(Watch {
         initial,
         updates,
         complete,
@@ -464,7 +486,7 @@ mod tests {
     use snodra_messaging::hub::{RemoteError, ScatterPart};
     use snodra_messaging::proto::ErrorCode;
 
-    use super::{Counters, InventoryPart, rows};
+    use super::{Counters, Part, rows};
     use crate::messages::InventoryLevel;
 
     fn collected(count: i32, fail_at: i32) -> Vec<Result<i32, String>> {
@@ -532,7 +554,7 @@ mod tests {
             count: 3,
             answered: 1,
         };
-        let ok = serde_json::to_value(InventoryPart::from(ScatterPart {
+        let ok = serde_json::to_value(Part::from(ScatterPart {
             service: "example-b".into(),
             instance: "id-1".into(),
             outcome: Ok(level),
@@ -540,7 +562,7 @@ mod tests {
         .unwrap();
         assert_eq!(ok["error"], serde_json::Value::Null);
         assert_eq!(ok["result"]["count"], 3);
-        let failed = serde_json::to_value(InventoryPart::from(ScatterPart::<InventoryLevel> {
+        let failed = serde_json::to_value(Part::from(ScatterPart::<InventoryLevel> {
             service: "example-c".into(),
             instance: "id-2".into(),
             outcome: Err(RemoteError {

@@ -1,5 +1,7 @@
-//! The edge towards the partner (contracts/partner.md): the HTTP client the banner saga's adapters call, the adapters
-//! themselves, the translator of the partner topic, and the webhook.
+//! The edge towards the partner (contracts/partner.md): the HTTP client the sagas' adapters call, the banner saga's
+//! adapters, the translator of the partner topic, and the webhook. The partner is the banner saga's printer and the
+//! restock saga's supplier (`restock.rs`, whose adapters use the same client); a notification of a job whose id starts
+//! with `restock-` is a supplier's delivery (`stock.SupplierDelivered`), any other a printed banner.
 //!
 //! - **Submit.** `examples.PrintBanner` is handled by an idempotent command handler (`idempotent_command`, its calls
 //!   recorded in the message store) that calls `POST /jobs` with `Idempotency-Key` set to the command's
@@ -12,7 +14,8 @@
 //!   is told `UNKNOWN_OUTCOME`). A failed poll is always retryable.
 //! - **The notification** arrives on the webhook (`POST /printer/webhook`, verified with the library's webhook verifier
 //!   on the raw body, then applied once through the library's ingress) or on the partner topic (an external source).
-//!   Both feed one external source, [`SOURCE`], de-duplicated by `deliveryId`, so a delivery applies once over both.
+//!   Both feed one external source, [`SOURCE`], de-duplicated by `deliveryId`, so a delivery applies once over both,
+//!   and both sagas take their answers from it.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -26,12 +29,16 @@ use serde::{Deserialize, Serialize};
 use snodra_messaging::events::EventBus;
 use snodra_messaging::external::webhook;
 use snodra_messaging::external::{ExternalRecord, IdempotencyKey, TranslatedEvent};
-use snodra_messaging::{MessagingError, SnodraMessagingBuilder};
+use snodra_messaging::{Event, MessagingError, SnodraMessagingBuilder};
 use snodra_messaging_kafka::KafkaExternalSource;
 
 use crate::http::AppState;
 use crate::messages::{BannerPrinted, PollBannerJob, PrintBanner};
 use crate::settings::PartnerSettings;
+use crate::story_messages::SupplierDelivered;
+
+/// The prefix of a restock job's id (`restock-<restockId>`).
+pub const RESTOCK_JOB_PREFIX: &str = "restock-";
 
 /// The external source of the partner's notifications, on the topic and on the webhook alike.
 pub const SOURCE: &str = "partner";
@@ -65,11 +72,31 @@ pub struct Notification {
     pub name: String,
 }
 
+/// What a notification is to this service: a supplier's delivery (a `restock-` job) or a printed banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Delivered(SupplierDelivered),
+    Printed(BannerPrinted),
+}
+
 impl Notification {
     pub fn printed(&self) -> BannerPrinted {
         BannerPrinted {
             job_id: self.job_id.clone(),
             text: self.name.clone(),
+        }
+    }
+
+    /// The event the notification becomes: `stock.SupplierDelivered{jobId, sku: name}` for a restock job,
+    /// `examples.BannerPrinted{jobId, text: name}` otherwise.
+    pub fn answer(&self) -> Answer {
+        if self.job_id.starts_with(RESTOCK_JOB_PREFIX) {
+            Answer::Delivered(SupplierDelivered {
+                job_id: self.job_id.clone(),
+                sku: self.name.clone(),
+            })
+        } else {
+            Answer::Printed(self.printed())
         }
     }
 }
@@ -101,11 +128,12 @@ impl Partner {
         })
     }
 
-    /// The request for the banner `job_id` printing `text`.
-    pub fn job(&self, job_id: &str, text: &str) -> JobRequest {
+    /// The request for the job `job_id` of `name` (a banner's text, a restock's SKU), with this service's reply
+    /// targets.
+    pub fn job(&self, job_id: &str, name: &str) -> JobRequest {
         JobRequest {
             job_id: job_id.to_string(),
-            name: text.to_string(),
+            name: name.to_string(),
             reply_webhook: self.reply_webhook.clone(),
             reply_topic: self.reply_topic.clone(),
         }
@@ -204,37 +232,50 @@ fn classify(code: u16, what: &str) -> Result<(), MessagingError> {
     }
 }
 
-/// The poll adapter's body: asks the partner about the job and publishes `BannerPrinted` when it is done.
+/// Asks the partner about `job_id` once: the job when it is `DONE`, `None` while it is not (or the partner does not
+/// know it).
+pub async fn done(partner: &Partner, job_id: &str) -> Result<Option<JobStatus>, MessagingError> {
+    Ok(partner
+        .status(job_id)
+        .await?
+        .filter(|job| job.status == "DONE"))
+}
+
+/// Publishes the event a poll found (`…Printed`, `stock.SupplierDelivered`) keyed by `key`. The partner was only read:
+/// a repeat is safe, so a publish that fails is retryable and the relay sends the poll again, rather than failing the
+/// saga.
+pub async fn publish_answer<E: Event>(
+    events: &EventBus,
+    event: &E,
+    key: &str,
+    job_id: &str,
+) -> Result<(), MessagingError> {
+    events.publish(event, Some(key)).await.map_err(|e| {
+        MessagingError::RetryableExternal(format!(
+            "the partner says {job_id} is done but {} could not be published: {e}",
+            E::TYPE
+        ))
+    })
+}
+
+/// The banner's poll adapter's body: asks the partner about the job and publishes `BannerPrinted` when it is done.
 pub async fn poll(
     partner: &Partner,
     events: &EventBus,
     cmd: &PollBannerJob,
 ) -> Result<(), MessagingError> {
-    let Some(job) = partner.status(&cmd.job_id).await? else {
-        return Ok(());
-    };
-    if job.status == "DONE" {
+    if let Some(job) = done(partner, &cmd.job_id).await? {
         let printed = BannerPrinted {
             job_id: job.job_id,
             text: job.name,
         };
-        // The partner was only read: a repeat is safe, so a publish that fails is retryable and the relay sends this
-        // poll again, rather than failing the banner.
-        events
-            .publish(&printed, Some(&printed.text))
-            .await
-            .map_err(|e| {
-                MessagingError::RetryableExternal(format!(
-                    "the partner says {} is printed but BannerPrinted could not be published: {e}",
-                    printed.job_id
-                ))
-            })?;
+        publish_answer(events, &printed, &printed.text, &printed.job_id).await?;
     }
     Ok(())
 }
 
-/// The translator of the partner topic: a record becomes `BannerPrinted`, with the delivery id as its de-duplication
-/// key. A record that is no notification is refused (`InvalidMessage`).
+/// The translator of the partner topic: a record becomes its [`Answer`] (`SupplierDelivered` or `BannerPrinted`), with
+/// the delivery id as its de-duplication key. A record that is no notification is refused (`InvalidMessage`).
 pub fn translate(record: &ExternalRecord) -> Result<Option<TranslatedEvent>, MessagingError> {
     translate_payload(&record.payload)
 }
@@ -242,10 +283,12 @@ pub fn translate(record: &ExternalRecord) -> Result<Option<TranslatedEvent>, Mes
 pub fn translate_payload(payload: &[u8]) -> Result<Option<TranslatedEvent>, MessagingError> {
     let notification: Notification = serde_json::from_slice(payload)
         .map_err(|e| MessagingError::InvalidMessage(format!("not a partner notification: {e}")))?;
-    Ok(Some(TranslatedEvent::new(
-        &notification.printed(),
-        Some(notification.delivery_id),
-    )?))
+    let delivery = Some(notification.delivery_id.clone());
+    let event = match notification.answer() {
+        Answer::Delivered(delivered) => TranslatedEvent::new(&delivered, delivery)?,
+        Answer::Printed(printed) => TranslatedEvent::new(&printed, delivery)?,
+    };
+    Ok(Some(event))
 }
 
 /// The webhook's verdict before anything is applied: the notification, or the HTTP status to answer (401 for a missing
@@ -322,17 +365,13 @@ async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
         Err(status) => return status,
     };
     let no_headers: HashMap<String, String> = HashMap::new();
-    match state
-        .app
-        .ingress()
-        .accept(
-            SOURCE,
-            &notification.delivery_id,
-            &notification.printed(),
-            &no_headers,
-        )
-        .await
-    {
+    let ingress = state.app.ingress();
+    let id = &notification.delivery_id;
+    let accepted = match notification.answer() {
+        Answer::Delivered(delivered) => ingress.accept(SOURCE, id, &delivered, &no_headers).await,
+        Answer::Printed(printed) => ingress.accept(SOURCE, id, &printed, &no_headers).await,
+    };
+    match accepted {
         Ok(result) => {
             tracing::info!(
                 "partner webhook {} for {}: {result:?}",
@@ -359,9 +398,10 @@ mod tests {
     use snodra_messaging::MessagingError;
     use snodra_messaging::events::EventBus;
 
-    use super::{Notification, Partner, check_webhook, classify, poll, translate_payload};
-    use crate::messages::PollBannerJob;
+    use super::{Answer, Notification, Partner, check_webhook, classify, poll, translate_payload};
+    use crate::messages::{BannerPrinted, PollBannerJob};
     use crate::settings::PartnerSettings;
+    use crate::story_messages::SupplierDelivered;
 
     fn settings(url: &str) -> PartnerSettings {
         PartnerSettings {
@@ -491,6 +531,37 @@ mod tests {
             translate_payload(b"not json"),
             Err(MessagingError::InvalidMessage(_))
         ));
+    }
+
+    #[test]
+    fn a_restock_notification_becomes_supplier_delivered() {
+        let body =
+            br#"{"deliveryId":"printed-restock-r1-k1","jobId":"restock-r1","name":"poll-mug"}"#;
+        let event = translate_payload(body).unwrap().unwrap();
+        assert_eq!(event.type_name(), "stock.SupplierDelivered");
+        assert_eq!(event.dedupe_key(), Some("printed-restock-r1-k1"));
+        let notification: Notification = serde_json::from_slice(body).unwrap();
+        assert_eq!(
+            notification.answer(),
+            Answer::Delivered(SupplierDelivered {
+                job_id: "restock-r1".into(),
+                sku: "poll-mug".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn any_other_notification_is_still_a_banner() {
+        let event = translate_payload(BODY).unwrap().unwrap();
+        assert_eq!(event.type_name(), "examples.BannerPrinted");
+        let notification: Notification = serde_json::from_slice(BODY).unwrap();
+        assert_eq!(
+            notification.answer(),
+            Answer::Printed(BannerPrinted {
+                job_id: "banner-webhook-1".into(),
+                text: "webhook-1".into(),
+            })
+        );
     }
 
     #[test]

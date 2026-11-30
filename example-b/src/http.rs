@@ -22,7 +22,7 @@ use crate::events::EventsSeen;
 use crate::schedule::Schedule;
 use crate::settings::Settings;
 use crate::shared::Counters;
-use crate::{audit, banner, events, partner, ring, schedule, shared};
+use crate::{audit, banner, events, facts, partner, ring, schedule, shared, stock};
 
 /// What the routes share; cheap to clone.
 #[derive(Clone)]
@@ -47,6 +47,8 @@ pub fn router(state: AppState) -> Router {
         .merge(audit::routes())
         .merge(partner::routes())
         .merge(banner::routes())
+        .merge(stock::routes())
+        .merge(facts::routes())
         .fallback(not_found)
         .with_state(state)
 }

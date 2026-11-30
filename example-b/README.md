@@ -14,17 +14,28 @@ like the other example services, connected to both hubs of the sandbox.
   topic `partner.example-b.events`, or when polled ([contracts/partner.md](../contracts/partner.md)); the saga gives
   it 30 seconds. Its commands go to idempotent handlers whose calls the message store records, so a command the saga
   relay sends twice reaches the partner once.
-- **Its share of what every service does**: the four shared queries (`examples.Inventory` answers a count of 3),
-  the five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
+- **The stock of the order story** ([contracts/messages.md, Stock](../contracts/messages.md#stock-example-b)): the
+  commands `stock.ReserveStock` (out of stock, the handler fails: a caller gets `HANDLER_ERROR`), `stock.ReleaseStock`
+  and `stock.Restock`, the queries `stock.GetStockLevel`, `stock.ListStock` (streaming) and `stock.WatchStockLevel`
+  (a subscription), and the events `stock.StockReserved`, `stock.StockReleased`, `stock.StockRestocked` and
+  `stock.StockLow`; over HTTP, `/stock/{sku}/reserve|release|restock`, `/stock/{sku}`, `/stock` and
+  `/stock/{sku}/watch`. A cancelled order releases its reservation, a completed one commits it.
+- **The restock saga** `stock.Restocking`: every `stock.StockLow` orders 100 units from `fake-partner` as the supplier,
+  which answers by webhook, on the reply topic or when polled, like the banner's printer; the saga gives it
+  30 seconds, and a restock that fails while it is still the SKU's ordered one marks the SKU `FAILED`.
+- **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 3;
+  `examples.OrderFacts` answers the status of the order's reservation and the stock events published for it, and
+  `GET /scatter/order-facts` gathers it from every instance), the five toy events and the sixteen story events in its
+  `default` processor, the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-c`**: `/ring/command` and `/ring/query` send `examples.RollDice` and
   `examples.CountRolls` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
   on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
-Its state is in memory (the counters, the events seen, the audit lists, the banner outcomes) except what the library
-keeps in its PostgreSQL database `example_b` (the outbox, the processed events, the dead letters, the processor
-control, the external calls, the saga); the store applies its schema at startup.
+Its state is in memory (the counters, the events seen, the audit lists, the banner outcomes, the stock and its
+reservations) except what the library keeps in its PostgreSQL database `example_b` (the outbox, the processed events,
+the dead letters, the processor control, the external calls, the sagas); the store applies its schema at startup.
 
 ## Feature → file
 
@@ -35,13 +46,17 @@ All sources are under `src/`.
 | Main: the stores, the registrations, the HTTP server, the shutdown | `main.rs` |
 | Settings (`EXAMPLES_NEIGHBOUR`, `DATABASE_URL`, `PARTNER_*`, the instance's host name) | `settings.rs` |
 | The message types, with the shared schemas as overrides (`include_str!` of `contracts/schemas/`) | `messages.rs` |
+| The order story's message types: the stock, the sixteen story events, `OrderFacts`, the restock saga's types | `story_messages.rs` |
 | The toy: `Shout`, `Reverse` | `texts.rs` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers | `shared.rs` |
 | The ring: the toy of every service, the neighbour's sent by wire name; `/ring/*`, `/toy/*` | `ring.rs` |
-| The toy events seen by the `default` processor; `/events/seen` | `events.rs` |
+| The toy and story events seen by the `default` processor, and the stock's reactions to the orders; `/events/seen` | `events.rs` |
 | The `audit` processor, its replay-free notifier, its resets and dead letters; `/audit/*` | `audit.rs` |
 | The banner saga and its outcomes; `/banners/{jobId}` | `banner.rs` |
-| The partner client, the saga's adapters (submit, poll), the reply topic and the webhook; `/printer/webhook` | `partner.rs` |
+| The partner client, the banner saga's adapters (submit, poll), the reply topic and the webhook, for both sagas; `/printer/webhook` | `partner.rs` |
+| The stock domain: the state, its commands and queries, the watch updates; `/stock/*` | `stock.rs` |
+| The restock saga, its supplier adapters (order, poll) and its failure | `restock.rs` |
+| The order facts: `examples.OrderFacts` and `/scatter/order-facts` | `facts.rs` |
 | The built-in schedule and `GET /schedule` | `schedule.rs` |
 | HTTP: the router, `/info`, the error answers | `http.rs` |
 | Metrics over OTLP | `telemetry.rs` |
@@ -91,9 +106,9 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 
 ## Tests
 
-`cargo test` (no Docker): the banner saga on the library's `SagaTestFixture` (feature `testing`), the partner client
-against a local fake, the webhook check and the topic translator, the audit handler, the shared queries' pure parts,
-the ring's by-name messages, the error answers, the settings and the schedule's, and the schema overrides against
-`contracts/schemas/`. `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour
+`cargo test` (no Docker): the banner and restock sagas on the library's `SagaTestFixture` (feature `testing`), the
+stock and its order facts, the partner client against a local fake, the webhook check and the topic translator (a
+banner or a restock), the audit handler, the shared queries' pure parts, the ring's by-name messages, the error
+answers, the settings and the schedule's, and the schema overrides against `contracts/schemas/`. `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour
 shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in
 [tests/](../tests/).

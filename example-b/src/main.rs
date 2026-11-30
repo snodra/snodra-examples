@@ -1,20 +1,25 @@
 //! example-b, the Rust example service of the Snodra examples, on the `snodra-messaging` crate: the shout toy
-//! (`texts.rs`), the banner saga with the partner (`banner.rs`, `partner.rs`), its share of the shared queries
-//! (`shared.rs`), the toy events it sees (`events.rs`) and the audit (`audit.rs`), with the HTTP API every example
-//! service serves (`http.rs`, `ring.rs`) and the built-in schedule that calls it (`schedule.rs`). Kafka is its event
+//! (`texts.rs`), the banner saga with the partner (`banner.rs`, `partner.rs`), the order story's stock (`stock.rs`,
+//! `story_messages.rs`) with its restock saga (`restock.rs`) and the order facts (`facts.rs`), its share of the shared
+//! queries (`shared.rs`), the toy and story events it sees (`events.rs`) and the audit (`audit.rs`), with the HTTP API
+//! every example service serves (`http.rs`, `ring.rs`) and the built-in schedule that calls it (`schedule.rs`). Kafka is its event
 //! store and carries the partner topic; PostgreSQL, through the SQL store add-on, its message store (the outbox, the
 //! processed events, the dead letters, the processor control, the external calls and the saga).
 
 mod audit;
 mod banner;
 mod events;
+mod facts;
 mod http;
 mod messages;
 mod partner;
+mod restock;
 mod ring;
 mod schedule;
 mod settings;
 mod shared;
+mod stock;
+mod story_messages;
 mod telemetry;
 mod texts;
 
@@ -35,6 +40,7 @@ use crate::http::AppState;
 use crate::schedule::{Schedule, ScheduleSettings};
 use crate::settings::Settings;
 use crate::shared::Counters;
+use crate::stock::Stock;
 
 /// The connections of the message store's pool: the transactions that can be open together (handlers, processors,
 /// the saga runtime) plus the store's own calls.
@@ -92,12 +98,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?
         .store(Arc::new(store))
         .event_store(Arc::new(events_store));
+    // The stock emits its changes to the `stock.WatchStockLevel` subscriptions this instance serves.
+    let stock = Stock::with_emitter(builder.emitter());
     let builder = texts::register(builder);
     let builder = shared::register(builder, &settings.service, &settings.instance, &counters);
-    let builder = events::register(builder, &seen);
+    let builder = events::register(builder, &seen, &stock);
     let builder = audit::register(builder, &audit);
     let builder = banner::register(builder, &outcomes);
     let builder = partner::register(builder, &partner_client, partner_topic);
+    let builder = stock::register(builder, &stock);
+    let builder = restock::register(builder, &stock, &partner_client);
+    let builder = facts::register(builder, &settings.service, &settings.instance, &stock);
     let app = Arc::new(builder.start().await?);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", settings.port)).await?;
