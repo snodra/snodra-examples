@@ -18,7 +18,8 @@ def _assert_instances(hubs, service: str, expected: int) -> None:
 
 def test_scale_two_instances(hub, hub2):
     try:
-        make("scale", "SERVICE=example-c", "N=2")
+        # The tests run under `make quiet`: the schedule stays off (the scale overlay alone would turn it back on).
+        make("scale", "SERVICE=example-c", "N=2", "EXAMPLES_SCHEDULE=off")
         eventually(lambda: _assert_instances((hub, hub2), "example-c", 2), timeout=60, interval=1)
 
         published = compose("port", "example-a", "8080", overlays=(SCALE,)).split()[0]
