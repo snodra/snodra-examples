@@ -506,4 +506,62 @@ no `reason` field, or `FAILED` with its `reason`. 404 `NOT_FOUND` while the bann
 
 ## GET /schedule
 
-Defined together with the built-in schedule; not part of this version of the contract.
+The built-in schedule: each service sends its own traffic, so that a sandbox nobody drives still shows topology,
+traffic, the catalogue, events and dead letters on the hubs' dashboards. It is on by default (`make up`) and off under
+`make quiet`, which the tests run under. Three variables set it, the same in every service:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EXAMPLES_SCHEDULE` | `on` | `on` or `off` |
+| `EXAMPLES_SCHEDULE_MIN` | `30s` | the shortest wait before a round |
+| `EXAMPLES_SCHEDULE_MAX` | `60s` | the longest wait before a round |
+
+A duration is a whole number followed by `ms`, `s` or `m` (`500ms`, `2s`, `1m`). A blank variable counts as unset.
+Any other value, or a minimum above the maximum, stops the service at startup with one line naming the variable,
+`<VARIABLE>: <what is wrong>` (a minimum above the maximum names `EXAMPLES_SCHEDULE_MIN`).
+
+While it is on, an instance waits until a hub has confirmed its registration, then runs **rounds** one after the
+other, each after a wait drawn uniformly between the minimum and the maximum (the first round's too), from a
+generator seeded with the instance's `instance`: several instances of a service each run their own schedule. A round
+calls the same code as the HTTP endpoints named below, never the service's own HTTP API, in this order, and goes on
+after a failed step. With `r` the round's number (from 1) and `v` = `<service>-r<r>`:
+
+| # | Step | What it does (as the endpoint) |
+|---|---|---|
+| 1 | `toy.command` | `POST /toy/command` with `v`; on `example-a` and `example-b` the value is `webhook-<v>` when `r % 4 == 0`, `poll-<v>` when `r % 4 == 1`, `topic-<v>` when `r % 4 == 2`, `v` otherwise, so the partner sagas run each way |
+| 2 | `toy.query` | `GET /toy/query?value=<v>` |
+| 3 | `ring.command` | `POST /ring/command` with `v` |
+| 4 | `ring.query` | `GET /ring/query?value=<v>` |
+| 5 | `inventory.scatter` | `GET /scatter/inventory?item=widget` |
+| 6 | `rows.stream` | `GET /stream/rows?count=20&credit=8` |
+| 7 | `counter.subscribe` | `GET /subscribe/counter?name=<v>&updates=1&timeoutMs=5000`, with one `POST /counters/<v>/increment` of its own once the subscription is open; ok when the update of that increment (this instance's `service` and `instance`) arrives |
+| 8 | `audit.note` | `POST /audit/notes` with key `v` and text `v`; when `r % 6 == 0` the text is `fail-<v>`, which parks a dead letter on every running service |
+
+A step is ok when the call succeeds as the endpoint would answer 200 (or 202). Each round logs one line,
+`schedule round=<r> outcome=<ok|failed> failed=<the failed steps, comma-separated>` (nothing after `failed=` when
+none failed). The service stops its schedule before it stops its hub connections: a round in flight when the service
+stops is dropped, neither recorded nor logged.
+
+`GET /schedule` answers the settings (`min` and `max` as given), the number of rounds run since the service started,
+and the last round, `null` before the first. `at` is when the round started (UTC, milliseconds); `outcome` is `ok`
+when every step was ok, else `failed`; `steps` are the eight steps in the order above, each with `error` `null` when
+it was ok, else a text for people (not normative).
+
+```json
+{"enabled": true, "min": "30s", "max": "60s", "rounds": 12,
+ "last": {"round": 12, "at": "2026-11-30T10:00:00.000Z", "outcome": "failed",
+          "steps": [{"step": "toy.command", "ok": true, "error": null},
+                    {"step": "toy.query", "ok": true, "error": null},
+                    {"step": "ring.command", "ok": false, "error": "NO_HANDLER: no handler registered for type examples.Shout"},
+                    {"step": "ring.query", "ok": false, "error": "NO_HANDLER: no handler registered for type examples.Reverse"},
+                    {"step": "inventory.scatter", "ok": true, "error": null},
+                    {"step": "rows.stream", "ok": true, "error": null},
+                    {"step": "counter.subscribe", "ok": true, "error": null},
+                    {"step": "audit.note", "ok": true, "error": null}]}}
+```
+
+Under `make quiet`:
+
+```json
+{"enabled": false, "min": "30s", "max": "60s", "rounds": 0, "last": null}
+```

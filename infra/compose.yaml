@@ -295,6 +295,11 @@ services:
       SNODRA_KAFKA_BOOTSTRAP: kafka:19092
       SNODRA_MONGODB_URI: mongodb://mongodb:27017/example-a?replicaSet=rs0
       EXAMPLES_NEIGHBOUR: example-b
+      # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
+      # it off (compose.quiet.yaml).
+      EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
+      EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
+      EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
       PARTNER_URL: http://fake-partner:8080
       PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
       PARTNER_REPLY_WEBHOOK: http://example-a:8080/printer/webhook
@@ -350,6 +355,11 @@ services:
       SNODRA_KAFKA_BOOTSTRAP: kafka:19092
       DATABASE_URL: postgres://examples:examples@postgres:5432/example_b
       EXAMPLES_NEIGHBOUR: example-c
+      # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
+      # it off (compose.quiet.yaml).
+      EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
+      EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
+      EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
       PARTNER_URL: http://fake-partner:8080
       PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
       PARTNER_REPLY_WEBHOOK: http://example-b:8080/printer/webhook
@@ -405,6 +415,11 @@ services:
       SNODRA_KAFKA_BOOTSTRAP: kafka:19092
       SNODRA_STORE_SQL_URL: postgres://examples:examples@postgres:5432/example_c
       EXAMPLES_NEIGHBOUR: example-d
+      # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
+      # it off (compose.quiet.yaml).
+      EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
+      EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
+      EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
       HUB_HTTP_URL: http://hub:7001,http://hub-2:7001
       HUB_WRITE_TOKEN_FILE: /run/secrets/hub-control/dashboard-write.token
       SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
@@ -455,6 +470,11 @@ services:
       SNODRA_STORE_MONGO_URI: mongodb://mongodb:27017/?replicaSet=rs0
       SNODRA_STORE_MONGO_DATABASE: example-d
       EXAMPLES_NEIGHBOUR: example-a
+      # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
+      # it off (compose.quiet.yaml).
+      EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
+      EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
+      EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
       HUB_HTTP_URL: http://hub:7001,http://hub-2:7001
       HUB_WRITE_TOKEN_FILE: /run/secrets/hub-control/dashboard-write.token
       SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317

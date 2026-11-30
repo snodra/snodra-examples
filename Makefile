@@ -56,8 +56,10 @@ quiet: secrets
 	$(COMPOSE) $(QUIET) up -d --build --wait
 	@$(MAKE) --no-print-directory addresses
 
-scale: secrets
+# The usage is checked before anything else runs (the secrets included).
+scale:
 	@[ -n "$(SERVICE)" ] && [ -n "$(N)" ] || { echo "usage: make scale SERVICE=<name> N=<n>" >&2; exit 2; }
+	@$(MAKE) --no-print-directory secrets
 	$(COMPOSE) $(SCALE) up -d --build --wait --scale $(SERVICE)=$(N)
 	@$(MAKE) --no-print-directory addresses
 

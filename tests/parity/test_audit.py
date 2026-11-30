@@ -46,9 +46,13 @@ def _path(letter: dict) -> str:
     return f"/audit/dead-letters/{quote(letter['id'], safe=':')}"
 
 
-def _assert_count(client, expected: int) -> None:
+def _assert_own(client, key: str, expected: int) -> None:
+    """`key`'s letters number `expected`, and the count covers them. Other letters may come and go meanwhile (a note
+    of the built-in schedule parked late), so the count is checked as a lower bound only."""
+    letters = _letters(client, key)
+    assert len(letters) == expected, f"letters of {key}: {letters}"
     count = _count(client)
-    assert count == expected, f"{count} dead letters, expected {expected}"
+    assert count >= expected, f"{count} dead letters, at least {expected} expected"
 
 
 def _discard_everywhere(key: str, own: str, own_done: bool) -> list[str]:
@@ -90,13 +94,12 @@ def test_audit_note_is_handled(service):
 def test_audit_dead_letter_retry_and_discard(service):
     name, client = service
     key = unique("letter")
-    before = _count(client)
     published = passed = False
     try:
         _publish(client, key, f"fail-{key}")
         published = True
 
-        eventually(lambda: _assert_count(client, before + 1), timeout=PARKING)
+        eventually(lambda: _assert_own(client, key, 1), timeout=PARKING)
         letter = _one_letter(client, key)
         assert letter["processor"] == "audit", letter
         assert letter["eventType"] == "examples.AuditNote", letter
@@ -111,13 +114,12 @@ def test_audit_dead_letter_retry_and_discard(service):
         result = response.json()
         assert result["result"] == "Failed", result
         assert isinstance(result["detail"], str) and result["detail"], result
-        _assert_count(client, before + 1)
+        _assert_own(client, key, 1)
         assert _one_letter(client, key)["attempts"] == letter["attempts"] + 1
 
         response = client.delete(_path(letter))
         assert response.status_code == 200, response.text
-        eventually(lambda: _assert_count(client, before))
-        assert _letters(client, key) == []
+        eventually(lambda: _assert_own(client, key, 0))
 
         response = client.delete(_path(letter))
         assert response.status_code == 404, response.text

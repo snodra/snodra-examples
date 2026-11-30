@@ -31,7 +31,7 @@ MARKERS = {
     "platform": "what the hubs and Grafana show of the running services, checked once for all of them",
     "ring": "calls between neighbours: needs the neighbour running too",
     "sagas": "the sagas that talk to fake-partner",
-    "schedule": "the built-in schedule",
+    "schedule": "the built-in schedule (recreates the example services with a fast schedule, then makes the sandbox quiet)",
     "disruptive": "stops, scales or recreates containers",
     "clean": "brings the sandbox down (make test-clean)",
 }

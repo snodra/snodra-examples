@@ -49,7 +49,7 @@ def test_metrics_reach_grafana(prometheus, hub, hub2):
 
 
 @pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(reason=NO_EVENT_METRICS[name], strict=True))
+    pytest.param(name, marks=pytest.mark.xfail(reason=NO_EVENT_METRICS[name], strict=True, raises=AssertionError))
     if name in NO_EVENT_METRICS else name
     for name in SERVICES
 ])
