@@ -246,6 +246,15 @@ async fn scatter_inventory(
 ) -> Result<Json<InventoryGather>, ApiError> {
     let item = params.text("item", Some("widget"))?;
     let max_results = fits("maxResults", params.int("maxResults", 0, 0)?)?;
+    Ok(Json(scatter(&state, item, max_results).await?))
+}
+
+/// `examples.Inventory` for `item` as a scatter-gather: `GET /scatter/inventory`, and the built-in schedule.
+pub async fn scatter(
+    state: &AppState,
+    item: String,
+    max_results: u32,
+) -> Result<InventoryGather, ApiError> {
     let options = ScatterOptions {
         timeout: Some(GATHER_DEADLINE),
         max_results,
@@ -256,11 +265,11 @@ async fn scatter_inventory(
         .queries()
         .scatter_gather(&Inventory { item }, options)
         .await?;
-    Ok(Json(InventoryGather {
+    Ok(InventoryGather {
         parts: result.parts.into_iter().map(InventoryPart::from).collect(),
         failed: result.failed,
         timed_out: result.timed_out,
-    }))
+    })
 }
 
 /// `GET /stream/rows`'s answer: the rows in arrival order, their number, and the service of the first row.
@@ -280,6 +289,34 @@ async fn stream_rows(
     let max_results = fits("maxResults", params.int("maxResults", 0, 0)?)?;
     let take: usize = fits("take", params.int("take", 0, 0)?)?;
     let fail_at = fits("failAt", params.int("failAt", 0, 0)?)?;
+    let request = RowsRequest {
+        count,
+        credit,
+        max_results,
+        take,
+        fail_at,
+    };
+    Ok(Json(collect_rows(&state, request).await?))
+}
+
+/// What `GET /stream/rows` asks for (its parameters, read).
+pub struct RowsRequest {
+    pub count: i32,
+    pub credit: u32,
+    pub max_results: u32,
+    pub take: usize,
+    pub fail_at: i32,
+}
+
+/// Streams `examples.Rows` from one instance and collects it: `GET /stream/rows`, and the built-in schedule.
+pub async fn collect_rows(state: &AppState, request: RowsRequest) -> Result<RowsResult, ApiError> {
+    let RowsRequest {
+        count,
+        credit,
+        max_results,
+        take,
+        fail_at,
+    } = request;
     let options = StreamOptions {
         timeout: Some(STREAM_IDLE_TIMEOUT),
         max_results,
@@ -302,11 +339,11 @@ async fn stream_rows(
     // Dropping the stream before its end cancels it at the hub (`take`).
     drop(stream);
     let service = rows.first().map(|row| row.service.clone());
-    Ok(Json(RowsResult {
+    Ok(RowsResult {
         count: rows.len(),
         rows,
         service,
-    }))
+    })
 }
 
 /// `GET /subscribe/counter`'s answer.
@@ -327,6 +364,21 @@ async fn subscribe_counter(
     let wanted: usize = fits("updates", params.int("updates", 1, 0)?)?;
     let timeout_ms: u64 = fits("timeoutMs", params.int("timeoutMs", 10_000, 1)?)?;
     let timeout = Duration::from_millis(timeout_ms);
+    Ok(Json(
+        watch_counter(&state, name, wanted, timeout, || {}).await?,
+    ))
+}
+
+/// Subscribes to the counter `name`, calls `opened` once the initial result is in (the subscription is open), collects
+/// up to `wanted` updates within `timeout`, and cancels the subscription in every case: `GET /subscribe/counter`, and
+/// the built-in schedule.
+pub async fn watch_counter(
+    state: &AppState,
+    name: String,
+    wanted: usize,
+    timeout: Duration,
+    opened: impl FnOnce(),
+) -> Result<CounterWatch, ApiError> {
     let options = SubscriptionOptions {
         timeout: Some(timeout),
         ..SubscriptionOptions::default()
@@ -338,6 +390,7 @@ async fn subscribe_counter(
         .await?;
     let initial = subscription.initial;
     let mut stream = subscription.updates;
+    opened();
     let mut updates = Vec::new();
     let mut failure = None;
     if wanted > 0 {
@@ -362,11 +415,11 @@ async fn subscribe_counter(
         return Err(e.into());
     }
     let complete = updates.len() == wanted;
-    Ok(Json(CounterWatch {
+    Ok(CounterWatch {
         initial,
         updates,
         complete,
-    }))
+    })
 }
 
 async fn increment_counter(

@@ -18,6 +18,9 @@ like the other example services, connected to both hubs of the sandbox.
   the five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-c`**: `/ring/command` and `/ring/query` send `examples.RollDice` and
   `examples.CountRolls` to it by wire name.
+- **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
+  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
+  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the counters, the events seen, the audit lists, the banner outcomes) except what the library
 keeps in its PostgreSQL database `example_b` (the outbox, the processed events, the dead letters, the processor
@@ -39,6 +42,7 @@ All sources are under `src/`.
 | The `audit` processor, its replay-free notifier, its resets and dead letters; `/audit/*` | `audit.rs` |
 | The banner saga and its outcomes; `/banners/{jobId}` | `banner.rs` |
 | The partner client, the saga's adapters (submit, poll), the reply topic and the webhook; `/printer/webhook` | `partner.rs` |
+| The built-in schedule and `GET /schedule` | `schedule.rs` |
 | HTTP: the router, `/info`, the error answers | `http.rs` |
 | Metrics over OTLP | `telemetry.rs` |
 | Image (built with the repository root as context) | `Dockerfile` |
@@ -77,6 +81,7 @@ cargo run
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `DATABASE_URL` | `postgres://examples:examples@localhost:5432/example_b` | PostgreSQL, the message store |
 | `EXAMPLES_NEIGHBOUR` | `example-c` | the ring neighbour |
+| `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |
 | `RUST_LOG` | `info` | the log filter |
@@ -88,6 +93,7 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 
 `cargo test` (no Docker): the banner saga on the library's `SagaTestFixture` (feature `testing`), the partner client
 against a local fake, the webhook check and the topic translator, the audit handler, the shared queries' pure parts,
-the ring's by-name messages, the error answers, the settings, and the schema overrides against `contracts/schemas/`.
-`cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour shared with the other
-services is tested over HTTP by the suite in [tests/](../tests/).
+the ring's by-name messages, the error answers, the settings and the schedule's, and the schema overrides against
+`contracts/schemas/`. `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour
+shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in
+[tests/](../tests/).

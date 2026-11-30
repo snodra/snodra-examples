@@ -1,9 +1,9 @@
 //! example-b, the Rust example service of the Snodra examples, on the `snodra-messaging` crate: the shout toy
 //! (`texts.rs`), the banner saga with the partner (`banner.rs`, `partner.rs`), its share of the shared queries
 //! (`shared.rs`), the toy events it sees (`events.rs`) and the audit (`audit.rs`), with the HTTP API every example
-//! service serves (`http.rs`, `ring.rs`). Kafka is its event store and carries the partner topic; PostgreSQL, through
-//! the SQL store add-on, its message store (the outbox, the processed events, the dead letters, the processor control,
-//! the external calls and the saga).
+//! service serves (`http.rs`, `ring.rs`) and the built-in schedule that calls it (`schedule.rs`). Kafka is its event
+//! store and carries the partner topic; PostgreSQL, through the SQL store add-on, its message store (the outbox, the
+//! processed events, the dead letters, the processor control, the external calls and the saga).
 
 mod audit;
 mod banner;
@@ -12,6 +12,7 @@ mod http;
 mod messages;
 mod partner;
 mod ring;
+mod schedule;
 mod settings;
 mod shared;
 mod telemetry;
@@ -31,6 +32,7 @@ use crate::audit::Audit;
 use crate::banner::BannerOutcomes;
 use crate::events::EventsSeen;
 use crate::http::AppState;
+use crate::schedule::{Schedule, ScheduleSettings};
 use crate::settings::Settings;
 use crate::shared::Counters;
 
@@ -40,6 +42,14 @@ const POOL_SIZE: u32 = 20;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // The schedule's settings first: a wrong value stops the service with one line, `<VARIABLE>: <what is wrong>`.
+    let schedule_settings = match ScheduleSettings::from_env() {
+        Ok(settings) => settings,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -91,14 +101,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = Arc::new(builder.start().await?);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", settings.port)).await?;
-    let router = http::router(AppState {
+    let state = AppState {
         settings: Arc::clone(&settings),
         app: Arc::clone(&app),
         counters,
         seen,
         audit,
         outcomes,
-    });
+        schedule: Arc::new(Schedule::new(schedule_settings)),
+    };
+    let router = http::router(state.clone());
+    // The built-in schedule: it waits for the hub's confirmation of the registration itself.
+    let schedule = tokio::spawn(schedule::run(state));
     tracing::info!("HTTP on port {}", settings.port);
     let server = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, router)
@@ -116,6 +130,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     server.await?;
     tracing::info!("shutting down");
+    // Before the app shuts down: the round in flight is dropped, nothing is logged for it.
+    schedule.abort();
+    let _ = schedule.await;
     // The router, and with it every clone of the app, is gone once the server has stopped.
     match Arc::try_unwrap(app) {
         Ok(app) => app.shutdown().await,

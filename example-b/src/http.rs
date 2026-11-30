@@ -19,9 +19,10 @@ use snodra_messaging::{MessagingError, SnodraMessaging};
 use crate::audit::Audit;
 use crate::banner::BannerOutcomes;
 use crate::events::EventsSeen;
+use crate::schedule::Schedule;
 use crate::settings::Settings;
 use crate::shared::Counters;
-use crate::{audit, banner, events, partner, ring, shared};
+use crate::{audit, banner, events, partner, ring, schedule, shared};
 
 /// What the routes share; cheap to clone.
 #[derive(Clone)]
@@ -32,12 +33,14 @@ pub struct AppState {
     pub seen: EventsSeen,
     pub audit: Audit,
     pub outcomes: BannerOutcomes,
+    pub schedule: Arc<Schedule>,
 }
 
 /// Every route of the service.
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/info", get(info))
+        .route("/schedule", get(schedule::get_schedule))
         .merge(ring::routes())
         .merge(events::routes())
         .merge(shared::routes())

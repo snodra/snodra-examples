@@ -158,13 +158,7 @@ async fn ring_command(
     body: Bytes,
 ) -> Result<Json<ToyAnswer>, ApiError> {
     let value = body_value(&body)?;
-    let toy = neighbour(&state);
-    let reply = send_command(state.app.commands(), &toy, &value).await?;
-    Ok(Json(ToyAnswer {
-        target: toy.owner.to_string(),
-        type_name: toy.command.to_string(),
-        reply,
-    }))
+    Ok(Json(call_ring_command(&state, &value).await?))
 }
 
 async fn ring_query(
@@ -172,13 +166,7 @@ async fn ring_query(
     params: Params,
 ) -> Result<Json<ToyAnswer>, ApiError> {
     let value = params.text("value", None)?;
-    let toy = neighbour(&state);
-    let reply = send_query(state.app.queries(), &toy, &value).await?;
-    Ok(Json(ToyAnswer {
-        target: toy.owner.to_string(),
-        type_name: toy.query.to_string(),
-        reply,
-    }))
+    Ok(Json(call_ring_query(&state, &value).await?))
 }
 
 async fn toy_command(
@@ -186,16 +174,7 @@ async fn toy_command(
     body: Bytes,
 ) -> Result<Json<ToyAnswer>, ApiError> {
     let value = body_value(&body)?;
-    let shouted = state
-        .app
-        .commands()
-        .send_command(&Shout { text: value }, SendOptions::default())
-        .await?;
-    Ok(Json(ToyAnswer {
-        target: state.settings.service.clone(),
-        type_name: "examples.Shout".to_string(),
-        reply: serde_json::to_value(shouted).map_err(MessagingError::from)?,
-    }))
+    Ok(Json(call_toy_command(&state, &value).await?))
 }
 
 async fn toy_query(
@@ -203,16 +182,67 @@ async fn toy_query(
     params: Params,
 ) -> Result<Json<ToyAnswer>, ApiError> {
     let value = params.text("value", None)?;
+    Ok(Json(call_toy_query(&state, &value).await?))
+}
+
+/// Sends the neighbour's toy command for `value` through the hub: `POST /ring/command`, and the built-in schedule.
+pub async fn call_ring_command(state: &AppState, value: &str) -> Result<ToyAnswer, ApiError> {
+    let toy = neighbour(state);
+    let reply = send_command(state.app.commands(), &toy, value).await?;
+    Ok(ToyAnswer {
+        target: toy.owner.to_string(),
+        type_name: toy.command.to_string(),
+        reply,
+    })
+}
+
+/// Sends the neighbour's toy query for `value` through the hub: `GET /ring/query`, and the built-in schedule.
+pub async fn call_ring_query(state: &AppState, value: &str) -> Result<ToyAnswer, ApiError> {
+    let toy = neighbour(state);
+    let reply = send_query(state.app.queries(), &toy, value).await?;
+    Ok(ToyAnswer {
+        target: toy.owner.to_string(),
+        type_name: toy.query.to_string(),
+        reply,
+    })
+}
+
+/// Sends this service's own `examples.Shout` for `value`: `POST /toy/command`, and the built-in schedule.
+pub async fn call_toy_command(state: &AppState, value: &str) -> Result<ToyAnswer, ApiError> {
+    let shouted = state
+        .app
+        .commands()
+        .send_command(
+            &Shout {
+                text: value.to_string(),
+            },
+            SendOptions::default(),
+        )
+        .await?;
+    Ok(ToyAnswer {
+        target: state.settings.service.clone(),
+        type_name: "examples.Shout".to_string(),
+        reply: serde_json::to_value(shouted).map_err(MessagingError::from)?,
+    })
+}
+
+/// Sends this service's own `examples.Reverse` for `value`: `GET /toy/query`, and the built-in schedule.
+pub async fn call_toy_query(state: &AppState, value: &str) -> Result<ToyAnswer, ApiError> {
     let reversed = state
         .app
         .queries()
-        .send_query(&Reverse { text: value }, SendOptions::default())
+        .send_query(
+            &Reverse {
+                text: value.to_string(),
+            },
+            SendOptions::default(),
+        )
         .await?;
-    Ok(Json(ToyAnswer {
+    Ok(ToyAnswer {
         target: state.settings.service.clone(),
         type_name: "examples.Reverse".to_string(),
         reply: serde_json::to_value(reversed).map_err(MessagingError::from)?,
-    }))
+    })
 }
 
 #[cfg(test)]

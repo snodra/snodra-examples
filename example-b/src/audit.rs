@@ -304,13 +304,23 @@ async fn publish(State(state): State<AppState>, body: Bytes) -> Result<Response,
     if request.key.trim().is_empty() {
         return Err(ApiError::bad_request("key must not be blank"));
     }
+    let note = publish_note(&state, request.key, request.text).await?;
+    Ok((StatusCode::ACCEPTED, Json(note)).into_response())
+}
+
+/// Publishes an `examples.AuditNote` with `at` now, keyed by `key`: `POST /audit/notes`, and the built-in schedule.
+pub async fn publish_note(
+    state: &AppState,
+    key: String,
+    text: String,
+) -> Result<AuditNote, ApiError> {
     let note = AuditNote {
-        key: request.key,
-        text: request.text,
+        key,
+        text,
         at: now(),
     };
     state.app.events().publish(&note, Some(&note.key)).await?;
-    Ok((StatusCode::ACCEPTED, Json(note)).into_response())
+    Ok(note)
 }
 
 async fn failing(
