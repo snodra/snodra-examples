@@ -12,7 +12,7 @@ import time
 import httpx
 import pytest
 
-from conftest import SERVICES, eventually
+from conftest import SERVICES, eventually, unique
 from sandbox import compose, make
 from toys import TOYS
 
@@ -163,9 +163,15 @@ class TestScheduleOn:
             last = _schedule(url)["last"]
             assert last is not None and last["outcome"] == "ok", last
 
+        def ring_has_no_handler() -> None:
+            response = httpx.post(f"{url}/ring/command", json={"value": unique("ring")}, timeout=30.0)
+            assert response.status_code == 503, response.text
+            assert response.json()["error"] == "NO_HANDLER", response.text
+
         # `start` brings back the same container, with the fast schedule it was created with.
         compose("stop", "example-b")
         try:
+            eventually(ring_has_no_handler, timeout=30, interval=0.5)
             rounds = eventually(last_failed_on_the_ring, timeout=30, interval=0.5)
             eventually(lambda: rounds_beyond(rounds), timeout=15, interval=0.5)
         finally:
