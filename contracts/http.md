@@ -33,7 +33,7 @@ Every error answer has this body, except `POST /printer/webhook` (its answers ha
 | Status | `error` | When |
 |---|---|---|
 | 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON or whose `value` is not a string |
-| 404 | `NOT_FOUND` | no such resource (a dead letter, a postcard or banner outcome) |
+| 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome) |
 
 and, when a request through the hub fails, the name of the hub's error code (`ErrorCode` of the hub protocol), or
 `UNAVAILABLE` when the service has no connection to any hub:
