@@ -167,10 +167,25 @@ pub async fn get_schedule(State(state): State<AppState>) -> Json<ScheduleView> {
     Json(state.schedule.view())
 }
 
-/// The toy command's value in round `r`: on the services with a partner saga (`example-a`, `example-b`) the prefix
-/// makes the partner answer by webhook, by polling or on the topic in turn; elsewhere `<service>-r<r>` as it is.
-pub fn toy_value(service: &str, r: u64) -> String {
-    let v = format!("{service}-r{r}");
+/// A run: 6 lower-case hex characters from the OS-seeded keys of the standard library's `RandomState`, never from
+/// the schedule's generator (seeded by host name, it would repeat after a restart).
+pub fn new_run() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(0);
+    format!("{:06x}", hasher.finish() & 0xff_ffff)
+}
+
+/// The value `v` of round `r` of the run `run`: `<service>-<run>-r<r>`.
+pub fn round_value(service: &str, run: &str, r: u64) -> String {
+    format!("{service}-{run}-r{r}")
+}
+
+/// The toy command's value in round `r`, whose value is `v`: on the services with a partner saga (`example-a`,
+/// `example-b`) the prefix makes the partner answer by webhook, by polling or on the topic in turn; elsewhere `v` as
+/// it is.
+pub fn toy_value(service: &str, v: &str, r: u64) -> String {
+    let v = v.to_string();
     if service != "example-a" && service != "example-b" {
         return v;
     }
@@ -217,11 +232,12 @@ pub async fn run(state: AppState) {
     }
     while !state.app.await_hub(REGISTRATION_WAIT).await {}
     let mut generator = Generator::seeded(&state.settings.instance);
+    let run = new_run();
     let mut r = 0;
     loop {
         tokio::time::sleep(generator.between(settings.min, settings.max)).await;
         r += 1;
-        let result = round(&state, r).await;
+        let result = round(&state, &run, r).await;
         let failed: Vec<_> = result
             .steps
             .iter()
@@ -253,13 +269,13 @@ fn step<T>(name: &'static str, result: Result<T, ApiError>) -> StepView {
     }
 }
 
-/// Round `r`: every step in order, with `v` = `<service>-r<r>`.
-async fn round(state: &AppState, r: u64) -> RoundView {
+/// Round `r` of the run `run`: every step in order, with `v` = `<service>-<run>-r<r>`.
+async fn round(state: &AppState, run: &str, r: u64) -> RoundView {
     let at = now();
     let service = &state.settings.service;
-    let v = format!("{service}-r{r}");
+    let v = round_value(service, run, r);
     let mut steps = Vec::with_capacity(8);
-    let value = toy_value(service, r);
+    let value = toy_value(service, &v, r);
     steps.push(step(
         "toy.command",
         ring::call_toy_command(state, &value).await,
@@ -329,10 +345,40 @@ async fn round(state: &AppState, r: u64) -> RoundView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::time::Duration;
 
-    use super::ScheduleSettings;
+    use super::{ScheduleSettings, new_run, round_value, toy_value};
+
+    #[test]
+    fn a_round_value_is_the_service_the_run_and_the_round() {
+        let v = round_value("example-b", &new_run(), 7);
+        let (head, round) = v.rsplit_once("-r").unwrap();
+        let run = head.strip_prefix("example-b-").unwrap();
+        assert_eq!(round, "7", "{v}");
+        assert_eq!(run.len(), 6, "{v}");
+        assert!(
+            run.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn two_runs_differ() {
+        let runs: HashSet<String> = (0..20).map(|_| new_run()).collect();
+        assert!(runs.len() > 1);
+    }
+
+    #[test]
+    fn the_toy_value_carries_the_partner_prefix_on_example_a_and_example_b_only() {
+        let v = "example-b-3fa9c1-r4";
+        assert_eq!(toy_value("example-b", v, 4), format!("webhook-{v}"));
+        assert_eq!(toy_value("example-a", v, 5), format!("poll-{v}"));
+        assert_eq!(toy_value("example-b", v, 6), format!("topic-{v}"));
+        assert_eq!(toy_value("example-b", v, 7), v);
+        assert_eq!(toy_value("example-c", v, 4), v);
+    }
 
     fn settings(vars: &[(&str, &str)]) -> Result<ScheduleSettings, String> {
         let vars: HashMap<String, String> = vars

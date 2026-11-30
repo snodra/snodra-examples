@@ -145,10 +145,20 @@ func (s *Schedule) record(round RoundView) {
 	s.view.Last = &round
 }
 
-// toyValue is the toy command's value in round r: on the services with a partner saga (example-a, example-b) the prefix
-// makes the partner answer by webhook, by polling or on the topic in turn; elsewhere <service>-r<r> as it is.
-func toyValue(service string, r int64) string {
-	v := fmt.Sprintf("%s-r%d", service, r)
+// newRun is a run: 6 lower-case hex characters from the default (OS-seeded) random source, never from the schedule's
+// generator (seeded by host name, it would repeat after a restart).
+func newRun() string {
+	return fmt.Sprintf("%06x", rand.Uint32()&0xffffff)
+}
+
+// roundValue is the value v of round r of the run run: <service>-<run>-r<r>.
+func roundValue(service, run string, r int64) string {
+	return fmt.Sprintf("%s-%s-r%d", service, run, r)
+}
+
+// toyValue is the toy command's value in round r, whose value is v: on the services with a partner saga (example-a,
+// example-b) the prefix makes the partner answer by webhook, by polling or on the topic in turn; elsewhere v as it is.
+func toyValue(service, v string, r int64) string {
 	if service != "example-a" && service != "example-b" {
 		return v
 	}
@@ -193,6 +203,7 @@ func (s *server) runSchedule(ctx context.Context) {
 	seed := hash.Sum64()
 	generator := rand.New(rand.NewPCG(seed, seed))
 	span := int64(settings.Max - settings.Min)
+	run := newRun()
 	for r := int64(1); ; r++ {
 		wait := settings.Min + time.Duration(generator.Int64N(span+1))
 		select {
@@ -200,7 +211,7 @@ func (s *server) runSchedule(ctx context.Context) {
 			return
 		case <-time.After(wait):
 		}
-		round := s.round(ctx, r)
+		round := s.round(ctx, run, r)
 		if ctx.Err() != nil {
 			return
 		}
@@ -225,23 +236,23 @@ func stepView(name string, err error) StepView {
 	return StepView{Step: name, Error: &text}
 }
 
-// round is round r: every step in order, with v = <service>-r<r>.
-func (s *server) round(ctx context.Context, r int64) RoundView {
+// round is round r of the run run: every step in order, with v = <service>-<run>-r<r>.
+func (s *server) round(ctx context.Context, run string, r int64) RoundView {
 	at := now()
 	service := s.settings.Service
-	v := fmt.Sprintf("%s-r%d", service, r)
+	v := roundValue(service, run, r)
 	var steps []StepView
-	run := func(name string, call func() error) { steps = append(steps, stepView(name, call())) }
-	run("toy.command", func() error { _, err := s.callToyCommand(ctx, toyValue(service, r)); return err })
-	run("toy.query", func() error { _, err := s.callToyQuery(ctx, v); return err })
-	run("ring.command", func() error { _, err := s.callRingCommand(ctx, v); return err })
-	run("ring.query", func() error { _, err := s.callRingQuery(ctx, v); return err })
-	run("inventory.scatter", func() error { _, err := s.scatter(ctx, "widget", 0); return err })
-	run("rows.stream", func() error {
+	step := func(name string, call func() error) { steps = append(steps, stepView(name, call())) }
+	step("toy.command", func() error { _, err := s.callToyCommand(ctx, toyValue(service, v, r)); return err })
+	step("toy.query", func() error { _, err := s.callToyQuery(ctx, v); return err })
+	step("ring.command", func() error { _, err := s.callRingCommand(ctx, v); return err })
+	step("ring.query", func() error { _, err := s.callRingQuery(ctx, v); return err })
+	step("inventory.scatter", func() error { _, err := s.scatter(ctx, "widget", 0); return err })
+	step("rows.stream", func() error {
 		_, err := s.collectRows(ctx, RowsRequest{Count: 20, Credit: 8})
 		return err
 	})
-	run("counter.subscribe", func() error {
+	step("counter.subscribe", func() error {
 		watch, err := s.watchCounter(ctx, v, 1, subscribeTimeout, func() { s.shared.increment(v) })
 		if err != nil {
 			return err
@@ -254,7 +265,7 @@ func (s *server) round(ctx context.Context, r int64) RoundView {
 		return &apiError{Status: http.StatusGatewayTimeout, Code: "TIMEOUT",
 			Message: "no update of its own increment within " + subscribeTimeout.String()}
 	})
-	run("audit.note", func() error {
+	step("audit.note", func() error {
 		text := v
 		if r%6 == 0 {
 			text = "fail-" + v

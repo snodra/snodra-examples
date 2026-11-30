@@ -15,6 +15,7 @@ import logging
 import os
 import random
 import re
+import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -79,10 +80,21 @@ class ScheduleSettings:
         return cls(switch == "on", min_, max_, min_text, max_text)
 
 
-def toy_value(service: str, r: int) -> str:
-    """The toy command's value in round ``r``: on the services with a partner saga (example-a, example-b) the prefix
-    makes the partner answer by webhook, by polling or on the topic in turn; elsewhere ``<service>-r<r>`` as it is."""
-    v = f"{service}-r{r}"
+def new_run() -> str:
+    """A run: 6 lower-case hex characters from the OS random source, never from the schedule's generator (seeded by
+    host name, it would repeat after a restart)."""
+    return secrets.token_hex(3)
+
+
+def round_value(service: str, run: str, r: int) -> str:
+    """The value ``v`` of round ``r`` of the run ``run``: ``<service>-<run>-r<r>``."""
+    return f"{service}-{run}-r{r}"
+
+
+def toy_value(service: str, v: str, r: int) -> str:
+    """The toy command's value in round ``r``, whose value is ``v``: on the services with a partner saga (example-a,
+    example-b) the prefix makes the partner answer by webhook, by polling or on the topic in turn; elsewhere ``v`` as
+    it is."""
     if service not in ("example-a", "example-b"):
         return v
     return {0: f"webhook-{v}", 1: f"poll-{v}", 2: f"topic-{v}"}.get(r % 4, v)
@@ -98,6 +110,8 @@ class Schedule:
         self._shared = shared
         self._rounds = 0
         self._last: dict[str, Any] | None = None
+        self._run = new_run()
+        """This process's run: unique per start, so a round's values never repeat those of an earlier start."""
 
     def view(self) -> dict[str, Any]:
         """``GET /schedule``'s answer: the settings, the rounds run so far, and the last one (``None`` before the
@@ -132,10 +146,10 @@ class Schedule:
             self._rounds, self._last = r, result
 
     async def round(self, r: int) -> dict[str, Any]:
-        """Round ``r``: every step in order, with ``v`` = ``<service>-r<r>``."""
+        """Round ``r``: every step in order, with ``v`` = ``<service>-<run>-r<r>``."""
         at = now()
         service = self._shared.service
-        v = f"{service}-r{r}"
+        v = round_value(service, self._run, r)
 
         async def subscribe() -> None:
             watch = await watch_counter(self._app, v, 1, SUBSCRIBE_TIMEOUT, lambda: self._shared.increment(v))
@@ -143,7 +157,7 @@ class Schedule:
                 raise ApiError(504, "TIMEOUT", f"no update of its own increment within {SUBSCRIBE_TIMEOUT:g} s")
 
         calls: list[tuple[str, Callable[[], Awaitable[object]]]] = [
-            ("toy.command", lambda: self._ring.toy_command(toy_value(service, r))),
+            ("toy.command", lambda: self._ring.toy_command(toy_value(service, v, r))),
             ("toy.query", lambda: self._ring.toy_query(v)),
             ("ring.command", lambda: self._ring.ring_command(v)),
             ("ring.query", lambda: self._ring.ring_query(v)),

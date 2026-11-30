@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,40 @@ func TestScheduleSettings(t *testing.T) {
 		s, err := scheduleSettingsOf(map[string]string{"EXAMPLES_SCHEDULE_MIN": "500ms", "EXAMPLES_SCHEDULE_MAX": "2s"})
 		if err != nil || s.Min != 500*time.Millisecond || s.Max != 2*time.Second {
 			t.Errorf("%+v, %v", s, err)
+		}
+	})
+}
+
+func TestScheduleRound(t *testing.T) {
+	t.Run("a round's value is the service, the process's run and the round", func(t *testing.T) {
+		v := roundValue("example-c", newRun(), 7)
+		if !regexp.MustCompile(`^example-c-[0-9a-f]{6}-r7$`).MatchString(v) {
+			t.Errorf("%q", v)
+		}
+	})
+	t.Run("two runs differ", func(t *testing.T) {
+		runs := map[string]bool{}
+		for range 20 {
+			runs[newRun()] = true
+		}
+		if len(runs) < 2 {
+			t.Errorf("%v", runs)
+		}
+	})
+	t.Run("the toy value carries the partner prefix on example-a and example-b only", func(t *testing.T) {
+		v := "example-a-3fa9c1-r4"
+		cases := []struct {
+			service string
+			r       int64
+			want    string
+		}{
+			{"example-a", 4, "webhook-" + v}, {"example-b", 5, "poll-" + v}, {"example-b", 6, "topic-" + v},
+			{"example-a", 7, v}, {"example-c", 4, v},
+		}
+		for _, c := range cases {
+			if got := toyValue(c.service, v, c.r); got != c.want {
+				t.Errorf("%s round %d: %q, want %q", c.service, c.r, got, c.want)
+			}
 		}
 	})
 }

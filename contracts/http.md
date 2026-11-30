@@ -524,7 +524,10 @@ While it is on, an instance waits until a hub has confirmed its registration, th
 other, each after a wait drawn uniformly between the minimum and the maximum (the first round's too), from a
 generator seeded with the instance's `instance`: several instances of a service each run their own schedule. A round
 calls the same code as the HTTP endpoints named below, never the service's own HTTP API, in this order, and goes on
-after a failed step. With `r` the round's number (from 1) and `v` = `<service>-r<r>`:
+after a failed step. With `r` the round's number (from 1), `<run>` 6 lower-case hex characters drawn once when the
+process starts (from the platform's random source, not from the seeded generator, so a restarted service never repeats
+the values of its earlier runs: example-b's banners and the partner's deliveries are keyed by them) and
+`v` = `<service>-<run>-r<r>`, for example `example-b-3fa9c1-r7`:
 
 | # | Step | What it does (as the endpoint) |
 |---|---|---|

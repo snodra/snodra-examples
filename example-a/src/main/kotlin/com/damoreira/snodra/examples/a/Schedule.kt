@@ -19,6 +19,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
+import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -104,6 +105,9 @@ class Schedule(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
+    /** This process's run: unique per start, so the values of a round never repeat those of an earlier start. */
+    private val run = newRun()
+
     @Volatile
     private var state = ScheduleView(schedule.enabled, schedule.minText, schedule.maxText, 0, null)
 
@@ -146,12 +150,12 @@ class Schedule(
         }
     }
 
-    /** Round [r]: every step in order, with `v` = `<service>-r<r>`. */
+    /** Round [r]: every step in order, with `v` = `<service>-<run>-r<r>`. */
     private suspend fun round(r: Long): RoundView {
         val at = AT.format(Instant.now())
-        val v = "${settings.service}-r$r"
+        val v = roundValue(settings.service, run, r)
         val steps = listOf(
-            step("toy.command") { toy.command(toyValue(settings.service, r)) },
+            step("toy.command") { toy.command(toyValue(settings.service, v, r)) },
             step("toy.query") { toy.query(v) },
             step("ring.command") { ring.command(v) },
             step("ring.query") { ring.query(v) },
@@ -187,12 +191,17 @@ class Schedule(
         private const val STOP_WAIT = 10_000L
         private val AT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
+        /** 6 lower-case hex characters from the default (OS-seeded) random source, never from the schedule's generator. */
+        fun newRun(): String = "%06x".format(SecureRandom().nextInt(1 shl 24))
+
+        /** The value `v` of round [r] of the run [run]: `<service>-<run>-r<r>`. */
+        fun roundValue(service: String, run: String, r: Long): String = "$service-$run-r$r"
+
         /**
-         * The toy command's value in round [r]: on the services with a partner saga (`example-a`, `example-b`) the prefix makes
-         * the partner answer by webhook, by polling or on the topic in turn; elsewhere `<service>-r<r>` as it is.
+         * The toy command's value in round [r], whose value is [v]: on the services with a partner saga (`example-a`,
+         * `example-b`) the prefix makes the partner answer by webhook, by polling or on the topic in turn; elsewhere [v] as it is.
          */
-        fun toyValue(service: String, r: Long): String {
-            val v = "$service-r$r"
+        fun toyValue(service: String, v: String, r: Long): String {
             if (service != "example-a" && service != "example-b") return v
             return when (r % 4) {
                 0L -> "webhook-$v"

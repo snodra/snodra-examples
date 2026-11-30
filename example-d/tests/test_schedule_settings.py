@@ -1,8 +1,10 @@
-"""The built-in schedule's settings (example_d.schedule)."""
+"""The built-in schedule's settings and round values (example_d.schedule)."""
+
+import re
 
 import pytest
 
-from example_d.schedule import ScheduleSettings
+from example_d.schedule import ScheduleSettings, new_run, round_value, toy_value
 
 
 def test_the_defaults_are_on_30_s_and_60_s() -> None:
@@ -34,3 +36,20 @@ def test_a_minimum_above_the_maximum_is_refused() -> None:
 def test_milliseconds_and_seconds_are_read() -> None:
     settings = ScheduleSettings.from_env({"EXAMPLES_SCHEDULE_MIN": "500ms", "EXAMPLES_SCHEDULE_MAX": "2s"})
     assert (settings.min, settings.max) == (0.5, 2.0)
+
+
+def test_a_round_value_is_the_service_the_run_and_the_round() -> None:
+    assert re.fullmatch(r"example-d-[0-9a-f]{6}-r7", round_value("example-d", new_run(), 7))
+
+
+def test_two_runs_differ() -> None:
+    assert len({new_run() for _ in range(20)}) > 1
+
+
+def test_the_toy_value_carries_the_partner_prefix_on_example_a_and_example_b_only() -> None:
+    v = "example-a-3fa9c1-r4"
+    assert toy_value("example-a", v, 4) == f"webhook-{v}"
+    assert toy_value("example-b", v, 5) == f"poll-{v}"
+    assert toy_value("example-b", v, 6) == f"topic-{v}"
+    assert toy_value("example-a", v, 7) == v
+    assert toy_value("example-d", v, 4) == v

@@ -4,7 +4,7 @@ between EXAMPLES_SCHEDULE_MIN and EXAMPLES_SCHEDULE_MAX.
 The tests of `TestScheduleOn` recreate the four services once, through `make up`, with a round every 2 to 3 seconds,
 and put the sandbox back under `make quiet` afterwards. Every service consumes every service's audit notes, so the
 `fail-` note of every sixth round parks a dead letter on every service: the letters of the schedule's notes (keyed
-`<service>-r<round>`) are discarded on every service once the schedule is off again."""
+`<service>-<run>-r<round>`) are discarded on every service once the schedule is off again."""
 
 import re
 import time
@@ -32,8 +32,8 @@ STEPS = [
 FAST = {"EXAMPLES_SCHEDULE": "on", "EXAMPLES_SCHEDULE_MIN": "2s", "EXAMPLES_SCHEDULE_MAX": "3s"}
 DEFAULTS = dict.fromkeys(FAST)  # unset: compose.yaml's defaults
 
-# The key of a schedule's audit note: `<service>-r<round>`.
-SCHEDULE_KEY = re.compile(r"example-[a-d]-r[0-9]+")
+# The key of a schedule's audit note: `<service>-<run>-r<round>`.
+SCHEDULE_KEY = re.compile(r"example-[a-d]-[0-9a-f]{6}-r[0-9]+")
 
 # After `make quiet`, a note published just before may still be retried and parked: how long the cleanup keeps looking.
 SETTLE = 20.0
