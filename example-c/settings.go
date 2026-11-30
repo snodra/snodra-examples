@@ -13,6 +13,7 @@ package main
 // | HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
 // | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 // | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
+// | PARTNER_URL | http://localhost:8095 | where fake-partner, the payment gateway, is (contracts/partner.md) |
 
 import (
 	"fmt"
@@ -31,6 +32,7 @@ type Settings struct {
 	HubHTTPURLs  []string
 	HubTokenFile string
 	OTLPEndpoint string
+	PartnerURL   string
 }
 
 // settingsFromEnv reads the process environment.
@@ -70,5 +72,6 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 		HubHTTPURLs:  hubs,
 		HubTokenFile: value("HUB_WRITE_TOKEN_FILE", ""),
 		OTLPEndpoint: value("SNODRA_OTLP_ENDPOINT", ""),
+		PartnerURL:   strings.TrimRight(value("PARTNER_URL", "http://localhost:8095"), "/"),
 	}, nil
 }

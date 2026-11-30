@@ -23,6 +23,7 @@ func TestTheDefaultsSuitARunOnTheHost(t *testing.T) {
 		HubHTTPURLs:  []string{"http://localhost:7001"},
 		HubTokenFile: "",
 		OTLPEndpoint: "",
+		PartnerURL:   "http://localhost:8095",
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("\n got %+v\nwant %+v", s, want)
@@ -39,6 +40,7 @@ func TestTheVariablesWinAndABlankOneCountsAsUnset(t *testing.T) {
 		"HUB_HTTP_URL":         "http://hub:7001/, http://hub-2:7001 ,",
 		"HUB_WRITE_TOKEN_FILE": "/run/secrets/hub-control/dashboard-write.token",
 		"SNODRA_OTLP_ENDPOINT": "http://otel-lgtm:4317",
+		"PARTNER_URL":          "http://fake-partner:8080/",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +56,9 @@ func TestTheVariablesWinAndABlankOneCountsAsUnset(t *testing.T) {
 	}
 	if s.HubTokenFile != "/run/secrets/hub-control/dashboard-write.token" || s.OTLPEndpoint != "http://otel-lgtm:4317" {
 		t.Errorf("%+v", s)
+	}
+	if s.PartnerURL != "http://fake-partner:8080" {
+		t.Errorf("partner %q, without its trailing slash", s.PartnerURL)
 	}
 }
 

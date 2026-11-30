@@ -158,22 +158,25 @@ type PartError struct {
 	Message string `json:"message"`
 }
 
-// InventoryPart is one part of GET /scatter/inventory: what the hub says about the target, then its result or its
-// error.
-type InventoryPart struct {
-	Service  string          `json:"service"`
-	Instance string          `json:"instance"`
-	Result   *InventoryLevel `json:"result"`
-	Error    *PartError      `json:"error"`
+// GatherPart is one part of a scatter-gather as the service shows it (GET /scatter/inventory,
+// GET /scatter/order-facts): what the hub says about the target, then its result or its error.
+type GatherPart[R any] struct {
+	Service  string     `json:"service"`
+	Instance string     `json:"instance"`
+	Result   *R         `json:"result"`
+	Error    *PartError `json:"error"`
 }
 
-// partView is part as GET /scatter/inventory shows it. A part that failed at its target has the target's code; one
-// whose answer could not be read has none.
-func partView(part snodra.Part[InventoryLevel]) InventoryPart {
-	view := InventoryPart{Service: part.Service, Instance: part.Instance}
+// InventoryPart is one part of GET /scatter/inventory.
+type InventoryPart = GatherPart[InventoryLevel]
+
+// partView is part as a gather's answer shows it. A part that failed at its target has the target's code; one whose
+// answer could not be read has none.
+func partView[R any](part snodra.Part[R]) GatherPart[R] {
+	view := GatherPart[R]{Service: part.Service, Instance: part.Instance}
 	if part.Err == nil {
-		level := part.Value
-		view.Result = &level
+		result := part.Value
+		view.Result = &result
 		return view
 	}
 	var hub *snodra.Error
@@ -185,11 +188,34 @@ func partView(part snodra.Part[InventoryLevel]) InventoryPart {
 	return view
 }
 
-// InventoryGather is GET /scatter/inventory's answer.
-type InventoryGather struct {
-	Parts    []InventoryPart `json:"parts"`
+// GatherView is the answer of a scatter-gather: its parts in arrival order, and how many targets failed or timed
+// out.
+type GatherView[R any] struct {
+	Parts    []GatherPart[R] `json:"parts"`
 	Failed   int             `json:"failed"`
 	TimedOut int             `json:"timedOut"`
+}
+
+// InventoryGather is GET /scatter/inventory's answer.
+type InventoryGather = GatherView[InventoryLevel]
+
+// gather sends the shared query q as a scatter-gather to every live instance of every service that serves it; a
+// gather with no target at all is NO_HANDLER.
+func gather[R any](ctx context.Context, app *snodra.App, q snodra.Message,
+	options ...snodra.SendOption) (GatherView[R], error) {
+	gathered, err := snodra.Gather[R](ctx, app, q, options...)
+	if err != nil {
+		return GatherView[R]{}, err
+	}
+	if gathered.Targets == 0 {
+		return GatherView[R]{}, &snodra.Error{Code: snodra.CodeNoHandler,
+			Message: "no instance serves " + q.MessageType()}
+	}
+	view := GatherView[R]{Parts: []GatherPart[R]{}, Failed: gathered.Failed, TimedOut: gathered.TimedOut}
+	for _, part := range gathered.Parts {
+		view.Parts = append(view.Parts, partView(part))
+	}
+	return view, nil
 }
 
 func (s *server) scatterInventory(r *http.Request) (int, any, error) {
@@ -214,18 +240,7 @@ func (s *server) scatter(ctx context.Context, item string, maxResults int64) (In
 	if maxResults > 0 {
 		options = append(options, snodra.MaxResults(clampUint32(maxResults)))
 	}
-	gathered, err := snodra.Gather[InventoryLevel](ctx, s.app, Inventory{Item: item}, options...)
-	if err != nil {
-		return InventoryGather{}, err
-	}
-	if gathered.Targets == 0 {
-		return InventoryGather{}, &snodra.Error{Code: snodra.CodeNoHandler, Message: "no instance serves examples.Inventory"}
-	}
-	result := InventoryGather{Parts: []InventoryPart{}, Failed: gathered.Failed, TimedOut: gathered.TimedOut}
-	for _, part := range gathered.Parts {
-		result.Parts = append(result.Parts, partView(part))
-	}
-	return result, nil
+	return gather[InventoryLevel](ctx, s.app, Inventory{Item: item}, options...)
 }
 
 // RowsResult is GET /stream/rows's answer: the rows in arrival order, their number, and the service of the first row.
@@ -294,11 +309,28 @@ func (s *server) collectRows(ctx context.Context, q RowsRequest) (RowsResult, er
 	return result, nil
 }
 
+// Watch is the answer of a subscription the service collected (GET /subscribe/counter, the story's watches): the
+// initial result, the updates in arrival order, and whether as many updates came as were wanted.
+type Watch[I, U any] struct {
+	Initial  I    `json:"initial"`
+	Updates  []U  `json:"updates"`
+	Complete bool `json:"complete"`
+}
+
 // CounterWatch is GET /subscribe/counter's answer.
-type CounterWatch struct {
-	Initial  Counter          `json:"initial"`
-	Updates  []CounterChanged `json:"updates"`
-	Complete bool             `json:"complete"`
+type CounterWatch = Watch[Counter, CounterChanged]
+
+// watchParams are a watch's parameters (updates, timeoutMs), as GET /subscribe/counter and the story's watches take
+// them.
+func watchParams(p params) (wanted int64, timeout time.Duration, err error) {
+	if wanted, err = p.integer("updates", 1, 0); err != nil {
+		return 0, 0, err
+	}
+	timeoutMs, err := p.integer("timeoutMs", 10_000, 1)
+	if err != nil {
+		return 0, 0, err
+	}
+	return wanted, time.Duration(min(timeoutMs, int64(24*time.Hour/time.Millisecond))) * time.Millisecond, nil
 }
 
 // subscribeCounter subscribes to the counter name, collects the initial result and up to `updates` updates, and
@@ -313,16 +345,10 @@ func (s *server) subscribeCounter(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	wanted, err := p.integer("updates", 1, 0)
+	wanted, timeout, err := watchParams(p)
 	if err != nil {
 		return 0, nil, err
 	}
-	timeoutMs, err := p.integer("timeoutMs", 10_000, 1)
-	if err != nil {
-		return 0, nil, err
-	}
-	timeout := time.Duration(min(timeoutMs, int64(24*time.Hour/time.Millisecond))) * time.Millisecond
-
 	return answer(s.watchCounter(r.Context(), name, wanted, timeout, func() {}))
 }
 
@@ -331,31 +357,39 @@ func (s *server) subscribeCounter(r *http.Request) (int, any, error) {
 // and the built-in schedule.
 func (s *server) watchCounter(ctx context.Context, name string, wanted int64, timeout time.Duration,
 	opened func()) (CounterWatch, error) {
+	return watch[Counter, CounterChanged](ctx, s.app, WatchCounter{Name: name}, wanted, timeout, opened)
+}
+
+// watch subscribes with q, calls opened once the initial result is in, collects up to wanted updates within timeout,
+// and closes the subscription in every case. timeout bounds the initial result and, separately, the wait for the
+// updates.
+func watch[I, U any](ctx context.Context, app *snodra.App, q snodra.Message, wanted int64, timeout time.Duration,
+	opened func()) (Watch[I, U], error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sub, err := snodra.Subscribe[Counter, CounterChanged](ctx, s.app, WatchCounter{Name: name}, snodra.Timeout(timeout))
+	sub, err := snodra.Subscribe[I, U](ctx, app, q, snodra.Timeout(timeout))
 	if err != nil {
-		return CounterWatch{}, err
+		return Watch[I, U]{}, err
 	}
 	opened()
 	updates, failure := collectUpdates(sub, int(min(wanted, 1<<20)), timeout)
 	if failure != nil {
-		return CounterWatch{}, failure
+		return Watch[I, U]{}, failure
 	}
-	return CounterWatch{Initial: sub.Initial, Updates: updates, Complete: int64(len(updates)) == wanted}, nil
+	return Watch[I, U]{Initial: sub.Initial, Updates: updates, Complete: int64(len(updates)) == wanted}, nil
 }
 
 // collectUpdates reads up to wanted updates of sub within timeout and closes sub. failure is the error the
 // subscription ended with before enough updates came; a clean end, or the time running out, is no failure.
-func collectUpdates(sub *snodra.Subscription[Counter, CounterChanged], wanted int,
-	timeout time.Duration) (updates []CounterChanged, failure error) {
-	updates = []CounterChanged{}
+func collectUpdates[I, U any](sub *snodra.Subscription[I, U], wanted int,
+	timeout time.Duration) (updates []U, failure error) {
+	updates = []U{}
 	if wanted == 0 {
 		sub.Close()
 		return updates, nil
 	}
 	type item struct {
-		update CounterChanged
+		update U
 		err    error
 	}
 	items := make(chan item)

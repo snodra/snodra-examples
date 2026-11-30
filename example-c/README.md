@@ -11,17 +11,50 @@ sandbox.
 
 - **The dice toy**: the command `examples.RollDice` (replies `len(player) % 6 + 1`, publishes `examples.DiceRolled`)
   and the query `examples.CountRolls`.
-- **Its share of what every service does**: the four shared queries (`examples.Inventory` answers a count of 5), the
-  five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
+- **The payments of the order story** (`payments`): the commands `payments.AuthorizePayment`,
+  `payments.CapturePayment` and `payments.RefundPayment`, the queries `payments.GetPayment`, `payments.ListPayments`
+  (streaming) and `payments.WatchPayment` (subscription), and their endpoints under `/payments`. A payment is
+  `pay-<orderId>` unless the request names one; a `nocapture-` customer's capture is refused (502 `HANDLER_ERROR`).
+- **The payment saga `payments.Payment`**: it takes each payment to the partner, `fake-partner` as payment gateway,
+  and publishes `payments.PaymentAuthorized` or `payments.PaymentDeclined` (a `declined-` customer: `DECLINED`; no
+  answer within 30 s: `TIMEOUT`; a submit whose outcome is unknown: `UNKNOWN_OUTCOME`). See
+  [The gateway is polled](#the-gateway-is-polled).
+- **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 5;
+  `examples.OrderFacts` answers the status of the order's payment and the payment events it published for it), the
+  five toy events and the sixteen story events in its `default` processor (`orders.OrderCancelled` and
+  `shipping.ShipmentDelivered` also set the flags `orderCancelled` and `settled` of the order's payments), the audit
+  notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-d`**: `/ring/command` and `/ring/query` send `examples.FlipCoin` and
   `examples.CountFlips` to it by wire name. While no `example-d` runs they answer the hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
   on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
-Its state is in memory (the roll counts, the counters, the events seen, the audit lists) except what the library keeps
-in its PostgreSQL database `example_c` (the outbox, the processed events, the dead letters, the processor control); the
-store applies its schema at startup.
+Its state is in memory (the roll counts, the counters, the events seen, the audit lists, the payments and the order
+facts) except what the library keeps in its PostgreSQL database `example_c` (the outbox, the processed events, the dead
+letters, the processor control, the sagas, their deadlines and the external calls); the store applies its schema at
+startup.
+
+## The gateway is polled
+
+The payment saga starts on `payments.PaymentRequested`, which `payments.AuthorizePayment` publishes. It sends
+`payments.SubmitToGateway` to this service's own idempotent handler, which posts the job
+`{jobId: <paymentId>, name: <customer>}` to `fake-partner` with the command's `idempotency-key` as its
+`Idempotency-Key` and **no reply target**: the partner notifies nobody of this service's jobs. So the saga asks: from
+its start, every 2 seconds, it sends `payments.PollGateway` with the attempt number, whatever the customer's prefix;
+that handler (idempotent too) calls `GET /jobs/{jobId}` once and, when the job reads `DONE`, publishes
+`payments.GatewayAnswered`, keyed by the payment. The saga then authorizes the payment, or declines it for a
+`declined-` customer, and ends, which stops the polls. A gateway that answers slowly (`poll-`, 5 s) is found by a later
+poll; one that never answers (`silent-`) leaves the payment to the saga's 30-second deadline (`TIMEOUT`).
+
+The partner's errors are classified by the handlers, and the saga relay acts on them: a connection never made, a 5xx
+or a 429 are retryable (the relay sends the command again later, under the same key); a connection that broke after
+the job went out (a `crash-` job) is an unknown outcome, which the saga hears as `UNKNOWN_OUTCOME` and declines the
+payment with; another 4xx is a permanent failure (`FAILED`). A poll that fails is always retryable, and a job the
+partner does not know (404) is simply not done yet.
+
+The saga sets the outcome in this instance's memory before it records the event, so a command that follows the event
+never meets the old status. A payment refunded meanwhile is never overwritten: the saga ends and publishes nothing.
 
 ## Dead letters go through the hub
 
@@ -44,13 +77,18 @@ All sources are in this directory, each with its `_test.go`.
 | Feature | File |
 |---|---|
 | Main: the stores, the registrations, the HTTP server, the health check, the shutdown | `main.go` |
-| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_SQL_URL`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, the host name) | `settings.go` |
+| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_SQL_URL`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, `PARTNER_URL`, the host name) | `settings.go` |
 | The message types, with the shared schemas as overrides (`JSONSchema()`, `ResponseJSONSchema()`) | `messages.go` |
 | The shared schemas: `//go:embed` of `schemas/`, byte-for-byte copies of `contracts/schemas/` | `schemas.go` |
 | The toy: `RollDice`, `CountRolls` | `dice.go` |
-| The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers | `shared.go` |
+| The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (the scatter-gather and the watch the story uses too) | `shared.go` |
 | The ring: the toy of every service, the neighbour's sent by wire name; `/ring/*`, `/toy/*` | `ring.go` |
-| The toy events seen by the `default` processor; `/events/seen` | `events.go` |
+| The story's message types: the payments, the saga's private types, the sixteen story events, `examples.OrderFacts` | `story_messages.go` |
+| The payments: the commands, the queries, the watch; `/payments/**` | `payments.go` |
+| The payment saga `payments.Payment` | `payment_saga.go` |
+| The partner as payment gateway: `POST /jobs`, `GET /jobs/{jobId}`, the two idempotent handlers | `partner.go` |
+| `examples.OrderFacts` and `/scatter/order-facts` | `facts.go` |
+| The toy and story events seen by the `default` processor, and the flags they set; `/events/seen` | `events.go` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.go` |
 | The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.go` |
 | The built-in schedule and `GET /schedule` | `schedule.go` |
@@ -60,14 +98,18 @@ All sources are in this directory, each with its `_test.go`.
 
 ## Running it alone
 
-In the sandbox, with only what it needs (the hubs, Kafka, PostgreSQL, Grafana), from the repository root:
+In the sandbox, with only what it needs (the hubs, Kafka, PostgreSQL, Grafana, and `fake-partner` for the payments),
+from the repository root:
 
 ```sh
 infra/scripts/dev-hub-pki.sh
-docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait example-c
+docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait example-c fake-partner
 curl -s localhost:8093/info
 curl -s -X POST localhost:8093/toy/command -H 'content-type: application/json' -d '{"value":"ada"}'
 curl -s 'localhost:8093/toy/query?value=ada'
+curl -s -X POST localhost:8093/payments -H 'content-type: application/json' \
+  -d '{"orderId":"ord-1","customer":"ada","amount":20}'
+curl -s localhost:8093/payments/pay-ord-1        # AUTHORIZED about 2 seconds later
 make down
 ```
 
@@ -80,6 +122,7 @@ SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
 SNODRA_STORE_SQL_URL=postgres://examples:examples@localhost:5432/example_c \
 HUB_HTTP_URL=http://localhost:7001,http://localhost:7011 \
 HUB_WRITE_TOKEN_FILE=../infra/.secrets/hub-control/dashboard-write.token \
+PARTNER_URL=http://localhost:8095 \
 go run .
 ```
 
@@ -94,6 +137,7 @@ go run .
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
+| `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the payment gateway, is (`http://fake-partner:8080` in the sandbox) |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |
 
 The library's other settings (`SNODRA_*`) are those of its configuration page; the SQL store adds
@@ -102,7 +146,9 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 ## Tests
 
 `go test -race ./...` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the
-outbox), the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the
+outbox), the payments (each command's rule, the facts, the watch's updates, the request bodies), the payment saga on
+an app started on the in-memory stores against a fake gateway (`httptest`: authorized, declined, refunded meanwhile,
+unknown outcome), the partner client's error classes, the order facts, the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the
 ring's by-name messages, the events seen, the error answers and parameters, the settings and the schedule's, and the
 schema overrides against `contracts/schemas/`. `go vet ./...` and `gofmt -l .` keep it tidy. The behaviour shared with
 the other services, the schedule's rounds included, is tested over HTTP by the suite in [tests/](../tests/).

@@ -1,12 +1,14 @@
 package main
 
-// The five toy events, consumed by this service's default processor: every service's, so this instance sees its own
-// rolls and, across the ring, everyone else's toys. It keeps the last eventsKept in memory, newest last, for
+// The events of the default processor: the five toy events, every service's, so this instance sees its own rolls and,
+// across the ring, everyone else's toys; and the sixteen story events (contracts/messages.md, "Plain event handlers"),
+// two of which also set a flag of the order's payments. It keeps the last eventsKept in memory, newest last, for
 // GET /events/seen?type=&contains= (contracts/http.md).
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,13 +19,13 @@ import (
 // eventsKept is how many events an instance keeps.
 const eventsKept = 200
 
-// SeenEvent is one toy event as GET /events/seen shows it: its wire type and its JSON payload.
+// SeenEvent is one event as GET /events/seen shows it: its wire type and its JSON payload.
 type SeenEvent struct {
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
 }
 
-// EventsSeen is the toy events seen, newest last.
+// EventsSeen is the events seen, newest last.
 type EventsSeen struct {
 	mu     sync.Mutex
 	events []SeenEvent
@@ -88,22 +90,44 @@ func hasStringContaining(v any, text string) bool {
 	return false
 }
 
-// registerEvents registers the five handlers of the default processor.
-func registerEvents(app *snodra.App, seen *EventsSeen) error {
-	for _, register := range []func(*snodra.App, *EventsSeen) error{
-		see[GreetingDelivered], see[TextShouted], see[TextReversed], see[DiceRolled], see[CoinFlipped],
-	} {
-		if err := register(app, seen); err != nil {
-			return err
-		}
-	}
-	return nil
+// registerEvents registers the handlers of the default processor: the five toy events and the sixteen story events.
+// Each records the event; orders.OrderCancelled and shipping.ShipmentDelivered then set the flag orderCancelled or
+// settled of the order's payments.
+func registerEvents(app *snodra.App, seen *EventsSeen, payments *Payments) error {
+	return errors.Join(
+		see[GreetingDelivered](app, seen, nil),
+		see[TextShouted](app, seen, nil),
+		see[TextReversed](app, seen, nil),
+		see[DiceRolled](app, seen, nil),
+		see[CoinFlipped](app, seen, nil),
+
+		see[OrderPlaced](app, seen, nil),
+		see[OrderConfirmed](app, seen, nil),
+		see(app, seen, func(e OrderCancelled) { payments.orderCancelled(e.OrderID) }),
+		see[OrderCompleted](app, seen, nil),
+		see[StockReserved](app, seen, nil),
+		see[StockReleased](app, seen, nil),
+		see[StockRestocked](app, seen, nil),
+		see[StockLow](app, seen, nil),
+		see[PaymentAuthorized](app, seen, nil),
+		see[PaymentDeclined](app, seen, nil),
+		see[PaymentCaptured](app, seen, nil),
+		see[PaymentRefunded](app, seen, nil),
+		see[ShipmentCreated](app, seen, nil),
+		see[ShipmentDispatched](app, seen, nil),
+		see(app, seen, func(e ShipmentDelivered) { payments.settled(e.OrderID) }),
+		see[ShipmentCancelled](app, seen, nil),
+	)
 }
 
-// see registers the handler of the event type E in the default processor.
-func see[E snodra.Message](app *snodra.App, seen *EventsSeen) error {
+// see registers the handler of the event type E in the default processor: it records the event, then reacts to it
+// when react is not nil.
+func see[E snodra.Message](app *snodra.App, seen *EventsSeen, react func(E)) error {
 	return snodra.HandleEvent(app, func(_ context.Context, e E) error {
 		seen.add(e)
+		if react != nil {
+			react(e)
+		}
 		return nil
 	})
 }

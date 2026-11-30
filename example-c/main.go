@@ -1,7 +1,8 @@
 // example-c, the Go example service of the Snodra examples, on the library github.com/snodra/snodra-messaging-go:
-// the dice toy (dice.go), its share of the shared queries (shared.go), the toy events it sees (events.go) and the
-// audit (audit.go, deadletters.go), with the HTTP API every example service serves (http.go, ring.go) and the built-in
-// schedule that calls it (schedule.go). Kafka is its event store; PostgreSQL, through the SQL store add-on, its
+// the dice toy (dice.go), its share of the shared queries (shared.go), the events it sees (events.go) and the audit
+// (audit.go, deadletters.go); in the order story, the payments (payments.go), the payment saga (payment_saga.go) on
+// the partner as payment gateway (partner.go) and the order facts (facts.go); with the HTTP API every example service
+// serves (http.go, ring.go) and the built-in schedule that calls it (schedule.go). Kafka is its event store; PostgreSQL, through the SQL store add-on, its
 // message store (the outbox, the processed events, the dead letters and the processor control).
 package main
 
@@ -113,12 +114,18 @@ func run(ctx context.Context, schedule ScheduleSettings) error {
 		audit:    newAudit(),
 		letters:  newHubControl(settings.HubHTTPURLs, settings.HubTokenFile, settings.Service),
 		schedule: newSchedule(schedule),
+		payments: newPayments(),
+		partner:  newPartner(settings.PartnerURL),
 	}
 	if err := errors.Join(
 		registerDice(app, s.dice),
 		registerShared(app, s.shared),
-		registerEvents(app, s.seen),
+		registerEvents(app, s.seen, s.payments),
 		registerAudit(app, s.audit),
+		registerPayments(app, s.payments),
+		registerGateway(app, s.partner),
+		registerPaymentSaga(app, s.payments),
+		registerFacts(app, settings.Service, settings.Instance, s.payments),
 	); err != nil {
 		return err
 	}

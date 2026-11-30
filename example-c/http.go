@@ -8,6 +8,7 @@ package main
 // (toAPIError).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ type server struct {
 	audit    *Audit
 	letters  *hubControl
 	schedule *Schedule
+	payments *Payments
+	partner  *Partner
 }
 
 // newRouter is every route of the service; anything else is a 404 NOT_FOUND.
@@ -44,6 +47,7 @@ func newRouter(s *server) http.Handler {
 	s.sharedRoutes(mux)
 	s.auditRoutes(mux)
 	s.deadLetterRoutes(mux)
+	s.storyRoutes(mux)
 	mux.Handle("/", endpoint(func(*http.Request) (int, any, error) {
 		return 0, nil, notFound("no such resource")
 	}))
@@ -260,6 +264,62 @@ func bodyValue(body []byte) (string, error) {
 	}
 	if strings.TrimSpace(value) == "" {
 		return "", badRequest("value must not be blank")
+	}
+	return value, nil
+}
+
+// bodyFields are the fields of a JSON object body, each as written.
+type bodyFields map[string]json.RawMessage
+
+// readFields reads a body that must be a JSON object.
+func readFields(body []byte) (bodyFields, error) {
+	var fields bodyFields
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		return nil, badRequest("the body is not a JSON object")
+	}
+	return fields, nil
+}
+
+// has says whether the body names the field, whatever its value.
+func (f bodyFields) has(name string) bool {
+	_, ok := f[name]
+	return ok
+}
+
+// isNull says whether raw is the JSON null, which decodes into a Go value without an error.
+func isNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// text is the field name as a JSON string that is not blank; missing, null, another JSON type or blank is a 400.
+func (f bodyFields) text(name string) (string, error) {
+	raw, ok := f[name]
+	if !ok {
+		return "", badRequest("%s is required", name)
+	}
+	var value string
+	if isNull(raw) || json.Unmarshal(raw, &value) != nil {
+		return "", badRequest("%s must be a JSON string", name)
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", badRequest("%s must not be blank", name)
+	}
+	return value, nil
+}
+
+// integer is the field name as a JSON integer of at least minimum; missing, null, a string, a number with a fraction
+// or an exponent, or another JSON type is a 400.
+func (f bodyFields) integer(name string, minimum int64) (int64, error) {
+	raw, ok := f[name]
+	if !ok {
+		return 0, badRequest("%s is required", name)
+	}
+	var value int64
+	if isNull(raw) || json.Unmarshal(raw, &value) != nil {
+		return 0, badRequest("%s must be a JSON integer", name)
+	}
+	if value < minimum {
+		return 0, badRequest("%s must be at least %d", name, minimum)
 	}
 	return value, nil
 }

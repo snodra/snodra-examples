@@ -26,7 +26,9 @@ func TestSchemasMatchContracts(t *testing.T) {
 	payloads := []snodra.Message{
 		GreetingDelivered{}, TextShouted{}, TextReversed{}, DiceRolled{}, CoinFlipped{},
 		Inventory{}, Rows{}, WatchCounter{}, OpenSubscriptions{}, AuditNote{},
+		OrderFacts{},
 	}
+	payloads = append(payloads, storyEvents()...)
 	for _, m := range payloads {
 		override, ok := m.(snodra.SchemaOverride)
 		if !ok {
@@ -38,7 +40,7 @@ func TestSchemasMatchContracts(t *testing.T) {
 			t.Errorf("%s: the override differs from contracts/schemas/%s", m.MessageType(), name)
 		}
 	}
-	responses := []snodra.Message{Inventory{}, Rows{}, WatchCounter{}, OpenSubscriptions{}}
+	responses := []snodra.Message{Inventory{}, Rows{}, WatchCounter{}, OpenSubscriptions{}, OrderFacts{}}
 	for _, m := range responses {
 		override, ok := m.(snodra.ResponseSchemaOverride)
 		if !ok {
@@ -49,6 +51,12 @@ func TestSchemasMatchContracts(t *testing.T) {
 		if !bytes.Equal(override.ResponseJSONSchema(), contract(t, name)) {
 			t.Errorf("%s: the response override differs from contracts/schemas/%s", m.MessageType(), name)
 		}
+	}
+
+	// Every file of contracts/schemas/ is the override of one of these types.
+	declared := len(payloads) + len(responses)
+	if entries, err := os.ReadDir(filepath.Join("..", "contracts", "schemas")); err != nil || len(entries) != declared {
+		t.Errorf("%d overrides declared, contracts/schemas has %d files (%v)", declared, len(entries), err)
 	}
 
 	// The copies in schemas/ are the whole directory, nothing more and nothing less.
@@ -76,9 +84,14 @@ func TestSchemasMatchContracts(t *testing.T) {
 	}
 }
 
-// The toy's own types are example-c's alone: the library generates their documents.
+// The toy's and the payments' own types, and the payment saga's private ones, are example-c's alone: the library
+// generates their documents.
 func TestOwnTypesHaveNoOverride(t *testing.T) {
-	for _, m := range []snodra.Message{RollDice{}, CountRolls{}} {
+	for _, m := range []snodra.Message{
+		RollDice{}, CountRolls{},
+		AuthorizePayment{}, CapturePayment{}, RefundPayment{}, GetPayment{}, ListPayments{}, WatchPayment{},
+		PaymentRequested{}, SubmitToGateway{}, PollGateway{}, GatewayAnswered{},
+	} {
 		if _, ok := m.(snodra.SchemaOverride); ok {
 			t.Errorf("%s declares a schema override", m.MessageType())
 		}
