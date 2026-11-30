@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -105,6 +107,8 @@ class Schedule(
 ) {
     private val log = LoggerFactory.getLogger(Schedule::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
     private var job: Job? = null
 
     /** This process's run: unique per start, so the values of a round never repeat those of an earlier start. */
@@ -175,18 +179,23 @@ class Schedule(
         return RoundView(r, at, if (steps.all { it.ok }) "ok" else "failed", steps)
     }
 
-    private suspend fun step(name: String, call: suspend () -> Unit): StepView = try {
-        call()
-        StepView(name, true, null)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: MessagingException) {
-        StepView(name, false, "${ErrorAdvice.hubCode(e)}: ${e.message}")
-    } catch (e: Exception) {
-        StepView(name, false, e.toString())
-    }
-
     companion object {
+        /**
+         * Runs one step. The schedule's own cancellation (the service stops) ends the round; any other cancellation, such as
+         * a timeout of a callee, is a failed step like any other failure.
+         */
+        suspend fun step(name: String, call: suspend () -> Unit): StepView = try {
+            call()
+            StepView(name, true, null)
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            StepView(name, false, e.toString())
+        } catch (e: MessagingException) {
+            StepView(name, false, "${ErrorAdvice.hubCode(e)}: ${e.message}")
+        } catch (e: Exception) {
+            StepView(name, false, e.toString())
+        }
+
         /** How long `counter.subscribe` waits for the initial result, and then for the update of its own increment. */
         const val SUBSCRIBE_TIMEOUT_MS = 5_000L
 
