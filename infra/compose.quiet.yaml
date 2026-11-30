@@ -9,4 +9,7 @@
 #
 # An entry for a service that compose.yaml does not define is an error ("neither an image nor a build context"),
 # so each service's entry lands together with the service.
-services: {}
+services:
+  example-a:
+    environment:
+      EXAMPLES_SCHEDULE: "off"

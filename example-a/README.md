@@ -1,0 +1,88 @@
+# example-a
+
+The Kotlin example service: a Spring Boot application on the Snodra library for Kotlin,
+`com.damoreira.snodra:snodra-messaging` 0.10.1 from Maven Central, with the Kafka event store
+(`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). It serves the HTTP API of
+[contracts/http.md](../contracts/http.md) and the message types of [contracts/messages.md](../contracts/messages.md),
+like the other example services, connected to both hubs of the sandbox.
+
+## What it owns
+
+- **The greetings toy**: the command `examples.SendGreeting` (publishes `examples.GreetingDelivered`) and the query
+  `examples.CountGreetings`, a count per name in memory.
+- **The postcard saga**: every greeting gets a postcard printed by `fake-partner`, which answers by webhook, on the
+  reply topic `partner.example-a.events`, or when polled ([contracts/partner.md](../contracts/partner.md)); the saga
+  gives it 30 seconds.
+- **Its share of what every service does**: the four shared queries (`examples.Inventory` answers a count of 7),
+  the five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
+- **Its ring neighbour is `example-b`**: `/ring/command` and `/ring/query` send `examples.Shout` and
+  `examples.Reverse` to it by wire name.
+
+Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes) except what the
+library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead letters, the saga).
+
+## Feature → file
+
+All sources are under `src/main/kotlin/com/damoreira/snodra/examples/a/`.
+
+| Feature | File |
+|---|---|
+| Main class | `ExampleAApplication.kt` |
+| Settings (`EXAMPLES_NEIGHBOUR`, `PARTNER_*`, the instance's host name) | `Settings.kt`, `src/main/resources/application.yaml` |
+| The message types, with the shared schemas as overrides | `Messages.kt`, `build.gradle.kts` (copies `contracts/schemas/`) |
+| The toy: `SendGreeting`, `CountGreetings` | `Greetings.kt` |
+| The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions` | `SharedTypes.kt` |
+| The ring: the toy of every service, the neighbour's sent by wire name | `Ring.kt` |
+| The toy events seen by the `default` processor | `EventsSeen.kt` |
+| The `audit` processor, its replay-free notifier and its resets | `Audit.kt` |
+| The postcard saga | `PostcardSaga.kt` |
+| The partner client and the saga's adapter (submit, poll, the reply topic) | `Partner.kt`, `PartnerAdapter.kt` |
+| The postcard outcomes | `Postcards.kt` |
+| The registration refusals shown by `/info` | `Registration.kt` |
+| HTTP: `/info` | `InfoController.kt` |
+| HTTP: `/ring/*`, `/toy/*` | `ToyController.kt` |
+| HTTP: `/events/seen` | `EventsController.kt` |
+| HTTP: `/inventory`, `/scatter/inventory`, `/stream/rows`, `/subscribe/*`, `/counters/*` | `SharedQueriesController.kt` |
+| HTTP: `/audit/*` | `AuditController.kt` |
+| HTTP: `/printer/webhook`, `/postcards/{jobId}` | `PostcardsController.kt` |
+| HTTP: the error answers | `Errors.kt` |
+| Image (built with the repository root as context) | `Dockerfile` |
+
+## Running it alone
+
+In the sandbox, with only what it needs (the hubs, Kafka, MongoDB, Grafana; `fake-partner` for the postcards), from
+the repository root:
+
+```sh
+infra/scripts/dev-hub-pki.sh
+docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait example-a fake-partner
+curl -s localhost:8091/info
+curl -s -X POST localhost:8091/toy/command -H 'content-type: application/json' -d '{"value":"webhook-ada"}'
+make down
+```
+
+On the host, with JDK 25, against hubs, Kafka and MongoDB of your own:
+
+```sh
+cd example-a
+SNODRA_SERVER_ADDRESS=static://localhost:7002,static://localhost:7012 \
+SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
+SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true' \
+./gradlew bootRun
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SERVER_PORT` | `8091` | the HTTP port (`8080` in the sandbox) |
+| `SNODRA_SERVER_ADDRESS` | `static://localhost:7002,static://localhost:7012` | the hubs |
+| `SNODRA_KAFKA_BOOTSTRAP` | `localhost:9092` | Kafka, the event store |
+| `SNODRA_MONGODB_URI` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, a replica set |
+| `EXAMPLES_NEIGHBOUR` | `example-b` | the ring neighbour |
+| `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |
+| `SNODRA_OTLP_METRICS_ENABLED`, `SNODRA_OTLP_METRICS_ENDPOINT`, `SNODRA_OTLP_METRICS_STEP` | `false`, `http://localhost:4318/v1/metrics`, `60s` | metrics over OTLP/HTTP |
+
+## Tests
+
+`./gradlew test` (JDK 25, no Docker): the greeting handler on the library's in-memory buses, the postcard saga on its
+saga fixture, the ring's by-name messages, the events seen, and the schema overrides against `contracts/schemas/`.
+The behaviour shared with the other services is tested over HTTP by the suite in [tests/](../tests/).

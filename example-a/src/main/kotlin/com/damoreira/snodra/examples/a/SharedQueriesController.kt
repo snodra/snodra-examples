@@ -1,0 +1,127 @@
+package com.damoreira.snodra.examples.a
+
+import com.damoreira.snodra.messaging.QueryBus
+import com.damoreira.snodra.messaging.ScatterOptions
+import com.damoreira.snodra.messaging.StreamOptions
+import com.damoreira.snodra.messaging.SubscriptionOptions
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withTimeoutOrNull
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import java.time.Duration
+
+/** One part of a scatter-gather: what the hub says about the target, then its result or its error. */
+data class InventoryPart(val service: String, val instance: String, val result: InventoryLevel?, val error: PartError?)
+
+/** A failed part: the hub error code name and its message. */
+data class PartError(val code: String, val message: String)
+
+/** `GET /scatter/inventory`'s answer: the parts in arrival order, how many failed, how many targets had not answered. */
+data class InventoryGather(val parts: List<InventoryPart>, val failed: Int, val timedOut: Int)
+
+/** `GET /stream/rows`'s answer: the rows in arrival order, their number, and the service that streamed them. */
+data class RowsResult(val rows: List<Row>, val count: Int, val service: String?)
+
+/** `GET /subscribe/counter`'s answer: the initial result, the updates that arrived, and whether all that was asked for came. */
+data class CounterWatch(val initial: Counter, val updates: List<CounterChanged>, val complete: Boolean)
+
+/**
+ * The caller side of the four shared queries (contracts/http.md, "Shared queries"), and the increment of this instance's own
+ * counter ([CounterHandler]).
+ */
+@RestController
+class SharedQueriesController(private val queries: QueryBus, private val counters: CounterHandler) {
+
+    @GetMapping("/inventory")
+    suspend fun inventory(@RequestParam(defaultValue = "widget") item: String): InventoryLevel {
+        requireRequest(item.isNotBlank()) { "item must not be blank" }
+        return queries.send(Inventory(item))
+    }
+
+    @GetMapping("/scatter/inventory")
+    suspend fun scatter(
+        @RequestParam(defaultValue = "widget") item: String,
+        @RequestParam(defaultValue = "0") maxResults: Int,
+    ): InventoryGather {
+        requireRequest(item.isNotBlank()) { "item must not be blank" }
+        requireRequest(maxResults >= 0) { "maxResults must not be negative" }
+        val result = queries.scatterGather(Inventory(item), ScatterOptions(timeout = GATHER_DEADLINE, maxResults = maxResults))
+        return InventoryGather(
+            parts = result.parts.map { p ->
+                InventoryPart(p.service, p.instance, p.result, p.error?.let { PartError(it.code, it.message.orEmpty()) })
+            },
+            failed = result.failed,
+            timedOut = result.timedOut,
+        )
+    }
+
+    /**
+     * `count` rows from one instance of any service; `credit` is the credit window, `maxResults` lets the hub end the stream
+     * after that many rows, `take` stops the collection after that many (a cancel to the hub), `failAt` makes the handler fail
+     * on that row.
+     */
+    @GetMapping("/stream/rows")
+    suspend fun rows(
+        @RequestParam(defaultValue = "10") count: Int,
+        @RequestParam(defaultValue = "64") credit: Int,
+        @RequestParam(defaultValue = "0") maxResults: Int,
+        @RequestParam(defaultValue = "0") take: Int,
+        @RequestParam(defaultValue = "0") failAt: Int,
+    ): RowsResult {
+        requireRequest(count >= 0) { "count must not be negative" }
+        requireRequest(credit >= 1) { "credit must be at least 1" }
+        requireRequest(maxResults >= 0) { "maxResults must not be negative" }
+        requireRequest(take >= 0) { "take must not be negative" }
+        requireRequest(failAt >= 0) { "failAt must not be negative" }
+        var flow = queries.stream(Rows(count, failAt), StreamOptions(timeout = STREAM_IDLE_TIMEOUT, maxResults = maxResults, initialCredit = credit))
+        if (take > 0) flow = flow.take(take)
+        val rows = flow.toList()
+        return RowsResult(rows, rows.size, rows.firstOrNull()?.service)
+    }
+
+    /**
+     * Subscribes to the counter [name], collects the initial result and up to [updates] updates, and cancels the subscription
+     * in every case. [timeoutMs] bounds the initial result and, separately, the wait for the updates.
+     */
+    @GetMapping("/subscribe/counter")
+    suspend fun watch(
+        @RequestParam name: String,
+        @RequestParam(defaultValue = "1") updates: Int,
+        @RequestParam(defaultValue = "10000") timeoutMs: Long,
+    ): CounterWatch {
+        requireRequest(name.isNotBlank()) { "name must not be blank" }
+        requireRequest(updates >= 0) { "updates must not be negative" }
+        requireRequest(timeoutMs >= 1) { "timeoutMs must be at least 1" }
+        val subscription = queries.subscribe(WatchCounter(name), SubscriptionOptions(timeout = Duration.ofMillis(timeoutMs)))
+        val collected = mutableListOf<CounterChanged>()
+        try {
+            if (updates > 0) withTimeoutOrNull(timeoutMs) { subscription.updates.take(updates).collect { collected += it } }
+        } finally {
+            subscription.cancel()
+        }
+        return CounterWatch(subscription.initial, collected, complete = collected.size == updates)
+    }
+
+    @PostMapping("/counters/{name}/increment")
+    fun increment(@PathVariable name: String): Counter {
+        requireRequest(name.isNotBlank()) { "name must not be blank" }
+        return counters.increment(name)
+    }
+
+    /** The subscriptions every instance serves now: one `SubscriptionCount` per instance that answered in time. */
+    @GetMapping("/subscribe/open")
+    suspend fun open(): List<SubscriptionCount> =
+        queries.scatterGather(OpenSubscriptions(), ScatterOptions(timeout = GATHER_DEADLINE)).parts.mapNotNull { it.result }
+
+    companion object {
+        /** The deadline of a whole scatter-gather. */
+        val GATHER_DEADLINE: Duration = Duration.ofSeconds(3)
+
+        /** The stream's idle timeout: the hub ends it with `TIMEOUT` when no row arrives within it. */
+        val STREAM_IDLE_TIMEOUT: Duration = Duration.ofSeconds(5)
+    }
+}

@@ -1,0 +1,51 @@
+# example-a. The defaults suit a run on the host (README.md, "Running it alone"); infra/compose.yaml sets the
+# in-network addresses.
+snodra:
+  messaging:
+    service-name: example-a
+    # Every message class carries an explicit @MessageType; the prefix only names a class without one.
+    type-prefix: examples
+    hub:
+      # Both hubs: every instance connects to every hub.
+      address: ${SNODRA_SERVER_ADDRESS:static://localhost:7002,static://localhost:7012}
+    kafka:
+      bootstrap-servers: ${SNODRA_KAFKA_BOOTSTRAP:localhost:9092}
+    external:
+      kafka:
+        sources:
+          # The partner's reply topic for this service; the bean `partner` (PartnerTranslator) translates it.
+          partner:
+            topic: ${PARTNER_TOPIC:partner.example-a.events}
+examples:
+  service: ${snodra.messaging.service-name}
+  instance: ${HOSTNAME:local}
+  neighbour: ${EXAMPLES_NEIGHBOUR:example-b}
+  partner:
+    url: ${PARTNER_URL:http://localhost:8095}
+    # Dev-only value shared with fake-partner; not a secret.
+    webhook-secret: ${PARTNER_WEBHOOK_SECRET:dev-only-partner-webhook-secret}
+    reply-webhook: ${PARTNER_REPLY_WEBHOOK:http://localhost:${server.port}/printer/webhook}
+    topic: ${snodra.messaging.external.kafka.sources.partner.topic}
+spring:
+  application:
+    name: example-a
+  mongodb:
+    uri: ${SNODRA_MONGODB_URI:mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true}
+management:
+  otlp:
+    metrics:
+      export:
+        # Metrics over OTLP/HTTP (the sandbox's otel-lgtm) only when switched on: without a collector the export would
+        # log a failure every step.
+        enabled: ${SNODRA_OTLP_METRICS_ENABLED:false}
+        url: ${SNODRA_OTLP_METRICS_ENDPOINT:http://localhost:4318/v1/metrics}
+        step: ${SNODRA_OTLP_METRICS_STEP:60s}
+  endpoints:
+    web:
+      exposure:
+        include: health
+server:
+  port: ${SERVER_PORT:8091}
+logging:
+  level:
+    com.damoreira.snodra: INFO
