@@ -25,8 +25,9 @@ in [http.md](http.md).
   `OpenSubscriptions.scope` is `"all"`.
 - **`service`** in a reply is the answering service's name (`example-a` … `example-d`); **`instance`** is the answering
   instance's host name (the container's `HOSTNAME`, `local` when there is none).
-- **Text rules.** Upper case is Unicode's default, language-independent upper-casing; reversing reverses the Unicode
-  code points; `len(x)` counts Unicode code points.
+- **Text rules.** Upper case changes the ASCII letters `a`-`z` to `A`-`Z` and leaves every other character as it is
+  (`"straße-é"` → `"STRAßE-é"`); reversing reverses the Unicode code points; `len(x)` counts Unicode code points. The
+  tests use ASCII values only.
 - **Counts are per instance and in memory**: lost on restart, and with several instances of one service a count
   query answers for the instance it reaches.
 - **Events** go to the event store's default source. Each service consumes the five toy events in its `default`
@@ -50,8 +51,9 @@ The toy commands and queries are handled by their owner only (the neighbour send
 nothing), and the partner sagas' types are handled and consumed only by the saga's own service, so they have none; each
 library generates their documents.
 
-The files are in [schemas/](schemas/). Every service declares each of them as its override for the type, **byte for
-byte** (a copy in its build, checked by its tests against this directory), through its library:
+The files are in [schemas/](schemas/), and **the checked-in bytes are canonical**: every service declares each file as
+its override for the type exactly as it is here, byte for byte (a copy in its build, checked by its tests against this
+directory), never reformatted or regenerated. Through its library:
 
 | Library | Payload or event document | Response document |
 |---|---|---|
@@ -148,7 +150,8 @@ Event published by `example-a` while handling `SendGreeting`, keyed by `name`; `
 
 ### examples.Shout
 
-Command owned by `example-b`: replies `Shouted{text}` with `text` in upper case and publishes
+Command owned by `example-b`: replies `Shouted{text}` with `text` in upper case (ASCII letters only, see
+[Conventions](#conventions)) and publishes
 `examples.TextShouted` with the upper-case text, keyed by the original `text`. Every shout also starts the banner saga
 (below).
 
@@ -290,11 +293,24 @@ Shared streaming query: the answering instance streams `count` items `Row{servic
 
 ### examples.WatchCounter
 
-Shared subscription query on an in-memory counter per `name`, kept by each instance. The initial result is
-`Counter{service, instance, name, value}`, the current value of the answering instance's counter (0 for a name nobody
-incremented); the updates are `CounterChanged{service, instance, name, value}` (the same fields), emitted by **every**
-instance that serves the type whenever its own counter of that `name` is incremented (`POST
-/counters/{name}/increment`). Increments of one counter are emitted in the order of their values.
+Shared subscription query on an in-memory counter per `name`, kept by each instance (each instance has its own
+counters; nothing is shared between instances or services).
+
+How the hub runs it: at the open, **every live instance of every service** that serves the type becomes a target of
+the subscription, and **one** of them, chosen as for a point query, also answers the initial result. So:
+
+- **the initial result** is `Counter{service, instance, name, value}`: the current value of that one instance's
+  counter `name` (0 for a name nobody incremented on that instance);
+- **the updates** are `CounterChanged{service, instance, name, value}` (the same fields): every target emits one
+  each time its own counter `name` is incremented (`POST /counters/{name}/increment` on that instance), with that
+  instance's new value. The increments of one instance's counter are emitted in the order of their values. An
+  instance that starts after the open is not a target, and the hub never resubscribes one that leaves.
+- What a test may rely on: an increment made on the service the subscription request went to (one instance of it,
+  running when the subscription opened) always produces an update for that subscriber, with `service` that service;
+  for a name nobody incremented before, the initial value is 0 whoever answers it, and that service's updates are 1,
+  2, …
+
+The initial result and an update may come from different services, as in the examples below.
 
 ```json payload
 {"name": "visits"}
@@ -310,8 +326,10 @@ instance that serves the type whenever its own counter of that `name` is increme
 
 ### examples.OpenSubscriptions
 
-Shared query: how many subscriptions (of any type) the answering instance serves now, as a handler. `scope` is
-reserved and always `"all"` (optional). Reply `SubscriptionCount{service, instance, open}`.
+Shared query: how many subscriptions (of any type) the answering instance serves as a handler at the moment it
+answers. `scope` is reserved and always `"all"` (optional). Reply `SubscriptionCount{service, instance, open}`.
+Closing is asynchronous: after a subscriber cancels, `open` drops once the cancel has reached the instance, so a test
+polls until it sees the value it expects.
 
 ```json payload
 {"scope": "all"}
@@ -341,7 +359,8 @@ answers: on the service's webhook, on the service's partner topic, or when polle
 a lower-case prefix of the job's name: `webhook-`, `topic-`, `poll-`, `silent-` (never answers), `crash-` (dies
 during the call). The saga gives the partner 30 seconds; a `poll-` job is polled every 2 seconds. It ends with the
 `…Printed` event, or publishes the `…Failed` event with `reason` `TIMEOUT` or the name of the failure of a command it
-sent (for example `UNKNOWN_OUTCOME`). These types are private to the saga's service.
+sent (for example `UNKNOWN_OUTCOME`). These types are private to the saga's service. The partner's protocol, the
+settings and the timings are in [partner.md](partner.md).
 
 ### examples.PrintPostcard
 
@@ -389,8 +408,9 @@ Event of `example-a`, published by the saga keyed by `name`: the postcard of `jo
 ### examples.PrintBanner
 
 Command owned by `example-b` (sent by its banner saga, which starts on every `examples.TextShouted`; `jobId` is
-`banner-` followed by the shouted text in lower case, and `text` is that lower-case text, so the partner reads its
-prefix): print `text` as a banner. No reply content.
+`banner-` followed by the shouted text in lower case, ASCII letters `A`-`Z` to `a`-`z` only, and `text` is that
+lower-case text, so the partner reads its prefix): print `text` as a banner. One banner per job id: a text shouted
+again while its banner is in flight starts nothing new. No reply content.
 
 ```json payload
 {"jobId": "banner-webhook-ada", "text": "webhook-ada"}

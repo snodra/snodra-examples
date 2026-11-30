@@ -1,0 +1,128 @@
+# Partner protocol
+
+`fake-partner` is the sandbox's external partner: a fake printer, not a Snodra service (it has no Snodra library and
+never talks to a hub). `example-a` (the postcard saga) and `example-b` (the banner saga) are its customers. This page
+fixes its HTTP API, how it answers, and what the two services send and accept. The sagas' message types are in
+[messages.md, Partner sagas](messages.md#partner-sagas), the services' endpoints in
+[http.md, Partner sagas](http.md#partner-sagas-example-a-example-b).
+
+`fake-partner` listens on the host port 8095 and, inside the sandbox network, at `http://fake-partner:8080`.
+
+## Settings of the services
+
+`example-a` and `example-b` read the same variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PARTNER_URL` | `http://localhost:8095` | where `fake-partner` is (`http://fake-partner:8080` in the sandbox) |
+| `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret: a dev-only value shared with `fake-partner`, not a secret |
+| `PARTNER_REPLY_WEBHOOK` | `http://localhost:<the service's HTTP port>/printer/webhook` | the service's own webhook as the partner reaches it, sent with every job (`http://example-a:<port>/printer/webhook` in the sandbox) |
+| `PARTNER_TOPIC` | `partner.<service>.events` | the service's own reply topic, sent with every job and consumed by the service |
+
+## The partner's API
+
+### POST /jobs
+
+Submits a job. The header `Idempotency-Key` is required: the partner prints once per key, however often the same job is
+submitted under it. Request:
+
+```json
+{"jobId": "banner-webhook-ada", "name": "webhook-ada",
+ "replyWebhook": "http://example-b:8080/printer/webhook", "replyTopic": "partner.example-b.events"}
+```
+
+| Field | Value |
+|---|---|
+| `jobId` | the customer's id of the job: the greeting's `id` (postcards), `banner-<text>` (banners) |
+| `name` | what is printed, and what decides how the partner answers (its prefix, below) |
+| `replyWebhook` | optional: where to post the notification. It must be an absolute `http` or `https` URL whose host is one of the partner's customers (the partner's setting; in the sandbox `example-a` and `example-b`); any other is refused with 400 before anything is accepted |
+| `replyTopic` | optional: the topic to produce the notification to |
+
+Both services always send `replyWebhook` (their `PARTNER_REPLY_WEBHOOK`) and `replyTopic` (their `PARTNER_TOPIC`).
+Without them the partner falls back to targets of its own configuration, which the examples do not use.
+
+Answer, **200**:
+
+```json
+{"jobId": "banner-webhook-ada", "status": "ACCEPTED", "duplicate": false}
+```
+
+`duplicate` is `true` when the idempotency key was already seen: the job is accepted again and printed only once.
+A missing `Idempotency-Key`, a body that is no job or a refused `replyWebhook` is a 400.
+
+### GET /jobs/{jobId}
+
+The partner's view of a job, for polling. Answer, **200**:
+
+```json
+{"jobId": "banner-poll-ada", "name": "poll-ada", "status": "PENDING"}
+```
+
+`status` is `PENDING`, then `DONE`. Only a `poll-` job ever becomes `DONE`: 5 seconds (the poll delay) after it was
+accepted. An unknown job is a 404.
+
+## How the partner answers, by the name's prefix
+
+The prefix is matched on `name`, case-sensitive (the banner's `name` is lower case, so `WEBHOOK-1` shouted is printed
+as `webhook-1`).
+
+| Prefix | What the partner does |
+|---|---|
+| `webhook-` (and any name with none of these prefixes) | accepts the job; 1 second later (the print delay) posts the notification to `replyWebhook` |
+| `topic-` | accepts the job; 1 second later produces the notification to `replyTopic` |
+| `poll-` | accepts the job and tells nobody; `GET /jobs/{jobId}` answers `DONE` after the poll delay (5 s) |
+| `silent-` | accepts the job and never answers (the saga's timeout path) |
+| `crash-` | accepts the job, then stops its whole process before answering the `POST /jobs` (the caller sees the connection break; the sandbox restarts the partner). The saga's unknown-outcome path |
+
+## The notification
+
+What the partner tells its customer when a job is printed, the same on the webhook and on the topic:
+
+```json
+{"deliveryId": "printed-banner-webhook-ada", "jobId": "banner-webhook-ada", "name": "webhook-ada"}
+```
+
+`deliveryId` is `printed-<jobId>`: the customer applies a delivery once by this id, whichever way it comes.
+
+### The webhook
+
+`POST <replyWebhook>` with the notification as the body, `Content-Type: application/json`, and the header
+`X-Snodra-Signature: sha256=<hex>`: the HMAC-SHA256 of the raw body bytes, keyed by the shared secret, in lowercase
+hexadecimal.
+
+The service verifies it with its library's webhook verifier, on the raw body before reading it. Either header
+verifies a request:
+
+- `X-Snodra-Webhook-Secret: <secret>`: the secret itself;
+- `X-Snodra-Signature: sha256=<hex>`: the HMAC above; the `sha256=` prefix is optional and the case of the hex digits
+  does not matter.
+
+Header names are case-insensitive, every comparison is constant-time, and an empty configured secret verifies nothing.
+The partner sends only `X-Snodra-Signature`.
+
+The partner sends the call with a 5-second timeout and treats any answer outside 2xx, or no answer, as a failure: it
+tries again 2 seconds later, at most 10 tries in all, then gives up.
+
+### The topic record
+
+On `replyTopic`, a Kafka record with the key `jobId`, the notification as its value (UTF-8 JSON) and no headers. The
+partner retries a failed produce like a webhook call. The service consumes its topic as an external source and turns
+each record into its `…Printed` event, with `deliveryId` as the de-duplication key. The webhook and the topic feed one
+external source of the service, named `partner`, so one delivery applies once over both.
+
+## The saga's side
+
+- **Submit.** The saga's print command (`examples.PrintPostcard`, `examples.PrintBanner`) is handled by an idempotent
+  handler of the service that calls `POST /jobs` with `Idempotency-Key` set to the command's `idempotency-key` header
+  (`<sagaId>:<seq>`, given by the library's saga relay), so a command the relay sends twice prints once.
+- **Poll.** For a `poll-` name the saga sends its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`)
+  every 2 seconds with `attempt` 1, 2, …; its handler calls `GET /jobs/{jobId}` once per attempt (idempotent by
+  `jobId` and `attempt`) and publishes the `…Printed` event when the status is `DONE`. A 404 does nothing.
+- **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes the `…Failed` event with
+  `reason` `TIMEOUT` and ends. The `…Printed` event ends it earlier and cancels its deadlines.
+- **The partner's errors**, as the handler classifies them: the connection was never made (refused, connect timeout,
+  unknown host), a 5xx or a 429 are retryable (the saga relay sends the command again later); another 4xx is a
+  permanent failure; a connection that broke **after** the submit went out (a `crash-` job) leaves the outcome unknown,
+  so nobody calls again by itself and the saga is told `UNKNOWN_OUTCOME`, publishes the `…Failed` event with that
+  `reason` and ends. A failed poll is always retryable.
+- **Client timeouts:** 3 seconds to connect, 5 seconds to read.

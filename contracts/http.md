@@ -2,7 +2,8 @@
 
 The HTTP API that every example service serves, the same in every language: `example-a`, `example-b`, `example-c`
 and `example-d`, on the host ports 8091, 8092, 8093 and 8094 by default (`EXAMPLE_A_PORT` … `EXAMPLE_D_PORT`). The
-message types it sends and answers are in [messages.md](messages.md). The tests in `tests/` speak only this API.
+message types it sends and answers are in [messages.md](messages.md), the protocol of `fake-partner` in
+[partner.md](partner.md). The tests in `tests/` speak only this API.
 
 Bodies are JSON (`content-type: application/json`) in both directions. A query parameter not given takes the value
 shown in the path as its default, except `value` (`/ring/query`, `/toy/query`) and `name` (`/subscribe/counter`),
@@ -12,6 +13,13 @@ the values in them are examples.
 Each service has a **neighbour**, the next one in the ring: `example-a` → `example-b` → `example-c` → `example-d` →
 `example-a`.
 
+**`instance`**, wherever a service writes it (`/info`, the replies of the shared queries, counters, rows), is the
+instance's host name: the container's `HOSTNAME`, or `local` when there is none.
+
+**Texts are not normative.** Every `message` of an error body, the `error` text of a dead letter, a retry's `detail` and
+a reset's `target` text are for people; their wording may differ between services. Tests match codes, statuses,
+fields and values, never these texts.
+
 ## Errors
 
 Every error answer has this body, except `POST /printer/webhook` (its answers have no body):
@@ -20,39 +28,57 @@ Every error answer has this body, except `POST /printer/webhook` (its answers ha
 {"error": "NO_HANDLER", "message": "no handler registered for type examples.Shout"}
 ```
 
+`error` is one of these codes, with this status:
+
 | Status | `error` | When |
 |---|---|---|
-| 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative, not a number, not JSON |
-| 403 | `PERMISSION_DENIED` | the hub's access control refuses the request |
+| 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON or whose `value` is not a string |
 | 404 | `NOT_FOUND` | no such resource (a dead letter, a postcard or banner outcome) |
-| 409 | `CONFLICT` | the dead-letter administration is not available in the service's current mode |
-| 502 | `HANDLER_ERROR` | the handler failed (`message` is the handler's message) |
-| 502 | `CANCELLED`, `INVALID_REQUEST`, `UNAUTHENTICATED` | the hub ended a stream or a subscription, or refused the request |
-| 503 | `NO_HANDLER`, `HANDLER_DISCONNECTED`, `RESOURCE_EXHAUSTED` | no instance serves the type, the instance went away, or its queue at the hub is full |
-| 503 | `UNAVAILABLE` | the service has no connection to a hub |
-| 504 | `TIMEOUT` | no answer in time |
 
-For 502 to 504, `error` is the name of the hub's error code (`UNAVAILABLE` is the service's own), and `message` is the
-message of the hub or of the handler.
+and, when a request through the hub fails, the name of the hub's error code (`ErrorCode` of the hub protocol), or
+`UNAVAILABLE` when the service has no connection to any hub:
+
+| Hub error code | Status | Meaning |
+|---|---|---|
+| `NO_HANDLER` | 503 | no live instance serves the type (or the requested versions) |
+| `TIMEOUT` | 504 | no answer within the timeout |
+| `HANDLER_DISCONNECTED` | 503 | the instance the request went to closed its stream before replying |
+| `HANDLER_ERROR` | 502 | the handler failed |
+| `UNAUTHENTICATED` | 502 | the handling service wanted an authenticated caller and got none |
+| `INVALID_REQUEST` | 502 | the payload could not be read by the handler, or the request does not fit the type |
+| `PERMISSION_DENIED` | 403 | access control refused the request |
+| `RESOURCE_EXHAUSTED` | 503 | the target's queue at the hub, or its session buffer, is full |
+| `CANCELLED` | 502 | the hub ended the stream or the subscription (its maximum duration) |
+| `ERROR_CODE_UNSPECIFIED` | 502 | an error without a code |
+| `UNAVAILABLE` (the service's own) | 503 | the service has no connection to a hub |
+
+`message` is the message of the hub or of the handler; it is not normative.
 
 ## GET /info
 
 What the service is and how it stands with the hub.
 
 ```json
-{"service": "example-a", "language": "kotlin", "library": "snodra-messaging", "libraryVersion": "0.12.1",
- "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null}
+{"service": "example-a", "language": "kotlin", "library": "com.damoreira.snodra:snodra-messaging",
+ "libraryVersion": "0.12.1", "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null}
 ```
 
 | Field | Value |
 |---|---|
 | `service` | the service's name, `example-a` … `example-d` |
-| `language` | `kotlin` (example-a), `rust` (example-b), `go` (example-c), `python` (example-d) |
-| `library` | the name of the Snodra library the service is built on, as published (`snodra-messaging`; for Go its module path) |
-| `libraryVersion` | that library's version, as resolved at build time |
-| `instance` | this instance's host name (the container's `HOSTNAME`), as in the replies of the shared queries |
+| `language` | `kotlin`, `rust`, `go` or `python` (table below) |
+| `library` | the published name of the Snodra library the service is built on (table below) |
+| `libraryVersion` | that library's version as the build resolved it, `MAJOR.MINOR.PATCH` with no leading `v` (Go's `v0.12.1` is written `0.12.1`) |
+| `instance` | this instance's host name (`HOSTNAME`, `local` when there is none) |
 | `neighbour` | the next service in the ring |
 | `rejection` | the message of the hub's last refusal of this service's `Register` since it started, or `null` |
+
+| Service | `language` | `library` |
+|---|---|---|
+| example-a | `kotlin` | `com.damoreira.snodra:snodra-messaging` (Maven group and artifact) |
+| example-b | `rust` | `snodra-messaging` (the crate) |
+| example-c | `go` | `github.com/snodra/snodra-messaging-go` (the module path) |
+| example-d | `python` | `snodra-messaging` (the PyPI distribution) |
 
 ## The ring and the toy
 
@@ -65,16 +91,25 @@ The toys are in [messages.md, The toys](messages.md#the-toys). Each service send
 | example-c | `examples.FlipCoin`, `examples.CountFlips` (`caller`) | `examples.RollDice`, `examples.CountRolls` (`player`) |
 | example-d | `examples.SendGreeting`, `examples.CountGreetings` (`name`) | `examples.FlipCoin`, `examples.CountFlips` (`caller`) |
 
-The `value` becomes the one field of the message. A missing or blank `value` is a 400; a failed request answers as in
-[Errors](#errors).
+The `value` becomes the one field of the message. A missing or blank `value`, or a `value` that is not a JSON string,
+is a 400 `BAD_REQUEST`; a failed request answers as in [Errors](#errors).
 
 The answer of all four endpoints is `{"target", "type", "reply"}`: `target` is the service that owns the type (the
 neighbour for `/ring/*`, the service itself for `/toy/*`), `type` the wire name sent, and `reply` the reply exactly as
 received.
 
+What a toy query answers, by owner (for `/toy/query` on that service, and `/ring/query` on its predecessor):
+
+| Owner | Toy query | `reply` |
+|---|---|---|
+| example-a | `examples.CountGreetings` | `{"name", "count"}`: how many greetings for `name` this instance handled |
+| example-b | `examples.Reverse` | `{"text"}`: the value reversed. **No count**: a test of example-b checks the reversed text |
+| example-c | `examples.CountRolls` | `{"player", "count"}`: how many rolls for `player` this instance handled |
+| example-d | `examples.CountFlips` | `{"caller", "count"}`: how many flips for `caller` this instance handled |
+
 ### POST /ring/command
 
-Sends the neighbour's toy command. Request:
+Sends the neighbour's toy command through the hub. Request:
 
 ```json
 {"value": "Ada"}
@@ -88,7 +123,7 @@ Answer of `example-a` (its neighbour is `example-b`):
 
 ### GET /ring/query?value=Ada
 
-Sends the neighbour's toy query. Answer of `example-a`:
+Sends the neighbour's toy query through the hub. Answer of `example-a`:
 
 ```json
 {"target": "example-b", "type": "examples.Reverse", "reply": {"text": "adA"}}
@@ -96,7 +131,9 @@ Sends the neighbour's toy query. Answer of `example-a`:
 
 ### POST /toy/command
 
-Sends the service's own toy command to itself; the library answers it in-process when it can. Request:
+Sends the service's own toy command to itself. It is answered **in-process**: the library hands it to the instance's
+own handler without the hub (the library's default for a command it handles). The handler publishes the toy's event
+as always. Request:
 
 ```json
 {"value": "Ada"}
@@ -110,7 +147,8 @@ Answer of `example-c`:
 
 ### GET /toy/query?value=Ada
 
-Sends the service's own toy query to itself. Answer of `example-c`:
+Sends the service's own toy query to itself, answered in-process like the command, so the count is this instance's.
+Answer of `example-c`:
 
 ```json
 {"target": "example-c", "type": "examples.CountRolls", "reply": {"player": "Ada", "count": 1}}
@@ -123,15 +161,16 @@ The toy events (`examples.GreetingDelivered`, `examples.TextShouted`, `examples.
 in memory; the filters apply to those.
 
 - `type` (optional): only events of exactly this type.
-- `contains` (optional): only events with a string value in their payload that contains this text, ignoring case.
+- `contains` (optional): only events with **any** string value in their payload (any field: `name`, `text`, `id`,
+  `at`, …) that contains this text, **case-sensitive**. Tests use unique ASCII values, so a match is theirs.
 
-Each `payload` is the event's JSON as received. Answer of `GET /events/seen?contains=ada`:
+Each `payload` is the event's JSON as received. Answer of `GET /events/seen?contains=Ada`:
 
 ```json
 [
   {"type": "examples.GreetingDelivered",
    "payload": {"id": "6f1c2b9e-4a7d-4e2f-9b1a-2c3d4e5f6a7b", "name": "Ada", "at": "2026-11-30T12:00:00.123Z"}},
-  {"type": "examples.TextShouted", "payload": {"text": "ADA", "at": "2026-11-30T12:00:01.456Z"}}
+  {"type": "examples.DiceRolled", "payload": {"player": "Ada", "value": 4, "at": "2026-11-30T12:00:01.456Z"}}
 ]
 ```
 
@@ -140,7 +179,7 @@ Each `payload` is the event's JSON as received. Answer of `GET /events/seen?cont
 ### GET /inventory?item=widget
 
 `examples.Inventory` as a point query: one instance of any service answers. A blank `item` is a 400. Answer, the
-`InventoryLevel`:
+`InventoryLevel` as the handler wrote it:
 
 ```json
 {"service": "example-b", "instance": "3f2a9c1d0b7e", "item": "widget", "count": 3, "answered": 12}
@@ -148,22 +187,29 @@ Each `payload` is the event's JSON as received. Answer of `GET /events/seen?cont
 
 ### GET /scatter/inventory?item=widget&maxResults=0
 
-`examples.Inventory` as a scatter-gather to every instance that serves it, with a deadline of 3 seconds for the whole
-gather. `maxResults` 0 waits for every target; above 0 the hub ends the gather after that many parts. A blank `item`
-or a negative `maxResults` is a 400.
+`examples.Inventory` as a scatter-gather to every live instance of every service that serves it, with a deadline of
+3 seconds for the whole gather. A blank `item` or a negative `maxResults` is a 400.
 
-The answer lists the parts in the order they arrived. A part has either a `result` (the `InventoryLevel`) or an
-`error` (`code` is the hub's error code name), the other one `null`. `failed` counts the parts with an error,
-`timedOut` the targets that had not answered by the deadline (they have no part). A gather with failed parts is still a
-200.
+- `maxResults` 0: the gather ends when every target answered, or at the deadline.
+- `maxResults` above 0: the gather ends as soon as that many **successful** parts arrived. The answer holds the parts
+  that arrived until then (those successes, and any failed part that came before them); the answers after the end are
+  dropped and the targets that had not answered are cancelled, **not** counted in `timedOut`.
+
+The answer lists the parts in the order they arrived. In a part, `service` and `instance` are what the hub says about
+the target (its service name and the instance id it registered with the hub, which the library chooses and which is
+generally **not** the host name), while `result` is the `InventoryLevel` exactly as the handler wrote it (its
+`instance` is the host name). A part has either a `result` or an `error` (`code`, the hub error code name, and
+`message`), the other one `null`. `failed` counts the parts with an error; `timedOut` counts the targets that had not
+answered when the deadline ended the gather (they have no part), and is 0 when the gather ended otherwise. A gather
+with failed or missing parts is still a 200; a gather with no target at all is a 503 `NO_HANDLER`.
 
 ```json
 {
   "parts": [
-    {"service": "example-a", "instance": "1a2b3c4d5e6f",
+    {"service": "example-a", "instance": "0c2f6e1a-8d4b-4b7e-9a3c-5f1d2e3a4b5c",
      "result": {"service": "example-a", "instance": "1a2b3c4d5e6f", "item": "widget", "count": 7, "answered": 4},
      "error": null},
-    {"service": "example-c", "instance": "9d8e7f6a5b4c", "result": null,
+    {"service": "example-c", "instance": "example-c-7f3d", "result": null,
      "error": {"code": "HANDLER_DISCONNECTED", "message": "the instance closed its stream before replying"}}
   ],
   "failed": 1,
@@ -173,19 +219,20 @@ The answer lists the parts in the order they arrived. A part has either a `resul
 
 ### GET /stream/rows?count=10&credit=64&maxResults=0&take=0&failAt=0
 
-Streams `examples.Rows` `{count, failAt}` from one instance of any service and collects the whole stream, then
-answers.
+Streams `examples.Rows` `{count, failAt}` from one instance of any service and collects the stream, then answers.
 
 | Parameter | Meaning | Refused (400) |
 |---|---|---|
 | `count` | rows asked for | below 0 |
 | `credit` | the credit window: how many rows may be in flight before the collector grants more | below 1 |
-| `maxResults` | above 0, the hub ends the stream after that many rows (the handler is cancelled) | below 0 |
-| `take` | above 0, the collector cancels the stream itself after that many rows (a client-side cancel) | below 0 |
+| `maxResults` | above 0, the hub ends the stream after that many rows and cancels the handler | below 0 |
+| `take` | above 0, the collector stops after that many rows and cancels the stream itself (a `Cancel` to the hub, which cancels the handler) | below 0 |
 | `failAt` | above 0, the handler fails on that row | below 0 |
 
-The stream's idle timeout is 5 seconds: the hub ends it with `TIMEOUT` when no row arrives within it. The answer is the
-rows in the order they arrived, their number, and the service that streamed them (`null` when there are none):
+The stream's idle timeout is 5 seconds: the hub ends it with `TIMEOUT` when no row arrives within it. The answer is
+**200** with the rows in the order they arrived, their number, and the service that streamed them (the `service` of
+the first row, `null` when there are none). A stream ended by `maxResults` or stopped by `take` is a normal end: 200
+with `min(count, maxResults)` or `min(count, take)` rows. Answer of `count=3`:
 
 ```json
 {
@@ -199,7 +246,8 @@ rows in the order they arrived, their number, and the service that streamed them
 }
 ```
 
-A stream that fails (`failAt`) answers 502 with the handler's error; the rows streamed before are not returned:
+A stream that ends with an error (`failAt`, the idle timeout, the handler gone) answers with that error's status and
+body; the rows received before are not returned. `failAt=3`:
 
 ```json
 {"error": "HANDLER_ERROR", "message": "Rows failed at row 3"}
@@ -208,15 +256,27 @@ A stream that fails (`failAt`) answers 502 with the handler's error; the rows st
 ### GET /subscribe/counter?name=visits&updates=1&timeoutMs=10000
 
 Subscribes to `examples.WatchCounter` `{name}`, collects the initial result and then up to `updates` updates, and
-cancels the subscription, in every case (also on an error). `timeoutMs` bounds the wait for the initial result and,
-separately, the wait for the updates; when the second runs out, the updates that arrived are returned. A blank `name`,
-a negative `updates` or a `timeoutMs` below 1 is a 400.
+cancels the subscription, in every case (also on an error). `timeoutMs` is the subscription's timeout for the initial
+result and, separately, bounds the wait for the updates. A blank `name`, a negative `updates` or a `timeoutMs` below
+1 is a 400.
 
-`complete` is `true` when all the `updates` asked for arrived (also when 0 were asked for), else `false`:
+Who answers what is in [messages.md, examples.WatchCounter](messages.md#exampleswatchcounter): the initial result
+comes from one instance of any service; an update comes from every instance whose own counter `name` is incremented
+(`POST /counters/{name}/increment`). An increment on the service this request went to always produces an update for
+this subscriber.
+
+The answer:
+
+- **200**, `complete` `true`: the initial result and all the `updates` asked for arrived (also when 0 were asked for);
+- **200**, `complete` `false`: the wait for the updates ran out, or the subscription ended cleanly before enough
+  updates came; `updates` holds the ones that arrived;
+- **an error** (status and body as in [Errors](#errors)): no initial result in time (504 `TIMEOUT`), or the
+  subscription ended with an error before or after the initial result (for example 503 `HANDLER_DISCONNECTED` when
+  the last target went away, 502 `CANCELLED`); the initial result and the updates received are then not returned.
 
 ```json
 {
-  "initial": {"service": "example-a", "instance": "1a2b3c4d5e6f", "name": "visits", "value": 0},
+  "initial": {"service": "example-c", "instance": "9d8e7f6a5b4c", "name": "visits", "value": 0},
   "updates": [
     {"service": "example-a", "instance": "1a2b3c4d5e6f", "name": "visits", "value": 1}
   ],
@@ -224,12 +284,11 @@ a negative `updates` or a `timeoutMs` below 1 is a 400.
 }
 ```
 
-No initial result in time is a 504 `TIMEOUT`.
-
 ### POST /counters/{name}/increment
 
-Adds one to this instance's own counter `name` and emits the change (`CounterChanged`) to every subscription of that
-name this instance serves. No request body. A blank `name` is a 400. Answer, the `Counter` with the new value:
+Adds one to this instance's own counter `name` and emits the change (`CounterChanged`, the new value) to every
+subscription of that name this instance serves. No request body. A blank `name` is a 400. Answer, the `Counter` with
+the new value:
 
 ```json
 {"service": "example-a", "instance": "1a2b3c4d5e6f", "name": "visits", "value": 1}
@@ -241,12 +300,17 @@ name this instance serves. No request body. A blank `name` is a 400. Answer, the
 of 3 seconds. The answer is the list of `SubscriptionCount`, one per instance that answered, in the order they arrived;
 the instances that failed or did not answer in time are left out.
 
+`open` is the number of subscriptions the answering instance serves at the moment it answers. Every instance of every
+service is a target of each `examples.WatchCounter` subscription, so one open subscription shows as 1 on every
+instance. Opening and closing are asynchronous: a cancel reaches the targets a moment later, so a test polls until it
+sees the value it expects rather than expecting it at once. While one subscription is open:
+
 ```json
 [
   {"service": "example-a", "instance": "1a2b3c4d5e6f", "open": 1},
-  {"service": "example-b", "instance": "3f2a9c1d0b7e", "open": 0},
-  {"service": "example-c", "instance": "9d8e7f6a5b4c", "open": 0},
-  {"service": "example-d", "instance": "7c6b5a4d3e2f", "open": 0}
+  {"service": "example-b", "instance": "3f2a9c1d0b7e", "open": 1},
+  {"service": "example-c", "instance": "9d8e7f6a5b4c", "open": 1},
+  {"service": "example-d", "instance": "7c6b5a4d3e2f", "open": 1}
 ]
 ```
 
@@ -258,7 +322,7 @@ handled, or parked as a dead letter, by every running service.
 
 The handler fails on a note whose `text` starts with `fail-`, always, and on one whose `text` starts with `poison` while
 the failure switch is on. A failed note becomes a dead letter; the later notes of its key are parked behind it
-(`SEQUENCED`) while other keys flow.
+(`SEQUENCED`) while other keys flow. Tests use a unique key per note.
 
 The processor has a second handler, registered so that a replay does not run it, as a side effect that must happen
 once (it would notify someone): `/audit/notified` lists what it handled.
@@ -281,7 +345,8 @@ Answer, **202**, the published note:
 
 ### POST /audit/failing?on=true
 
-Turns the failure switch on or off (`on` is `true` or `false`; anything else is a 400). Answer:
+Turns the failure switch on or off. `on` is `true` or `false`; a missing `on`, or any other value, is a 400
+`BAD_REQUEST` and leaves the switch as it was. The switch starts off. Answer:
 
 ```json
 {"failing": true}
@@ -306,9 +371,16 @@ The notes the second handler handled, each once (a replay adds nothing):
 
 ### GET /audit/resets
 
-The resets of the `audit` processor that replayed something, in order, as its reset handler saw them before the
-replay. `target` is `earliest`, `latest`, `timestamp <epoch milliseconds>` or `offsets {<partition>=<offset>, …}`; a
-range is the offsets `from <= offset < until` of `partition`:
+The resets of this service's `audit` processor, in order, in memory. An entry is recorded when a reset of the `audit`
+processor is driven from the hub (its dashboard or its API, for this service) and the library runs the processor's
+reset handler, before the replay starts; the handler records the reset. Every service records them. A reset that
+replays nothing (an empty range) is not recorded.
+
+| Field | Value |
+|---|---|
+| `operationId` | the hub's id of the reset operation |
+| `target` | where the processor was moved: `earliest`, `latest`, `timestamp <epoch milliseconds>` or `offsets {<partition>=<offset>, …}` (text, not normative) |
+| `ranges` | what this instance replays, one entry per partition: offsets `from <= offset < until` of `partition` |
 
 ```json
 [{"operationId": "op-1", "target": "earliest", "ranges": [{"partition": 0, "from": 0, "until": 9}]}]
@@ -317,7 +389,7 @@ range is the offsets `from <= offset < until` of `partition`:
 ### GET /audit/dead-letters?processor=&limit=100
 
 The dead letters of `processor` (optional: of every processor of the service), at most `limit` (at least 1). An
-unknown processor or a `limit` below 1 or not a number is a 400.
+unknown processor, or a `limit` below 1 or not a number, is a 400.
 
 ```json
 [
@@ -337,12 +409,12 @@ unknown processor or a `limit` below 1 or not a number is a 400.
 | `key`, `eventType` | the record's key and `type` header, `null` when it had none |
 | `reason` | `HANDLER_FAILED`, `SEQUENCED` (waits behind an earlier letter of its key) or `INVALID` (cannot be handled: discard only) |
 | `attempts` | handler attempts so far (0 for `SEQUENCED` and `INVALID`) |
-| `error` | `<error type>: <message>` |
+| `error` | `<error type>: <message>` (text, not normative) |
 | `blockedBy` | for `SEQUENCED`, the letter it waits behind, else `null` |
 
 ### GET /audit/dead-letters/count?processor=
 
-How many dead letters `processor` has (optional: every processor of the service):
+How many dead letters `processor` has (optional: every processor of the service). An unknown processor is a 400.
 
 ```json
 {"count": 2}
@@ -350,7 +422,8 @@ How many dead letters `processor` has (optional: every processor of the service)
 
 ### POST /audit/dead-letters/{id}/retry
 
-Retries one letter once. Answer, what the retry did:
+Retries one letter once. The answer is **always 200**, whatever the retry did, with the result in the body; an
+unknown letter is a 200 with `NotFound`, not a 404.
 
 ```json
 {"result": "Failed", "detail": "IllegalStateException: the note fail-1 fails on purpose"}
@@ -360,16 +433,17 @@ Retries one letter once. Answer, what the retry did:
 |---|---|---|
 | `Retried` | the handler ran and the letter is deleted | `null` |
 | `Duplicate` | the handler had already run; the letter is deleted | `null` |
-| `Failed` | the handler failed again; the letter stays with one more attempt | the failure |
-| `Blocked` | an earlier letter of its key is still parked: retry that one first | the id of that letter |
-| `Skipped` | the letter is of another version of its type than the processor consumes; it is deleted | `letter is version <n>, the processor consumes version <m>` |
+| `Failed` | the handler failed again; the letter stays, with one more attempt | the failure (text) |
+| `Blocked` | an earlier letter of its key is still parked: retry that one first; nothing ran | the id of that letter |
+| `Skipped` | the letter is of another version of its type than the processor consumes; it is deleted | text, such as `letter is version 2, the processor consumes version 1` |
 | `NotRetriable` | an `INVALID` letter: discard it | `null` |
 | `NotFound` | no such letter | `null` |
 
 ### POST /audit/dead-letters/retry-all?processor=audit
 
-Retries every letter of `processor`, key by key in order. Answer, the letters retried (or found duplicate), failed
-again, still blocked behind a failure, and skipped (`INVALID`, gone, or of another version):
+Retries every letter of `processor`, key by key in order. An unknown processor is a 400. Answer, the letters retried
+(or found duplicate), failed again, still blocked behind a failure, and skipped (`INVALID`, gone, or of another
+version):
 
 ```json
 {"retried": 0, "failed": 1, "blocked": 1, "skipped": 0}
@@ -377,28 +451,28 @@ again, still blocked behind a failure, and skipped (`INVALID`, gone, or of anoth
 
 ### DELETE /audit/dead-letters/{id}
 
-Discards one letter: 200 with no body; 404 when there is no such letter.
+Discards one letter: 200 with no body; 404 `NOT_FOUND` when there is no such letter.
 
 ## Partner sagas (example-a, example-b)
 
 Only `example-a` (the postcard saga) and `example-b` (the banner saga) serve these. The sagas and their message types
-are in [messages.md, Partner sagas](messages.md#partner-sagas): a greeting sent to `example-a` gets a postcard, a shout
-sent to `example-b` gets a banner, and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`)
-decides how `fake-partner` answers.
+are in [messages.md, Partner sagas](messages.md#partner-sagas), the partner's side, the settings and the timings in
+[partner.md](partner.md): a greeting sent to `example-a` gets a postcard, a shout sent to `example-b` gets a banner,
+and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) decides how `fake-partner` answers.
 
 ### POST /printer/webhook
 
-`fake-partner` tells the service a job is printed. The request must carry the shared webhook secret, either as the
-header `X-Snodra-Webhook-Secret: <secret>` or as `X-Snodra-Signature: sha256=<hex>`, the lowercase hexadecimal
-HMAC-SHA256 of the raw body keyed by the secret. Request:
+`fake-partner` tells the service a job is printed. Request:
 
 ```json
 {"deliveryId": "printed-banner-webhook-ada", "jobId": "banner-webhook-ada", "name": "webhook-ada"}
 ```
 
-`deliveryId` is the partner's id of the delivery: the service applies a delivery once, however often it is sent.
-`example-a` turns it into `examples.PostcardPrinted{jobId, name}`, `example-b` into `examples.BannerPrinted{jobId,
-text}` (`text` is `name`).
+The request is verified against the shared secret (`PARTNER_WEBHOOK_SECRET`) on its **raw body**, before the body is
+read, as [partner.md, The webhook](partner.md#the-webhook) says. `deliveryId` is the partner's id of the delivery: the
+service applies a delivery once, however often it is sent and whichever way (webhook or topic) it comes. `example-a`
+turns it into `examples.PostcardPrinted{jobId, name}`, `example-b` into `examples.BannerPrinted{jobId, text}` (`text`
+is `name`).
 
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
 signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
@@ -406,8 +480,8 @@ signature, **400** for a body that is no notification, **500** for any other fai
 ### GET /postcards/{jobId} (example-a)
 
 How the postcard of `jobId` (the greeting's `id`) ended: `status` `PRINTED` (`reason` `null`), or `FAILED` with its
-`reason` (`TIMEOUT`, or the failure of a command the saga sent, such as `UNKNOWN_OUTCOME`). 404 while the postcard is
-in flight or for an unknown job.
+`reason` (`TIMEOUT`, or the failure of a command the saga sent, such as `UNKNOWN_OUTCOME`). 404 `NOT_FOUND` while the
+postcard is in flight or for an unknown job.
 
 ```json
 {"jobId": "6f1c2b9e-4a7d-4e2f-9b1a-2c3d4e5f6a7b", "status": "PRINTED", "reason": null}
@@ -419,8 +493,8 @@ in flight or for an unknown job.
 
 ### GET /banners/{jobId} (example-b)
 
-How the banner of `jobId` (`banner-` followed by the shouted text in lower case) ended: `status` `PRINTED`, with no
-`reason` field, or `FAILED` with its `reason`. 404 while the banner is in flight or for an unknown job.
+How the banner of `jobId` (`banner-` followed by the shouted text in ASCII lower case) ended: `status` `PRINTED`, with
+no `reason` field, or `FAILED` with its `reason`. 404 `NOT_FOUND` while the banner is in flight or for an unknown job.
 
 ```json
 {"jobId": "banner-webhook-ada", "status": "PRINTED"}
