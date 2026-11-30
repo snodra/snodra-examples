@@ -1,8 +1,10 @@
 """A thin client of the hub's JSON API (`/api/v1/`, the dashboard's API), read-only.
 
 Paths and fields as the server documentation describes them: `topology` (`services[]`, each `serviceName` and
-`instances[]`), `types` (`types[]`, each `type`, `kind`, `owners`, `senders`, `traffic`, ...) and `catalog`
-(`entries[]` for command and query contracts, `events[]` for event schemas).
+`instances[]`), `types` (`types[]`, each `type`, `kind`, `owners`, `senders`, `traffic`, ...), `catalog`
+(`entries[]` for command and query contracts, `events[]` for event schemas), `graph` (`nodes[]`, `edges[]`),
+`version` (`hubId`, ...), `processors` (`services[]`, each `serviceName` and `processors[]`) and `events` (the event
+browser's search: `results[]`, each a record summary with `key` and `headers`).
 """
 
 import httpx
@@ -16,8 +18,8 @@ class Hub:
     def close(self) -> None:
         self._client.close()
 
-    def _get(self, path: str) -> dict:
-        response = self._client.get(path)
+    def _get(self, path: str, params: dict | None = None) -> dict:
+        response = self._client.get(path, params=params)
         response.raise_for_status()
         return response.json()
 
@@ -48,3 +50,26 @@ class Hub:
     def type(self, name: str) -> dict | None:
         """One entry of `GET types`, or None when the hub does not know the type."""
         return next((t for t in self.types() if t["type"] == name), None)
+
+    def version(self) -> dict:
+        """The hub itself: `GET version` (`hubId`, `version`, `peers`, `eventBrowser`, ...)."""
+        return self._get("version")
+
+    def graph(self) -> dict:
+        """The traffic graph: `GET graph`, `nodes[]` and `edges[]` (each `from`, `to`, `role` send or handle, `count`,
+        ...)."""
+        return self._get("graph")
+
+    def processors(self, service: str) -> list[dict]:
+        """The event processors one service reports, aggregated over its instances: `GET processors`, the
+        `processors[]` of its entry in `services[]` (each `name`, `subscription`, `eventTypes`, `instancesReporting`,
+        ...); empty when the service reports none."""
+        for entry in self._get("processors")["services"]:
+            if entry["serviceName"] == service:
+                return entry["processors"]
+        return []
+
+    def events(self, **filters: str) -> dict:
+        """One page of an event browser search, newest first: `GET events` with the search parameters as given
+        (`type`, `key`, `from`, `service`, `limit`, ...); `results[]`, `exhausted`, `stoppedBy`, `cursor`."""
+        return self._get("events", params=filters)

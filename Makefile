@@ -22,6 +22,7 @@ FAKE_PARTNER_PORT ?= 8095
 # What the tests reach, derived from the ports unless set.
 HUB_URL ?= http://localhost:$(HUB_HTTP_PORT)
 HUB2_URL ?= http://localhost:$(HUB2_HTTP_PORT)
+GRAFANA_URL ?= http://localhost:$(GRAFANA_PORT)
 EXAMPLE_A_URL ?= http://localhost:$(EXAMPLE_A_PORT)
 EXAMPLE_B_URL ?= http://localhost:$(EXAMPLE_B_PORT)
 EXAMPLE_C_URL ?= http://localhost:$(EXAMPLE_C_PORT)
@@ -29,7 +30,7 @@ EXAMPLE_D_URL ?= http://localhost:$(EXAMPLE_D_PORT)
 
 export HUB_HTTP_PORT HUB_GRPC_PORT HUB2_HTTP_PORT HUB2_GRPC_PORT GRAFANA_PORT
 export EXAMPLE_A_PORT EXAMPLE_B_PORT EXAMPLE_C_PORT EXAMPLE_D_PORT FAKE_PARTNER_PORT
-export HUB_URL HUB2_URL EXAMPLE_A_URL EXAMPLE_B_URL EXAMPLE_C_URL EXAMPLE_D_URL
+export HUB_URL HUB2_URL GRAFANA_URL EXAMPLE_A_URL EXAMPLE_B_URL EXAMPLE_C_URL EXAMPLE_D_URL
 
 .PHONY: help up quiet scale down test test-all test-clean logs ps secrets addresses
 

@@ -4,6 +4,7 @@ Environment:
   EXAMPLE_A_URL ... EXAMPLE_D_URL   the services' base URLs (default http://localhost:8091 ... 8094)
   EXAMPLES_SERVICES                 the services that run, comma-separated (default all four)
   HUB_URL, HUB2_URL                 the hubs' HTTP base URLs (default http://localhost:7001 and 7011)
+  GRAFANA_URL                       Grafana's base URL (default http://localhost:<GRAFANA_PORT>, GRAFANA_PORT 3000)
 """
 
 import os
@@ -14,6 +15,7 @@ import httpx
 import pytest
 
 from hub import Hub
+from prometheus import Prometheus
 
 DEFAULT_URLS = {
     "example-a": "http://localhost:8091",
@@ -26,6 +28,7 @@ NEIGHBOUR = {"example-a": "example-b", "example-b": "example-c", "example-c": "e
 
 MARKERS = {
     "parity": "the behaviour every example service has in common",
+    "platform": "what the hubs and Grafana show of the running services, checked once for all of them",
     "ring": "calls between neighbours: needs the neighbour running too",
     "sagas": "the sagas that talk to fake-partner",
     "schedule": "the built-in schedule",
@@ -90,5 +93,13 @@ def hub():
 @pytest.fixture(scope="session")
 def hub2():
     client = Hub(os.environ.get("HUB2_URL", "http://localhost:7011"))
+    yield client
+    client.close()
+
+
+@pytest.fixture(scope="session")
+def prometheus():
+    grafana = os.environ.get("GRAFANA_URL") or f"http://localhost:{os.environ.get('GRAFANA_PORT', '3000')}"
+    client = Prometheus(grafana)
     yield client
     client.close()
