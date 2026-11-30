@@ -52,7 +52,8 @@ of the hubs and of the services.
 
 You need:
 
-- Docker with Compose v2;
+- Docker with Docker Compose 2.24.4 or later (the compose files use `env_file` with `required: false`, from 2.24.0,
+  and the `!override` tag, from 2.24.4; tested with 2.39.2);
 - `make`;
 - `openssl` and `curl` (the Makefile and `infra/scripts/dev-hub-pki.sh` use them);
 - [uv](https://docs.astral.sh/uv/), for the tests only.
@@ -66,7 +67,8 @@ make up
 
 `make up` generates the sandbox's dev-only secrets (the hubs' write token, in the git-ignored `infra/.secrets/`),
 builds the five images, starts the sandbox, waits until every container is healthy and prints the addresses. The first
-run takes several minutes, because it downloads the images and builds the services.
+run takes several minutes, because it downloads the images and builds the services, and the builds need memory: give
+the Docker VM a few gigabytes, or a build may stop when it runs out.
 
 The host ports are 7001, 7002, 7011, 7012, 3000 and 8091 to 8095. Each one is a variable that you can set when it is
 taken, for make and compose alike, for example `make up GRAFANA_PORT=13000 EXAMPLE_A_PORT=18091` (the full list is in
@@ -119,8 +121,8 @@ write-token card of the Processors or Dead letters page.
 
 Grafana is at <http://localhost:3000/>, with anonymous access. The folder **Snodra** holds three dashboards: **Snodra /
 Overview**, **Snodra / Server** and **Snodra / Messaging**. The hubs and the services export their metrics every
-5 seconds, so the panels fill within seconds of the first round. The event-processing panels have series for
-`example-a` and `example-b` only (see [The tests](#the-tests)).
+5 seconds, so the panels fill within seconds of the first round. Which services show event-processing series is
+described in [The tests](#the-tests).
 
 ## The built-in schedule
 
@@ -165,7 +167,7 @@ The full description is in [contracts/http.md, GET /schedule](contracts/http.md#
 |---|---|
 | `make up` | Generates the dev-only secrets, builds the images, starts the sandbox with the schedule on, waits until it is healthy and prints the addresses. |
 | `make quiet` | The same, with the schedule off: the services send nothing on their own. |
-| `make scale SERVICE=<name> N=<n>` | Runs `n` instances of one example service, for example `make scale SERVICE=example-c N=2`. Each instance runs its own schedule. A fixed host port can belong to one container only, so under `make scale` Docker picks the host ports of all four example services: `make ps` shows them. `make up` or `make quiet` afterwards brings back one instance of each on the usual ports. |
+| `make scale SERVICE=<name> N=<n>` | Runs `n` instances of one example service, for example `make scale SERVICE=example-c N=2`. Each instance runs its own schedule. A fixed host port can belong to one container only, so under `make scale` Docker picks the host ports of all four example services: `make ps` shows them. `make up` or `make quiet` afterwards brings back one instance of each on the usual ports. `make scale` after `make quiet` brings the schedule back, unless you give it `EXAMPLES_SCHEDULE=off`. The postcard and banner outcomes (`GET /postcards/{jobId}`, `GET /banners/{jobId}`) are kept in memory by the instance that handled the event; with several instances, ask each. |
 | `make down` | Removes the sandbox's containers, volumes and networks, and nothing else. |
 | `make test` | Runs the tests under `make quiet`, then runs `make up` again if the schedule was on. |
 | `make test-all` | The same, with the disruptive tests too (they scale and recreate containers). |
@@ -598,10 +600,10 @@ and run `make up` afterwards when the schedule was on. Their exit status is pyte
 the behaviour every service has in common (parity), the ring, the topology and the schema catalogue as the hubs see
 them, the partner sagas, the schedule, `make scale`, and the metrics in Grafana.
 
-`make test-all` ends with 105 passed and 2 expected failures. The two expected failures (strict `xfail`) are the
-event-metrics test for `example-c` and `example-d`: the released observability modules they use,
-`github.com/snodra/snodra-messaging-go/observability` v0.12.1 and `snodra-messaging-observability` 0.12.3, record the
-hub client's metrics but no event-processing metrics yet.
+`make test-all` ends with every test passed and two expected failures. Two cases of the event-metrics test are marked
+as expected failures (strict `xfail`), for `example-c` and `example-d`: their observability modules
+(`github.com/snodra/snodra-messaging-go/observability` v0.12.1 for `example-c`, `snodra-messaging-observability` 0.12.3
+for `example-d`) do not record event-processing metrics yet, and the suite turns red when a release adds them.
 
 Each service also has unit tests that need no Docker; its README says how to run them.
 

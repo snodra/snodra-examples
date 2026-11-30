@@ -60,7 +60,7 @@ What the service is and how it stands with the hub.
 
 ```json
 {"service": "example-a", "language": "kotlin", "library": "com.damoreira.snodra:snodra-messaging",
- "libraryVersion": "0.12.1", "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null}
+ "libraryVersion": "0.10.1", "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null}
 ```
 
 | Field | Value |
@@ -505,6 +505,9 @@ no `reason` field, or `FAILED` with its `reason`. 404 `NOT_FOUND` while the bann
 ```json
 {"jobId": "banner-silent-ada", "status": "FAILED", "reason": "TIMEOUT"}
 ```
+
+For `GET /postcards/{jobId}` and `GET /banners/{jobId}` alike, the outcome is kept in memory by the instance that
+handled the event; with several instances, ask each.
 
 ## GET /schedule
 
