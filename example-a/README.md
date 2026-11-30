@@ -13,16 +13,29 @@ like the other example services, connected to both hubs of the sandbox.
 - **The postcard saga**: every greeting gets a postcard printed by `fake-partner`, which answers by webhook, on the
   reply topic `partner.example-a.events`, or when polled ([contracts/partner.md](../contracts/partner.md)); the saga
   gives it 30 seconds.
-- **Its share of what every service does**: the four shared queries (`examples.Inventory` answers a count of 7),
-  the five toy events in its `default` processor, the audit notes in its `audit` processor and their dead letters.
+- **The orders of the order story** ([contracts/messages.md](../contracts/messages.md#the-story)): the commands
+  `orders.PlaceOrder`, `orders.CancelOrder`, `orders.ConfirmOrder` and `orders.CompleteOrder` (each publishes its
+  `orders.*` event), the query `orders.GetOrder`, the streaming query `orders.ListOrders` and the subscription query
+  `orders.WatchOrder`, served over HTTP as `/orders/**`.
+- **The fulfilment saga** `orders.Fulfilment`, the story's one orchestration saga: each placed order reserves its stock
+  (example-b), is paid within 20 s (example-c), shipped (example-d), confirmed and completed; a declined payment, the
+  payment deadline, a cancelled shipment or a command that failed for good cancels the order, and the cancellation
+  undoes in reverse what was done (the shipment, the payment, the stock). It sends the other services' commands by
+  wire name, each with the order id as routing key.
+- **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 7;
+  `examples.OrderFacts` the order's status and the `orders.*` events published for it), the five toy events and the
+  sixteen story events in its `default` processor (a dispatched shipment, a refunded payment, released stock and a
+  cancelled shipment set the order's flags), the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-b`**: `/ring/command` and `/ring/query` send `examples.Shout` and
   `examples.Reverse` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
   on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
-Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes) except what the
-library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead letters, the saga).
+Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
+facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
+letters, the sagas). A command whose event cannot be published takes its change of the orders back, so a retry
+publishes again.
 
 ## Feature → file
 
@@ -32,11 +45,15 @@ All sources are under `src/main/kotlin/com/damoreira/snodra/examples/a/`.
 |---|---|
 | Main class | `ExampleAApplication.kt` |
 | Settings (`EXAMPLES_NEIGHBOUR`, `PARTNER_*`, the instance's host name) | `Settings.kt`, `src/main/resources/application.yaml` |
-| The message types, with the shared schemas as overrides | `Messages.kt`, `build.gradle.kts` (copies `contracts/schemas/`) |
+| The message types, with the shared schemas as overrides | `Messages.kt`, `StoryMessages.kt`, `build.gradle.kts` (copies `contracts/schemas/`) |
 | The toy: `SendGreeting`, `CountGreetings` | `Greetings.kt` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions` | `SharedTypes.kt` |
+| The shared query `OrderFacts` | `OrderFacts.kt` |
+| The orders: their commands, queries, flags and facts | `Orders.kt` |
+| The fulfilment saga | `FulfilmentSaga.kt` |
+| The story events in the `default` processor and their reactions | `StoryEvents.kt` |
 | The ring: the toy of every service, the neighbour's sent by wire name | `Ring.kt` |
-| The toy events seen by the `default` processor | `EventsSeen.kt` |
+| The toy and story events seen by the `default` processor | `EventsSeen.kt` |
 | The `audit` processor, its replay-free notifier and its resets | `Audit.kt` |
 | The postcard saga | `PostcardSaga.kt` |
 | The partner client and the saga's adapter (submit, poll, the reply topic) | `Partner.kt`, `PartnerAdapter.kt` |
@@ -46,7 +63,8 @@ All sources are under `src/main/kotlin/com/damoreira/snodra/examples/a/`.
 | HTTP: `/info` | `InfoController.kt` |
 | HTTP: `/ring/*`, `/toy/*` | `ToyController.kt` |
 | HTTP: `/events/seen` | `EventsController.kt` |
-| HTTP: `/inventory`, `/scatter/inventory`, `/stream/rows`, `/subscribe/*`, `/counters/*` | `SharedQueriesController.kt` |
+| HTTP: `/inventory`, `/scatter/inventory`, `/scatter/order-facts`, `/stream/rows`, `/subscribe/*`, `/counters/*` | `SharedQueriesController.kt` |
+| HTTP: `/orders/**` | `OrdersController.kt` |
 | HTTP: `/audit/*` | `AuditController.kt` |
 | HTTP: `/printer/webhook`, `/postcards/{jobId}` | `PostcardsController.kt` |
 | HTTP: the error answers | `Errors.kt` |
@@ -88,7 +106,7 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 
 ## Tests
 
-`./gradlew test` (JDK 25, no Docker): the greeting handler on the library's in-memory buses, the postcard saga on its
-saga fixture, the ring's by-name messages, the events seen, the schedule's settings, and the schema overrides against
+`./gradlew test` (JDK 25, no Docker): the greeting handler, the orders and the order facts on the library's in-memory
+buses, the postcard and fulfilment sagas on its saga fixture, the ring's by-name messages, the events seen, the schedule's settings, and the schema overrides against
 `contracts/schemas/`. The behaviour shared with the other services, the schedule's rounds included, is tested over
 HTTP by the suite in [tests/](../tests/).

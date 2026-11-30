@@ -24,6 +24,12 @@ data class PartError(val code: String, val message: String)
 /** `GET /scatter/inventory`'s answer: the parts in arrival order, how many failed, how many targets had not answered. */
 data class InventoryGather(val parts: List<InventoryPart>, val failed: Int, val timedOut: Int)
 
+/** One part of the order-facts gather: what the hub says about the target, then its answer or its error. */
+data class FactsPart(val service: String, val instance: String, val result: OrderFactsAnswer?, val error: PartError?)
+
+/** `GET /scatter/order-facts`'s answer, as [InventoryGather]. */
+data class FactsGather(val parts: List<FactsPart>, val failed: Int, val timedOut: Int)
+
 /** `GET /stream/rows`'s answer: the rows in arrival order, their number, and the service that streamed them. */
 data class RowsResult(val rows: List<Row>, val count: Int, val service: String?)
 
@@ -31,8 +37,8 @@ data class RowsResult(val rows: List<Row>, val count: Int, val service: String?)
 data class CounterWatch(val initial: Counter, val updates: List<CounterChanged>, val complete: Boolean)
 
 /**
- * The caller side of the four shared queries (contracts/http.md, "Shared queries"), and the increment of this instance's own
- * counter ([CounterHandler]). The calls themselves are [SharedCaller]'s, which the built-in schedule calls too.
+ * The caller side of the four shared queries (contracts/http.md, "Shared queries") and of the order facts (`examples.OrderFacts`,
+ * "The story"), and the increment of this instance's own counter ([CounterHandler]). The calls themselves are [SharedCaller]'s, which the built-in schedule calls too.
  */
 @RestController
 class SharedQueriesController(
@@ -55,6 +61,13 @@ class SharedQueriesController(
         requireRequest(item.isNotBlank()) { "item must not be blank" }
         requireRequest(maxResults >= 0) { "maxResults must not be negative" }
         return shared.scatter(item, maxResults)
+    }
+
+    /** `examples.OrderFacts` to every instance of every service, within the gather's deadline; a missing or blank `orderId` is a 400. */
+    @GetMapping("/scatter/order-facts")
+    suspend fun orderFacts(@RequestParam orderId: String): FactsGather {
+        requireRequest(orderId.isNotBlank()) { "orderId must not be blank" }
+        return shared.facts(orderId)
     }
 
     /**
@@ -114,7 +127,10 @@ class SharedQueriesController(
     }
 }
 
-/** The calls of the shared queries, as `GET /scatter/inventory`, `GET /stream/rows` and `GET /subscribe/counter` make them. */
+/**
+ * The calls of the shared queries, as `GET /scatter/inventory`, `GET /scatter/order-facts`, `GET /stream/rows` and
+ * `GET /subscribe/counter` make them.
+ */
 @Component
 class SharedCaller(private val queries: QueryBus) {
     suspend fun scatter(item: String, maxResults: Int): InventoryGather {
@@ -123,6 +139,18 @@ class SharedCaller(private val queries: QueryBus) {
         return InventoryGather(
             parts = result.parts.map { p ->
                 InventoryPart(p.service, p.instance, p.result, p.error?.let { PartError(it.code, it.message.orEmpty()) })
+            },
+            failed = result.failed,
+            timedOut = result.timedOut,
+        )
+    }
+
+    /** What every live instance of every service knows of the order [orderId] (`GET /scatter/order-facts`). */
+    suspend fun facts(orderId: String): FactsGather {
+        val result = queries.scatterGather(OrderFacts(orderId), ScatterOptions(timeout = SharedQueriesController.GATHER_DEADLINE))
+        return FactsGather(
+            parts = result.parts.map { p ->
+                FactsPart(p.service, p.instance, p.result, p.error?.let { PartError(it.code, it.message.orEmpty()) })
             },
             failed = result.failed,
             timedOut = result.timedOut,

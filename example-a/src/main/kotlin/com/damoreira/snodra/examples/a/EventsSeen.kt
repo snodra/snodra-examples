@@ -6,12 +6,13 @@ import com.damoreira.snodra.messaging.handler.EventHandler
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 
-/** One toy event as `GET /events/seen` shows it: its wire [type] and its JSON [payload]. */
+/** One event as `GET /events/seen` shows it: its wire [type] and its JSON [payload]. */
 data class SeenEvent(val type: String, val payload: JsonNode)
 
 /**
- * The five toy events, consumed by this service's `default` processor (no `@ProcessingGroup`): every service's, so this
- * instance sees its own greetings and, across the ring, everyone else's toys. It keeps the last [CAPACITY] in memory,
+ * The events `GET /events/seen` shows, consumed by this service's `default` processor (no `@ProcessingGroup`): the five toy
+ * events, handled here (every service's, so this instance sees its own greetings and, across the ring, everyone else's
+ * toys), and the sixteen story events, which [StoryEvents] records through [add]. It keeps the last [CAPACITY] in memory,
  * newest last.
  */
 @Component
@@ -39,8 +40,9 @@ class EventsSeen(private val codec: JsonCodec) {
         (type == null || e.type == type) && (contains == null || strings(e.payload).any { contains in it })
     }
 
+    /** Records [event], received as [MessageContext.type]. */
     @Synchronized
-    private fun add(ctx: MessageContext, event: Any) {
+    fun add(ctx: MessageContext, event: Any) {
         events.addLast(SeenEvent(ctx.type, codec.decodeTree(codec.encode(event))))
         while (events.size > CAPACITY) events.removeFirst()
     }

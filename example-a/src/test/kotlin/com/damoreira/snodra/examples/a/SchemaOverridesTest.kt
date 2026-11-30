@@ -23,11 +23,17 @@ class SchemaOverridesTest {
 
     private val sharedEvents = listOf(
         GreetingDelivered::class, TextShouted::class, TextReversed::class, DiceRolled::class, CoinFlipped::class, AuditNote::class,
+        OrderPlaced::class, OrderConfirmed::class, OrderCancelled::class, OrderCompleted::class,
+        StockReserved::class, StockReleased::class, StockRestocked::class, StockLow::class,
+        PaymentAuthorized::class, PaymentDeclined::class, PaymentCaptured::class, PaymentRefunded::class,
+        ShipmentCreated::class, ShipmentDispatched::class, ShipmentDelivered::class, ShipmentCancelled::class,
     )
-    private val sharedQueries = listOf(Inventory::class, Rows::class, WatchCounter::class, OpenSubscriptions::class)
+    private val sharedQueries = listOf(Inventory::class, Rows::class, WatchCounter::class, OpenSubscriptions::class, OrderFacts::class)
     private val ownTypes = listOf(
         SendGreeting::class, CountGreetings::class, PrintPostcard::class, PollPrintJob::class,
         PostcardPrinted::class, PostcardFailed::class,
+        PlaceOrder::class, CancelOrder::class, ConfirmOrder::class, CompleteOrder::class,
+        GetOrder::class, ListOrders::class, WatchOrder::class,
     )
 
     private fun file(name: String): String = File(checkedIn, name).readText()

@@ -1397,6 +1397,12 @@ order's fields and three flags: *payment requested*, *shipment requested*, *canc
 Once *cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFailed` of an `orders.*` command changes
 nothing.
 
+When the owner of a step is not running, its command is not a failed command at once: the saga's relay retries it, and
+it holds back the commands the saga records after it. The order stays as it is until the owner is back (the command
+goes through and the story goes on) or the relay gives it up after the attempts of the relay's settings (the reason is
+`EXHAUSTED`, so the order is cancelled `STEP_FAILED` with `<commandType>: EXHAUSTED`). A `payment-deadline` that falls
+due meanwhile records its `orders.CancelOrder`, which is sent after the held command.
+
 **stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `jobId` = `restock-<restockId>` only:
 every `stock.StockLow` starts a new instance, whatever other restock of the SKU is still live. The partner job is
 `{jobId, name: sku}`; the supplier answers on the service's webhook, on its partner topic, or when polled, as the
