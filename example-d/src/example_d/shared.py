@@ -18,7 +18,7 @@ from typing import Any, Protocol
 import snodra
 from fastapi import APIRouter, Request
 
-from example_d.http import ApiError, params
+from example_d.http import ApiError, code_name, params
 from example_d.messages import (
     Counter,
     CounterChanged,
@@ -127,7 +127,7 @@ def _part(part: snodra.Part[InventoryLevel]) -> dict[str, Any]:
     if part.error is None and part.value is not None:
         view["result"] = asdict(part.value)
     elif isinstance(part.error, snodra.HubError):
-        view["error"] = {"code": snodra.ErrorCode(part.error.code).name, "message": part.error.message}
+        view["error"] = {"code": code_name(part.error.code), "message": part.error.message}
     else:
         view["error"] = {"code": "ERROR_CODE_UNSPECIFIED", "message": str(part.error)}
     return view

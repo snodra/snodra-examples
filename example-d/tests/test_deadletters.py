@@ -1,6 +1,7 @@
 """The dead letters through the hubs' HTTP API (example_d.deadletters), against a fake hub."""
 
 import json
+import socket
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -73,6 +74,30 @@ class FakeHub:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+class BrokenHub:
+    """Reads one request per connection and answers ``answer`` raw, then closes: no valid HTTP answer."""
+
+    def __init__(self, answer: bytes) -> None:
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        self.answer = answer
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection:
+                connection.recv(65536)
+                connection.sendall(self.answer)
+
+    def close(self) -> None:
+        self.listener.close()
 
 
 @pytest.fixture
@@ -195,3 +220,24 @@ async def test_no_hub_answering_is_unavailable(token: Path) -> None:
     with pytest.raises(ApiError) as e:
         await HubControl(("http://127.0.0.1:1",), str(token), "example-d").count("audit")
     assert (e.value.status, e.value.code) == (503, "UNAVAILABLE")
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"garbage\r\n\r\n",  # http.client.BadStatusLine
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{",  # IncompleteRead
+    ],
+    ids=["bad-status-line", "incomplete-read"],
+)
+async def test_a_broken_answer_is_no_answer_and_the_next_hub_is_tried(hub: FakeHub, token: Path, broken: bytes) -> None:
+    first = BrokenHub(broken)
+    try:
+        hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=1")] = (200, {"total": 4, "letters": []})
+        assert await control(hub, token, first=first.url).count("audit") == 4
+
+        with pytest.raises(ApiError) as e:
+            await HubControl((first.url,), str(token), "example-d").count("audit")
+        assert (e.value.status, e.value.code) == (503, "UNAVAILABLE")
+    finally:
+        first.close()

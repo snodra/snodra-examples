@@ -48,7 +48,7 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | The shared schemas: `schemas/`, byte-for-byte copies of `contracts/schemas/`, and `shared_type` | `schemas.py` |
 | The toy: `FlipCoin`, `CountFlips` (`@app.command_handler`, `@app.query_handler`, `app.publish`) | `coin.py` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (`gather`, `stream`, `subscribe`) | `shared.py` |
-| The ring: the toy of every service, the neighbour's sent by wire name; `/ring/*`, `/toy/*` | `ring.py` |
+| The ring: the toy of every service, the other three sent by wire name (example-d's own by its dataclasses); `/ring/*`, `/toy/*` | `ring.py` |
 | The toy events seen by the `default` processor (`@app.event_handler`); `/events/seen` | `events.py` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.py` |
 | The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.py` |
@@ -90,7 +90,7 @@ uv run python -m example_d
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store (a replica set) |
 | `SNODRA_STORE_MONGO_DATABASE` | `example-d` | the service's database |
-| `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour |
+| `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour, one of the other three services |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
 | `SNODRA_OTLP_ENDPOINT`, `OTEL_METRIC_EXPORT_INTERVAL` | unset (no metrics), `60000` | metrics over OTLP/gRPC, every that many milliseconds |

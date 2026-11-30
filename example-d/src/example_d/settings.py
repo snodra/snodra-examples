@@ -7,7 +7,7 @@ store is built from the two variables below, with example-d's own defaults.
 | SNODRA_SERVICE_NAME | example-d | the service's name (the library reads it too) |
 | SERVER_PORT | 8094 | the HTTP port (8080 in the image) |
 | HOSTNAME | local | this instance's host name, the ``instance`` it writes |
-| EXAMPLES_NEIGHBOUR | example-a | the next service in the ring, one of the four |
+| EXAMPLES_NEIGHBOUR | example-a | the next service in the ring, one of the other three |
 | SNODRA_STORE_MONGO_URI | mongodb://localhost:27017/?replicaSet=rs0 | MongoDB, the message store (a replica set) |
 | SNODRA_STORE_MONGO_DATABASE | example-d | the service's database |
 | HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
@@ -20,7 +20,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-NEIGHBOURS = ("example-a", "example-b", "example-c", "example-d")
+NEIGHBOURS = ("example-a", "example-b", "example-c")
+"""The services example-d may send its ring calls to: every other one."""
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,10 @@ class Settings:
             raise ValueError(f"SERVER_PORT: {environ.get('SERVER_PORT')!r} is not a port")
         neighbour = value("EXAMPLES_NEIGHBOUR", "example-a")
         if neighbour not in NEIGHBOURS:
-            raise ValueError(f"EXAMPLES_NEIGHBOUR: {neighbour!r} is not one of {', '.join(NEIGHBOURS)}")
+            raise ValueError(
+                f"EXAMPLES_NEIGHBOUR: {neighbour!r} is not one of {', '.join(NEIGHBOURS)} "
+                "(example-d is not its own neighbour)"
+            )
         hubs = tuple(
             url.strip().rstrip("/") for url in value("HUB_HTTP_URL", "http://localhost:7001").split(",") if url.strip()
         )

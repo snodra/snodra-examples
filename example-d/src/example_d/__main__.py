@@ -8,6 +8,7 @@ Run it with ``python -m example_d``.
 """
 
 import asyncio
+import contextlib
 import logging
 from importlib.metadata import version
 from typing import Any
@@ -52,7 +53,15 @@ async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
     telemetry, stop_metrics = init_metrics(settings.service, settings.instance, settings.otlp_endpoint)
+    try:
+        await run(settings, telemetry)
+    finally:
+        # Also when the service could not be built or started: the meter provider's exporter thread ends with it.
+        stop_metrics()
 
+
+async def run(settings: Settings, telemetry: snodra.Telemetry | None) -> None:
+    """Builds the app and its HTTP side, starts the app, serves, and shuts the app down."""
     # The message store: the service's own MongoDB database; start prepares its collections and indexes.
     store = MongoStore(MongoConfig(url=settings.mongo_uri, database=settings.mongo_database))
     # The event store: Kafka.
@@ -87,7 +96,16 @@ async def main() -> None:
     server = uvicorn.Server(uvicorn.Config(http, host="0.0.0.0", port=settings.port, access_log=False))
 
     await app.start()
-    log.info("HTTP on port %d, neighbour %s", settings.port, settings.neighbour)
+    try:
+        await serve(app, server, settings)
+    finally:
+        log.info("shutting down")
+        await app.shutdown(timeout=20)
+
+
+async def serve(app: snodra.App, server: uvicorn.Server, settings: Settings) -> None:
+    """Serves HTTP until SIGTERM or SIGINT, which uvicorn catches, while a task waits for a hub to confirm the
+    registration (the library keeps trying in the background either way); the task is over when this returns."""
 
     async def await_registration() -> None:
         try:
@@ -95,15 +113,14 @@ async def main() -> None:
         except TimeoutError:
             log.warning("no hub confirmed the registration within 30 s; still trying in the background")
 
+    log.info("HTTP on port %d, neighbour %s", settings.port, settings.neighbour)
     ready = asyncio.create_task(await_registration())
     try:
-        # Serves until SIGTERM or SIGINT, which uvicorn catches.
         await server.serve()
     finally:
-        log.info("shutting down")
         ready.cancel()
-        await app.shutdown(timeout=20)
-        stop_metrics()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ready
 
 
 if __name__ == "__main__":

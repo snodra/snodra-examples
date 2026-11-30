@@ -43,7 +43,13 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "value"), [("SERVER_PORT", "eighty"), ("SERVER_PORT", "0"), ("EXAMPLES_NEIGHBOUR", "example-e")]
+    ("name", "value"),
+    [
+        ("SERVER_PORT", "eighty"),
+        ("SERVER_PORT", "0"),
+        ("EXAMPLES_NEIGHBOUR", "example-e"),
+        ("EXAMPLES_NEIGHBOUR", "example-d"),
+    ],
 )
 def test_a_wrong_setting_is_refused(name: str, value: str) -> None:
     with pytest.raises(ValueError, match=name):

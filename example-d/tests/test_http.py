@@ -54,6 +54,8 @@ def test_a_value_is_a_json_string_that_is_not_blank() -> None:
         (snodra.HubError(snodra.ErrorCode.PERMISSION_DENIED, "no"), 403, "PERMISSION_DENIED"),
         (snodra.HubError(snodra.ErrorCode.RESOURCE_EXHAUSTED, "full"), 503, "RESOURCE_EXHAUSTED"),
         (snodra.HubError(snodra.ErrorCode.CANCELLED, "ended"), 502, "CANCELLED"),
+        # A code this library version does not know (a newer hub): no code, never a crash of the error handler.
+        (snodra.HubError(99, "new"), 502, "ERROR_CODE_UNSPECIFIED"),
         (snodra.NeverSent("no hub"), 503, "UNAVAILABLE"),
         (snodra.OutcomeUnknown("lost"), 503, "UNAVAILABLE"),
         (TimeoutError(), 504, "TIMEOUT"),
@@ -76,6 +78,10 @@ def test_the_error_body_and_the_unknown_routes() -> None:
     async def refuses() -> None:
         raise ApiError.bad_request("item must not be blank")
 
+    @router.get("/unknown-code")
+    async def unknown_code() -> None:
+        raise snodra.HubError(99, "a code from a newer hub")
+
     @router.get("/slow")
     async def slow() -> None:
         async with asyncio.timeout(0):
@@ -90,6 +96,8 @@ def test_the_error_body_and_the_unknown_routes() -> None:
         )
         response = client.get("/refuses")
         assert (response.status_code, response.json()["error"]) == (400, "BAD_REQUEST")
+        response = client.get("/unknown-code")
+        assert (response.status_code, response.json()["error"]) == (502, "ERROR_CODE_UNSPECIFIED")
         assert client.get("/slow").json()["error"] == "TIMEOUT"
         response = client.get("/nowhere")
         assert (response.status_code, response.json()["error"]) == (404, "NOT_FOUND")

@@ -11,6 +11,7 @@ is ``NotFound``), a discard of an unknown letter is a 404 ``NOT_FOUND``, and an 
 """
 
 import asyncio
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -31,6 +32,15 @@ HUB_CALL_TIMEOUT = 30.0
 """Bounds one call to one hub, in seconds."""
 MAX_ANSWER = 1 << 20
 """The most of a hub's answer this service reads."""
+
+
+def _read_whole(response: Any) -> bytes:
+    """The whole body of an answer. One that is cut short (``http.client.IncompleteRead``) or larger than
+    :data:`MAX_ANSWER` is no answer: an ``http.client.HTTPException``, so the next hub is tried."""
+    length = getattr(response, "length", None)
+    if length is not None and length > MAX_ANSWER:
+        raise http.client.HTTPException(f"an answer of {length} bytes, more than {MAX_ANSWER}")
+    return response.read()
 
 
 def _known(processor: str | None) -> Sequence[str]:
@@ -123,12 +133,14 @@ class HubControl:
             if token:
                 request.add_header("Authorization", f"Bearer {token}")
             try:
-                with urllib.request.urlopen(request, timeout=HUB_CALL_TIMEOUT) as response:
-                    return response.status, response.read(MAX_ANSWER)
-            except urllib.error.HTTPError as e:
-                with e:
-                    return e.code, e.read(MAX_ANSWER)
-            except (urllib.error.URLError, OSError) as e:
+                try:
+                    with urllib.request.urlopen(request, timeout=HUB_CALL_TIMEOUT) as response:
+                        return response.status, _read_whole(response)
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, _read_whole(e)
+            except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+                # No answer from this hub (refused, unreachable, a broken or cut answer): the next one is tried.
                 failures.append(f"{base}: {getattr(e, 'reason', e)}")
         raise ApiError.unavailable("no hub answered: " + "; ".join(failures))
 

@@ -57,6 +57,14 @@ STATUS = {
 """The status of each hub error code (contracts/http.md, "Errors")."""
 
 
+def code_name(code: int) -> str:
+    """The name of a hub error code; ``ERROR_CODE_UNSPECIFIED`` for one this library version does not know."""
+    try:
+        return snodra.ErrorCode(code).name
+    except ValueError:
+        return "ERROR_CODE_UNSPECIFIED"
+
+
 def to_api_error(error: BaseException) -> ApiError:
     """How ``error`` is answered. The service's own errors keep theirs. A failed request through the hub answers the
     code of the hub's or the handler's :class:`snodra.HubError`; :class:`snodra.NeverSent` (written to no hub) and
@@ -66,8 +74,8 @@ def to_api_error(error: BaseException) -> ApiError:
         return error
     message = str(error) or type(error).__name__
     if isinstance(error, snodra.HubError):
-        code = snodra.ErrorCode(error.code)
-        return ApiError(STATUS.get(code, 502), code.name, error.message)
+        name = code_name(error.code)
+        return ApiError(STATUS.get(error.code, 502), name, error.message)
     if isinstance(error, snodra.NeverSent | snodra.OutcomeUnknown):
         return ApiError.unavailable(message)
     if isinstance(error, TimeoutError):
