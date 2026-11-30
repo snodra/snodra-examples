@@ -1,0 +1,156 @@
+// example-c, the Go example service of the Snodra examples, on the library github.com/snodra/snodra-messaging-go:
+// the dice toy (dice.go), its share of the shared queries (shared.go), the toy events it sees (events.go) and the
+// audit (audit.go, deadletters.go), with the HTTP API every example service serves (http.go, ring.go). Kafka is its
+// event store; PostgreSQL, through the SQL store add-on, its message store (the outbox, the processed events, the
+// dead letters and the processor control).
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	snodra "github.com/snodra/snodra-messaging-go"
+	"github.com/snodra/snodra-messaging-go/kafka"
+	"github.com/snodra/snodra-messaging-go/sql"
+)
+
+func main() {
+	// The image's health check: the binary asks its own GET /info (the image has no shell and no curl).
+	if len(os.Args) > 1 && os.Args[1] == "--health-check" {
+		port := os.Getenv("SERVER_PORT")
+		if port == "" {
+			port = "8093"
+		}
+		if err := healthCheck("http://127.0.0.1:" + port); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		slog.Error("example-c stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// healthCheck is nil when GET <base>/info answers 200.
+func healthCheck(base string) error {
+	client := http.Client{Timeout: 3 * time.Second}
+	response, err := client.Get(base + "/info")
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET /info answered %d", response.StatusCode)
+	}
+	return nil
+}
+
+func run(ctx context.Context) error {
+	settings, err := settingsFromEnv()
+	if err != nil {
+		return err
+	}
+	// Before the app: the library's instrumentation records on the meter provider installed here.
+	instrumentation, stopMetrics, err := initMetrics(ctx, settings.Service, settings.Instance, settings.OTLPEndpoint)
+	if err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+
+	// The message store: the service's own PostgreSQL database; Start applies its schema.
+	storeConfig := sql.FromEnv()
+	storeConfig.URL = settings.DatabaseURL
+	store, err := sql.New(storeConfig)
+	if err != nil {
+		return fmt.Errorf("the message store: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+	// The event store: Kafka.
+	events, err := kafka.New(kafka.FromEnv())
+	if err != nil {
+		return fmt.Errorf("the event store: %w", err)
+	}
+	defer func() { _ = events.Close() }()
+
+	options := []snodra.Option{
+		snodra.Service(settings.Service),
+		snodra.FromEnv(),
+		snodra.WithStore(store),
+		snodra.WithEventStore(events),
+	}
+	if instrumentation != nil {
+		options = append(options, snodra.Telemetry(instrumentation))
+	}
+	app, err := snodra.New(options...)
+	if err != nil {
+		return err
+	}
+
+	s := &server{
+		settings: settings,
+		app:      app,
+		dice:     newDice(app),
+		shared:   newShared(settings.Service, settings.Instance),
+		seen:     newEventsSeen(),
+		audit:    newAudit(),
+		letters:  newHubControl(settings.HubHTTPURLs, settings.HubTokenFile, settings.Service),
+	}
+	if err := errors.Join(
+		registerDice(app, s.dice),
+		registerShared(app, s.shared),
+		registerEvents(app, s.seen),
+		registerAudit(app, s.audit),
+	); err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+
+	httpServer := &http.Server{
+		Addr:              net.JoinHostPort("", strconv.Itoa(settings.Port)),
+		Handler:           newRouter(s),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	served := make(chan error, 1)
+	go func() { served <- httpServer.ListenAndServe() }()
+	slog.Info("HTTP", "port", settings.Port, "neighbour", settings.Neighbour)
+
+	go func() {
+		ready, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := app.Ready(ready); err != nil && ctx.Err() == nil {
+			slog.Warn("no hub confirmed the registration within 30 s; still trying in the background")
+		}
+	}()
+
+	var failure error
+	select {
+	case <-ctx.Done():
+	case err := <-served:
+		failure = fmt.Errorf("the HTTP server: %w", err)
+	}
+	slog.Info("shutting down")
+	stopping, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(stopping)
+	if err := app.Shutdown(stopping); err != nil {
+		slog.Warn("the app's shutdown", "error", err)
+	}
+	if err := stopMetrics(stopping); err != nil {
+		slog.Warn("the metrics' shutdown", "error", err)
+	}
+	return failure
+}

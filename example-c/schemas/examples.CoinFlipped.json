@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.CoinFlipped",
+  "type": "object",
+  "properties": {
+    "caller": {
+      "type": "string"
+    },
+    "side": {
+      "type": "string",
+      "enum": [
+        "heads",
+        "tails"
+      ]
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "at",
+    "caller",
+    "side"
+  ]
+}

@@ -384,3 +384,52 @@ services:
       retries: 24
       start_period: 10s
     restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # example-c, the Go example service (example-c/README.md): the dice toy and its share of the shared queries and of
+  # the audit. Connected to both hubs; Kafka is its event store, PostgreSQL its message store (database example_c).
+  # Its ring neighbour is example-d. The Go library works dead letters only through the hub, so the service's
+  # /audit/dead-letters endpoints call the hubs' HTTP API with the write token (the hubs' own mount of
+  # .secrets/hub-control, read-only). Metrics go to otel-lgtm over OTLP/gRPC every 5 s.
+  # ---------------------------------------------------------------------------
+  example-c:
+    build:
+      context: ..
+      dockerfile: example-c/Dockerfile
+    ports:
+      - "${EXAMPLE_C_PORT:-8093}:8080"
+    environment:
+      SNODRA_SERVICE_NAME: example-c
+      SERVER_PORT: "8080"
+      SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
+      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_STORE_SQL_URL: postgres://examples:examples@postgres:5432/example_c
+      EXAMPLES_NEIGHBOUR: example-d
+      HUB_HTTP_URL: http://hub:7001,http://hub-2:7001
+      HUB_WRITE_TOKEN_FILE: /run/secrets/hub-control/dashboard-write.token
+      SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
+      OTEL_METRIC_EXPORT_INTERVAL: "5000"
+    volumes:
+      - ./.secrets/hub-control:/run/secrets/hub-control:ro
+    # kafka-init as `service_completed_successfully`, as for fake-partner: `up --wait` expects it to exit.
+    depends_on:
+      hub:
+        condition: service_healthy
+      hub-2:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      otel-lgtm:
+        condition: service_started
+    # The distroless image has no shell: the binary asks its own GET /info.
+    healthcheck:
+      test: ["CMD", "/app/example-c", "--health-check"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped
