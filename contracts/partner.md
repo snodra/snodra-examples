@@ -132,27 +132,34 @@ tries again 2 seconds later, at most 10 tries in all, then gives up.
 
 On `replyTopic`, a Kafka record with the key `jobId`, the notification as its value (UTF-8 JSON) and no headers. The
 partner retries a failed produce like a webhook call. The service consumes its topic as an external source and turns
-each record into its `…Printed` event, with `deliveryId` as the de-duplication key. The webhook and the topic feed one
-external source of the service, named `partner`, so one delivery applies once over both. That event is handed to the
-service's own handlers and saga inside the service and is not published to the event store; only the poll handler
-publishes its `…Printed` event ([messages.md](messages.md#examplespostcardprinted)).
+each record into its `…Printed` event (on `example-b`, a `restock-` job into `stock.SupplierDelivered`), with
+`deliveryId` as the de-duplication key. The webhook and the topic feed one external source of the service, named
+`partner`, so one delivery applies once over both. That event is handed to the service's own handlers and saga inside
+the service and is not published to the event store; only the poll handler publishes its `…Printed` event
+([messages.md](messages.md#examplespostcardprinted)).
 
 ## The saga's side
 
 Applies to the print, restock, payment and shipment sagas alike; `example-c` and `example-d` take the answer by
 polling only.
 
-- **Submit.** The saga's print command (`examples.PrintPostcard`, `examples.PrintBanner`) is handled by an idempotent
-  handler of the service that calls `POST /jobs` with `Idempotency-Key` set to the command's `idempotency-key` header
-  (`<sagaId>:<seq>`, given by the library's saga relay), so a command the relay sends twice prints once.
-- **Poll.** For a `poll-` name (`example-a`, `example-b`; `example-c` and `example-d` poll every job) the saga sends its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`)
-  every 2 seconds with `attempt` 1, 2, …; its handler calls `GET /jobs/{jobId}` once per attempt (idempotent by
-  `jobId` and `attempt`) and publishes the `…Printed` event when the status is `DONE`. A 404 does nothing.
-- **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes the `…Failed` event with
-  `reason` `TIMEOUT` and ends. The `…Printed` event ends it earlier and cancels its deadlines.
+- **Submit.** The saga's submit command (`examples.PrintPostcard`, `examples.PrintBanner`, `stock.OrderFromSupplier`,
+  `payments.SubmitToGateway`, `shipping.RequestLabel`) is handled by an idempotent handler of the service that calls
+  `POST /jobs` with `Idempotency-Key` set to the command's `idempotency-key` header (`<sagaId>:<seq>`, given by the
+  library's saga relay), so a command the relay sends twice prints once.
+- **Poll.** For a `poll-` name (`example-a`, `example-b`; `example-c` and `example-d` poll every job) the saga sends
+  its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`, `stock.PollSupplier`, `payments.PollGateway`,
+  `shipping.PollCarrier`) every 2 seconds with `attempt` 1, 2, …; its handler calls `GET /jobs/{jobId}` once per
+  attempt (idempotent by `jobId` and `attempt`) and publishes the saga's answer event (`…Printed`,
+  `stock.SupplierDelivered`, `payments.GatewayAnswered`, `shipping.LabelReady`) when the status is `DONE`. A 404 does
+  nothing.
+- **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes its failure (the `…Failed`
+  event, `stock.RestockFailed`, `payments.PaymentDeclined`, `shipping.ShipmentCancelled`) with `reason` `TIMEOUT` and
+  ends ([messages.md, The story's sagas](messages.md#the-storys-sagas) for the story's three). The answer event ends it
+  earlier and cancels its deadlines.
 - **The partner's errors**, as the handler classifies them: the connection was never made (refused, connect timeout,
   unknown host), a 5xx or a 429 are retryable (the saga relay sends the command again later); another 4xx is a
   permanent failure; a connection that broke **after** the submit went out (a `crash-` job) leaves the outcome unknown,
-  so nobody calls again by itself and the saga is told `UNKNOWN_OUTCOME`, publishes the `…Failed` event with that
-  `reason` and ends. A failed poll is always retryable.
+  so nobody calls again by itself and the saga is told `UNKNOWN_OUTCOME`, publishes its failure with that `reason` and
+  ends. A failed poll is always retryable.
 - **Client timeouts:** 3 seconds to connect, 5 seconds to read.

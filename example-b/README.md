@@ -30,12 +30,15 @@ like the other example services, connected to both hubs of the sandbox.
 - **Its ring neighbour is `example-c`**: `/ring/command` and `/ring/query` send `examples.RollDice` and
   `examples.CountRolls` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
-  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
-  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  (a reservation of 85 of a fresh SKU, which starts a restock, and the SKU's level, the toy, the ring, the shared
+  queries and the order facts, a counter subscription, an audit note), so an undriven sandbox shows traffic on the
+  hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the counters, the events seen, the audit lists, the banner outcomes, the stock and its
 reservations) except what the library keeps in its PostgreSQL database `example_b` (the outbox, the processed events,
 the dead letters, the processor control, the external calls, the sagas); the store applies its schema at startup.
+The stock is per instance: with several instances of `example-b`, an SKU's level and an order's reservation may sit on
+another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
 
 ## Feature → file
 
@@ -109,6 +112,6 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 `cargo test` (no Docker): the banner and restock sagas on the library's `SagaTestFixture` (feature `testing`), the
 stock and its order facts, the partner client against a local fake, the webhook check and the topic translator (a
 banner or a restock), the audit handler, the shared queries' pure parts, the ring's by-name messages, the error
-answers, the settings and the schedule's, and the schema overrides against `contracts/schemas/`. `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour
-shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in
-[tests/](../tests/).
+answers, the settings and the schedule's, and the schema overrides against `contracts/schemas/`.
+`cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` keep it tidy. The behaviour shared with the other
+services, the schedule's rounds included, is tested over HTTP by the suite in [tests/](../tests/).

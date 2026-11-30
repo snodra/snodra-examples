@@ -29,13 +29,24 @@ like the other example services, connected to both hubs of the sandbox.
 - **Its ring neighbour is `example-b`**: `/ring/command` and `/ring/query` send `examples.Shout` and
   `examples.Reverse` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
-  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
-  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  (an order and its query, the toy, the ring, the shared queries and the order facts, a counter subscription, an audit
+  note), so an undriven sandbox shows traffic on the hubs' dashboards; its orders walk the story's outcomes by the
+  round's number, six rounds to a turn (completed twice, out of stock, declined, a slow partner, the payment deadline); `GET /schedule` shows its last
+  round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
 letters, the sagas). An orders command whose event cannot be published takes its change back and fails: a caller that
-sends it again (over HTTP) publishes then, and for the fulfilment saga it is a failed command.
+sends it again (over HTTP) publishes then, and for the fulfilment saga it is a failed command. The orders are per
+instance: with several instances of `example-a`, an order may sit on another instance than the one you ask, so ask
+each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
+
+When the owner of a step is not running (`example-b`, `example-c` or `example-d` stopped), the order is held, not
+failed at once: the saga's relay keeps retrying the command, and the commands the saga records after it wait behind it.
+An order whose `stock.ReserveStock` or `payments.AuthorizePayment` is still held at its 20-second payment deadline
+ends `CANCELLED` with `PAYMENT_TIMEOUT` once the held command has gone through or been given up; a command held after
+the payment was authorized lets the order go on when its owner is back in time, and otherwise ends it `STEP_FAILED`
+with `<command>: EXHAUSTED` ([contracts/messages.md, The story's sagas](../contracts/messages.md#the-storys-sagas)).
 
 ## Feature → file
 
@@ -107,6 +118,7 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 ## Tests
 
 `./gradlew test` (JDK 25, no Docker): the greeting handler, the orders and the order facts on the library's in-memory
-buses, the postcard and fulfilment sagas on its saga fixture, the ring's by-name messages, the events seen, the schedule's settings, and the schema overrides against
-`contracts/schemas/`. The behaviour shared with the other services, the schedule's rounds included, is tested over
-HTTP by the suite in [tests/](../tests/).
+buses, the postcard and fulfilment sagas on its saga fixture, the ring's by-name messages, the events seen, the
+schedule's settings and the outcomes its orders walk, and the schema overrides against `contracts/schemas/`. The
+behaviour shared with the other services, the schedule's rounds and whole orders included, is tested over HTTP by the
+suite in [tests/](../tests/).

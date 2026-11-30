@@ -29,13 +29,15 @@ PyPI, pinned in `uv.lock`.
   `examples.SendGreeting` and `examples.CountGreetings` to it by wire name. While no `example-a` runs they answer the
   hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
-  (the toy, the ring, the shared queries, a counter subscription, an audit note), so an undriven sandbox shows traffic
-  on the hubs' dashboards; `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  (a shipment to create and its query, the toy, the ring, the shared queries and the order facts, a counter
+  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards; `GET /schedule` shows its
+  last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the flip counts, the counters, the events seen, the audit lists, the shipments and the order
 facts) except what the library keeps in its MongoDB database `example-d` (the outbox, the processed events, the dead
 letters, the processor control, the sagas, their deadlines and the external calls); the store prepares its collections
-and indexes at startup.
+and indexes at startup. The shipments are per instance: with several instances of `example-d`, a shipment may sit on
+another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
 
 ## The carrier is polled
 
@@ -158,8 +160,8 @@ The library's other settings (`SNODRA_*`) are those of its configuration page.
 the shipments (each command's rule, the outcome a saga sets, the facts, the watch's updates, a failed publish taken
 back, the request bodies), the shipment saga on an app started on the in-memory stores against a fake carrier
 (dispatched then delivered, cancelled meanwhile, unknown outcome), the partner client's error classes, the order facts,
-the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter calls against a fake hub, the ring's
-by-name messages, the events seen, the error answers and parameters, the settings and the schedule's, and the schema
-overrides against `contracts/schemas/`. `uv run ruff check` and `uv run ruff format --check` keep it tidy. The
-behaviour shared with the other services, the schedule's rounds included, is tested over HTTP by the suite in
-[tests/](../tests/).
+the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter
+calls against a fake hub, the ring's by-name messages, the events seen, the error answers and parameters, the settings
+and the schedule's, and the schema overrides against `contracts/schemas/`. `uv run ruff check` and
+`uv run ruff format --check` keep it tidy. The behaviour shared with the other services, the schedule's rounds
+included, is tested over HTTP by the suite in [tests/](../tests/).
