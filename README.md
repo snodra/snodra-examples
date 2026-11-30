@@ -442,7 +442,8 @@ instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI an
 ### fake-partner
 
 The sandbox's external partner, a fake printer: a Spring Boot application in Kotlin with no Snodra library. It never
-talks to a hub. `example-a` (postcards) and `example-b` (banners) are its customers. Host port 8095
+talks to a hub. It plays four roles: the printer of `example-a` (postcards) and `example-b` (banners), the supplier of
+`example-b`'s restocks, the payment gateway of `example-c` and the carrier of `example-d`. Host port 8095
 (`FAKE_PARTNER_PORT`); inside the sandbox it is `http://fake-partner:8080`. Its protocol is in
 [contracts/partner.md](contracts/partner.md).
 
@@ -556,13 +557,11 @@ From `infra/compose.yaml` and `fake-partner/src/main/resources/application.yaml`
 | Variable | In the sandbox | Default | What it does |
 |---|---|---|---|
 | `SERVER_PORT` | `8080` | `8095` | the HTTP port |
-| `PARTNER_REPLY_HOSTS` | `example-a,example-b` | empty | the hosts a job's `replyWebhook` may name besides the host of `PARTNER_WEBHOOK_URL`; any other is refused with 400 |
+| `PARTNER_REPLY_HOSTS` | `example-a,example-b` | `localhost` | the hosts a job's `replyWebhook` may name (comma-separated); any other is refused with 400 |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the same | the secret the notifications are signed with |
 | `KAFKA_BOOTSTRAP` | `kafka:19092` | `localhost:9092` | Kafka, for the reply topics |
-| `PARTNER_WEBHOOK_URL` | not set | `http://localhost:8091/printer/webhook` | the webhook used for a job that names none (the examples always name one) |
-| `PARTNER_TOPIC` | not set | `partner.example-a.events` | the topic used for a job that names none (the examples always name one) |
-| `PARTNER_PRINT_DELAY` | not set | `1s` | how long printing takes before a `webhook-` or `topic-` job is answered |
-| `PARTNER_POLL_DELAY` | not set | `5s` | how long a `poll-` job stays `PENDING` |
+| `PARTNER_PRINT_DELAY` | not set | `1s` | how long printing takes: after it a `webhook-`, `topic-` or unprefixed job is notified (to the reply target it named, if any) and reads `DONE` |
+| `PARTNER_POLL_DELAY` | not set | `5s` | how long a `poll-` job stays `PENDING` (it is never notified) |
 
 ### The hubs and the event browser
 

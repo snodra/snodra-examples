@@ -29,8 +29,7 @@ fun main(args: Array<String>) {
 
 /**
  * Wires the partner to the real world: the webhook over HTTP (signed with the one shared secret, whoever the
- * customer), the topic over Kafka, a thread pool for the printing time. A job's own reply target replaces the
- * configured one.
+ * customer), the topic over Kafka, a thread pool for the printing time. The reply targets are the jobs' own.
  */
 @Configuration(proxyBeanMethods = false)
 class PartnerWiring {
@@ -39,13 +38,11 @@ class PartnerWiring {
     @Bean
     fun partner(
         mapper: JsonMapper,
-        @Value("\${partner.webhook-url}") webhookUrl: String,
         @Value("\${partner.webhook-secret}") secret: String,
-        @Value("\${partner.topic}") defaultTopic: String,
         @Value("\${partner.kafka-bootstrap}") bootstrap: String,
         @Value("\${partner.print-delay}") printDelay: Duration,
         @Value("\${partner.poll-delay}") pollDelay: Duration,
-        @Value("\${partner.reply-hosts:}") replyHosts: List<String>,
+        @Value("\${partner.reply-hosts:localhost}") replyHosts: List<String>,
     ): FakePartner {
         val pool = ScheduledThreadPoolExecutor(2)
         val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()
@@ -60,17 +57,17 @@ class PartnerWiring {
             )
         }
         val notifier = object : Notifier {
-            override fun webhook(n: Notification, url: String?) = retrying("webhook of ${n.jobId}") {
+            override fun webhook(n: Notification, url: String) = retrying("webhook of ${n.jobId}") {
                 val body = mapper.writeValueAsBytes(n)
-                val request = HttpRequest.newBuilder(URI.create(url ?: webhookUrl)).timeout(Duration.ofSeconds(5))
+                val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json").header("X-Snodra-Signature", sign(secret, body))
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
                 val status = http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
                 check(status in 200..299) { "the webhook answered $status" }
             }
 
-            override fun topic(n: Notification, topic: String?) = retrying("topic record of ${n.jobId}") {
-                producer.send(ProducerRecord(topic ?: defaultTopic, n.jobId, mapper.writeValueAsString(n))).get(10, TimeUnit.SECONDS)
+            override fun topic(n: Notification, topic: String) = retrying("topic record of ${n.jobId}") {
+                producer.send(ProducerRecord(topic, n.jobId, mapper.writeValueAsString(n))).get(10, TimeUnit.SECONDS)
             }
         }
         return FakePartner(
@@ -78,8 +75,8 @@ class PartnerWiring {
             notifier = notifier,
             later = { delay, task -> pool.schedule(task, delay.toMillis(), TimeUnit.MILLISECONDS) },
             crash = { Runtime.getRuntime().halt(1) },
-            // A job's reply webhook may only name a host the partner serves: the configured customer's, or those listed.
-            replyHosts = (replyHosts.map { it.trim() }.filter { it.isNotEmpty() } + listOfNotNull(URI.create(webhookUrl).host)).toSet(),
+            // A job's reply webhook may only name a host the partner serves: those listed.
+            replyHosts = replyHosts.map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
             pollDelay = pollDelay,
             printDelay = printDelay,
         )

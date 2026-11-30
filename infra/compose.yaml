@@ -240,9 +240,10 @@ services:
 
   # ---------------------------------------------------------------------------
   # fake-partner: the sandbox's external partner, a fake printer (not a Snodra service; contracts/partner.md). The
-  # customers example-a (postcards) and example-b (banners) reach it at http://fake-partner:8080; it answers on the
-  # webhook and the reply topic each job names, signed with the dev-only shared secret. A `crash-` job stops its
-  # process on purpose: the restart policy brings it back.
+  # four services reach it at http://fake-partner:8080 (as printer, supplier, payment gateway and carrier); it answers
+  # on the webhook and the reply topic a job names, signed with the dev-only shared secret, and every printed job also
+  # reads DONE when polled. A job naming no reply target is notified to nobody. A `crash-` job stops its process on
+  # purpose: the restart policy brings it back.
   # ---------------------------------------------------------------------------
   fake-partner:
     build:

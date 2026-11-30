@@ -8,21 +8,23 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private const val HOOK = "http://example-b:8080/printer/webhook"
+
 /** A clock the test moves and a scheduler that runs what was scheduled when the test says so. */
 private class Fixture(val pollDelay: Duration = Duration.ofSeconds(5)) {
     var now: Instant = Instant.parse("2026-11-30T10:00:00Z")
     val webhooks = mutableListOf<Notification>()
     val topic = mutableListOf<Notification>()
-    val webhookUrls = mutableListOf<String?>()
-    val topics = mutableListOf<String?>()
+    val webhookUrls = mutableListOf<String>()
+    val topics = mutableListOf<String>()
     var crashes = 0
     private val scheduled = mutableListOf<() -> Unit>()
 
     val partner = FakePartner(
         clock = { now },
         notifier = object : Notifier {
-            override fun webhook(n: Notification, url: String?) { webhooks += n; webhookUrls += url }
-            override fun topic(n: Notification, topic: String?) { this@Fixture.topic += n; topics += topic }
+            override fun webhook(n: Notification, url: String) { webhooks += n; webhookUrls += url }
+            override fun topic(n: Notification, topic: String) { this@Fixture.topic += n; topics += topic }
         },
         later = { _, task -> scheduled += task },
         crash = { crashes++ },
@@ -41,7 +43,7 @@ class FakePartnerTest {
     @Test fun `a webhook job notifies the webhook, later, with the delivery id printed-jobId-key`() {
         val f = Fixture()
 
-        f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
+        f.partner.submit("k1", JobRequest("g1", "webhook-ada", replyWebhook = HOOK))
         assertTrue(f.webhooks.isEmpty(), "the partner takes a moment")
         f.runScheduled()
 
@@ -49,14 +51,42 @@ class FakePartnerTest {
         assertTrue(f.topic.isEmpty())
     }
 
-    @Test fun `without a reply target the partner answers its configured customer`() {
+    @Test fun `a job without a reply webhook is notified to nobody`() {
         val f = Fixture()
         f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
-        f.partner.submit("k2", JobRequest("g2", "topic-ada"))
+        f.partner.submit("k2", JobRequest("g2", "Ada"))
         f.runScheduled()
 
-        assertEquals(listOf<String?>(null), f.webhookUrls)
-        assertEquals(listOf<String?>(null), f.topics)
+        assertTrue(f.webhooks.isEmpty() && f.topic.isEmpty(), "nothing is sent anywhere")
+        f.now = f.now.plusSeconds(1)
+        assertEquals("DONE", f.partner.status("g1")!!.status, "but the job is printed")
+    }
+
+    @Test fun `a topic job without a reply topic is notified to nobody`() {
+        val f = Fixture()
+        f.partner.submit("k1", JobRequest("g1", "topic-ada", replyWebhook = "http://example-b:8080/printer/webhook"))
+        f.runScheduled()
+
+        assertTrue(f.webhooks.isEmpty() && f.topic.isEmpty(), "nothing is sent anywhere")
+    }
+
+    @Test fun `a webhook job reads DONE after the print delay`() {
+        val f = Fixture()
+        f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
+
+        assertEquals(JobStatus("g1", "webhook-ada", "PENDING"), f.partner.status("g1"))
+        f.now = f.now.plusSeconds(1)
+        assertEquals(JobStatus("g1", "webhook-ada", "DONE"), f.partner.status("g1"))
+    }
+
+    @Test fun `an unprefixed and a topic job read DONE after the print delay`() {
+        val f = Fixture()
+        f.partner.submit("k1", JobRequest("g1", "Ada"))
+        f.partner.submit("k2", JobRequest("g2", "topic-ada"))
+
+        assertEquals(listOf("PENDING", "PENDING"), listOf("g1", "g2").map { f.partner.status(it)!!.status })
+        f.now = f.now.plusSeconds(1)
+        assertEquals(listOf("DONE", "DONE"), listOf("g1", "g2").map { f.partner.status(it)!!.status })
     }
 
     @Test fun `a job's reply target is where its notification goes`() {
@@ -67,9 +97,9 @@ class FakePartnerTest {
         f.runScheduled()
 
         assertEquals(listOf(Notification("printed-banner-webhook-1-k1", "banner-webhook-1", "webhook-1")), f.webhooks)
-        assertEquals(listOf<String?>(webhook), f.webhookUrls)
+        assertEquals(listOf(webhook), f.webhookUrls)
         assertEquals(listOf(Notification("printed-banner-topic-1-k2", "banner-topic-1", "topic-1")), f.topic)
-        assertEquals(listOf<String?>("partner.example-b.events"), f.topics)
+        assertEquals(listOf("partner.example-b.events"), f.topics)
     }
 
     @Test fun `a reply webhook on a host the partner does not serve is refused and nothing is sent anywhere`() {
@@ -94,7 +124,7 @@ class FakePartnerTest {
 
     @Test fun `a name with no known prefix is a webhook job`() {
         val f = Fixture()
-        f.partner.submit("k1", JobRequest("g1", "Ada"))
+        f.partner.submit("k1", JobRequest("g1", "Ada", replyWebhook = HOOK))
         f.runScheduled()
 
         assertEquals(1, f.webhooks.size)
@@ -102,7 +132,7 @@ class FakePartnerTest {
 
     @Test fun `the prefix is matched case-sensitively`() {
         val f = Fixture()
-        f.partner.submit("k1", JobRequest("g1", "TOPIC-ada"))
+        f.partner.submit("k1", JobRequest("g1", "TOPIC-ada", replyWebhook = HOOK))
         f.runScheduled()
 
         assertEquals(1, f.webhooks.size, "an upper-case prefix is no prefix: a webhook job")
@@ -111,7 +141,7 @@ class FakePartnerTest {
 
     @Test fun `a topic job produces to the topic`() {
         val f = Fixture()
-        f.partner.submit("k1", JobRequest("g1", "topic-ada"))
+        f.partner.submit("k1", JobRequest("g1", "topic-ada", replyTopic = "t"))
         f.runScheduled()
 
         assertEquals(listOf(Notification("printed-g1-k1", "g1", "topic-ada")), f.topic)
@@ -124,18 +154,20 @@ class FakePartnerTest {
         f.runScheduled()
 
         assertEquals(JobStatus("g1", "poll-ada", "PENDING"), f.partner.status("g1"))
-        f.now = f.now.plusSeconds(4)
-        assertEquals("PENDING", f.partner.status("g1")!!.status)
         f.now = f.now.plusSeconds(1)
+        assertEquals("PENDING", f.partner.status("g1")!!.status, "the print delay does not finish a poll job")
+        f.now = f.now.plusMillis(3900)
+        assertEquals("PENDING", f.partner.status("g1")!!.status)
+        f.now = f.now.plusMillis(100)
         assertEquals(JobStatus("g1", "poll-ada", "DONE"), f.partner.status("g1"))
         assertTrue(f.webhooks.isEmpty() && f.topic.isEmpty())
     }
 
-    @Test fun `a silent job accepts and never answers`() {
+    @Test fun `a silent job never reads DONE`() {
         val f = Fixture()
         f.partner.submit("k1", JobRequest("g1", "silent-ada"))
         f.runScheduled()
-        f.now = f.now.plus(Duration.ofHours(1))
+        f.now = f.now.plusSeconds(60)
 
         assertTrue(f.webhooks.isEmpty() && f.topic.isEmpty())
         assertEquals("PENDING", f.partner.status("g1")!!.status)
@@ -149,12 +181,14 @@ class FakePartnerTest {
         assertEquals(1, f.crashes)
         f.runScheduled()
         assertTrue(f.webhooks.isEmpty() && f.topic.isEmpty())
+        f.now = f.now.plusSeconds(60)
+        assertEquals("PENDING", f.partner.status("g1")!!.status)
     }
 
     @Test fun `the same idempotency key twice prints once`() {
         val f = Fixture()
-        val first = f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
-        val second = f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
+        val first = f.partner.submit("k1", JobRequest("g1", "webhook-ada", replyWebhook = HOOK))
+        val second = f.partner.submit("k1", JobRequest("g1", "webhook-ada", replyWebhook = HOOK))
         f.runScheduled()
 
         assertEquals(false, first.duplicate)
@@ -164,8 +198,8 @@ class FakePartnerTest {
 
     @Test fun `a new key for the same job id prints again, with a delivery id of its own`() {
         val f = Fixture()
-        f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
-        f.partner.submit("k2", JobRequest("g1", "webhook-ada"))
+        f.partner.submit("k1", JobRequest("g1", "webhook-ada", replyWebhook = HOOK))
+        f.partner.submit("k2", JobRequest("g1", "webhook-ada", replyWebhook = HOOK))
         f.runScheduled()
 
         assertEquals(listOf("printed-g1-k1", "printed-g1-k2"), f.webhooks.map { it.deliveryId })

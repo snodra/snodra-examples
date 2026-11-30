@@ -21,8 +21,8 @@ class PartnerControllerTest {
         @Bean fun partner() = FakePartner(
             clock = { Instant.parse("2026-11-30T10:00:00Z") },
             notifier = object : Notifier {
-                override fun webhook(n: Notification, url: String?) = Unit
-                override fun topic(n: Notification, topic: String?) = Unit
+                override fun webhook(n: Notification, url: String) = Unit
+                override fun topic(n: Notification, topic: String) = Unit
             },
             later = { _, _ -> },
             crash = {},

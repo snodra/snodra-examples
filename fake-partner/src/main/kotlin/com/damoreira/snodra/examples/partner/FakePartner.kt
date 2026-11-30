@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * A print job as the customer submits it. [replyWebhook] and [replyTopic] say where this customer wants its
- * notification (example-a and example-b always send both); without them the partner answers its configured customer.
+ * notification; a customer that sends none (it polls) is notified at nothing.
  */
 data class JobRequest(val jobId: String, val name: String, val replyWebhook: String? = null, val replyTopic: String? = null)
 
@@ -27,23 +27,26 @@ data class JobStatus(val jobId: String, val name: String, val status: String)
  */
 data class Notification(val deliveryId: String, val jobId: String, val name: String)
 
-/** How the partner reaches its customer: a signed webhook call to [url], or a record on [topic]; null means the configured default. */
+/** How the partner reaches its customer: a signed webhook call to [url], or a record on [topic]. */
 interface Notifier {
-    fun webhook(n: Notification, url: String?)
-    fun topic(n: Notification, topic: String?)
+    fun webhook(n: Notification, url: String)
+    fun topic(n: Notification, topic: String)
 }
 
 /**
  * A fake printer, the sandbox's external partner. What a job does depends on the prefix of its name
  * (`contracts/partner.md`):
  *
- * - `webhook-*` (and any name with no known prefix): a moment after accepting it, posts the notification to the
- *   customer's webhook (the job's `replyWebhook`, else the configured one);
- * - `topic-*`: produces the notification to the job's `replyTopic`, else the configured topic;
- * - `poll-*`: tells nobody; `GET /jobs/{id}` is `PENDING` for [pollDelay] after the job was accepted, then `DONE`;
- * - `silent-*`: accepts and never answers (the customer's timeout path);
+ * - `webhook-*` (and any name with no known prefix): a moment after accepting it ([printDelay]), posts the notification
+ *   to the job's `replyWebhook`; a job with none is notified to nobody;
+ * - `topic-*`: produces the notification to the job's `replyTopic`; a job with none is notified to nobody;
+ * - `poll-*`: tells nobody, and is printed [pollDelay] after it was accepted;
+ * - `silent-*`: accepts and never answers (the customer's timeout path), never printed;
  * - `crash-*`: accepts, then takes the process down before replying (the customer's unknown-outcome path; the sandbox
  *   restarts it).
+ *
+ * `GET /jobs/{id}` ([status]) reads `PENDING`, then `DONE` once the job is printed: after [pollDelay] for `poll-*`,
+ * never for `silent-*` and `crash-*`, after [printDelay] for every other name, whatever reply target the job named.
  *
  * A job submitted twice under the same idempotency key is accepted twice and printed once, as a real partner that
  * de-duplicates by the key it is given; a job id submitted again under a new key is printed again, with a delivery id of
@@ -83,8 +86,8 @@ class FakePartner(
                 log.warn("Partner: job {} accepted, crashing before the reply", job.jobId)
                 crash()
             }
-            job.name.startsWith("topic-") -> later(printDelay) { notifier.topic(notification, job.replyTopic) }
-            else -> later(printDelay) { notifier.webhook(notification, job.replyWebhook) }
+            job.name.startsWith("topic-") -> job.replyTopic?.let { topic -> later(printDelay) { notifier.topic(notification, topic) } }
+            else -> job.replyWebhook?.let { url -> later(printDelay) { notifier.webhook(notification, url) } }
         }
         return SubmitResult(job.jobId, "ACCEPTED", duplicate = false)
     }
@@ -98,7 +101,12 @@ class FakePartner(
 
     fun status(jobId: String): JobStatus? {
         val job = jobs[jobId] ?: return null
-        val done = job.name.startsWith("poll-") && !clock().isBefore(job.at.plus(pollDelay))
+        val delay = when {
+            job.name.startsWith("silent-") || job.name.startsWith("crash-") -> null
+            job.name.startsWith("poll-") -> pollDelay
+            else -> printDelay
+        }
+        val done = delay != null && !clock().isBefore(job.at.plus(delay))
         return JobStatus(jobId, job.name, if (done) "DONE" else "PENDING")
     }
 }

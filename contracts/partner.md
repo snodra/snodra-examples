@@ -1,16 +1,26 @@
 # Partner protocol
 
 `fake-partner` is the sandbox's external partner: a fake printer, not a Snodra service (it has no Snodra library and
-never talks to a hub). `example-a` (the postcard saga) and `example-b` (the banner saga) are its customers. This page
-fixes its HTTP API, how it answers, and what the two services send and accept. The sagas' message types are in
-[messages.md, Partner sagas](messages.md#partner-sagas), the services' endpoints in
-[http.md, Partner sagas](http.md#partner-sagas-example-a-example-b).
+never talks to a hub). One partner protocol serves four roles, and "printed" reads "done" in all of them:
+
+| Role | Customer | Job |
+|---|---|---|
+| printer | `example-a` (the postcard saga) | `{jobId: <greeting id>, name}` |
+| printer | `example-b` (the banner saga) | `{jobId: banner-<text>, name}` |
+| supplier | `example-b` (the restock saga, [messages.md](messages.md#the-storys-sagas)) | `{jobId: restock-<restockId>, name: <sku>}` |
+| payment gateway | `example-c` (the payment saga) | `{jobId: <paymentId>, name: <customer>}` |
+| carrier | `example-d` (the shipment saga) | `{jobId: <shipmentId>, name: <customer>}` |
+
+This page fixes its HTTP API, how it answers, and what the services send and accept. The sagas' message types are in
+[messages.md, Partner sagas](messages.md#partner-sagas) and [The story's sagas](messages.md#the-storys-sagas), the
+services' endpoints in [http.md, Partner sagas](http.md#partner-sagas-example-a-example-b).
 
 `fake-partner` listens on the host port 8095 and, inside the sandbox network, at `http://fake-partner:8080`.
 
 ## Settings of the services
 
-`example-a` and `example-b` read the same variables:
+`example-a` and `example-b` (the services that take the partner's answer by webhook and by topic) read the same
+variables; `example-c` and `example-d` poll and need only `PARTNER_URL`:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -33,13 +43,24 @@ submitted under it. Request:
 
 | Field | Value |
 |---|---|
-| `jobId` | the customer's id of the job: the greeting's `id` (postcards), `banner-<text>` (banners) |
+| `jobId` | the customer's id of the job: the greeting's `id` (postcards), `banner-<text>` (banners), `restock-<restockId>` (restocks), the `paymentId` (payments), the `shipmentId` (shipments) |
 | `name` | what is printed, and what decides how the partner answers (its prefix, below) |
-| `replyWebhook` | optional: where to post the notification. It must be an absolute `http` or `https` URL whose host is one of the partner's customers (the partner's setting; in the sandbox `example-a` and `example-b`); any other is refused with 400 before anything is accepted |
+| `replyWebhook` | optional: where to post the notification. It must be an absolute `http` or `https` URL whose host is one of the partner's customers (the partner's setting `PARTNER_REPLY_HOSTS`, default `localhost`; in the sandbox `example-a` and `example-b`); any other is refused with 400 before anything is accepted |
 | `replyTopic` | optional: the topic to produce the notification to |
 
-Both services always send `replyWebhook` (their `PARTNER_REPLY_WEBHOOK`) and `replyTopic` (their `PARTNER_TOPIC`).
-Without them the partner falls back to targets of its own configuration, which the examples do not use.
+**No reply target means no notification.** A job with no `replyWebhook` (a `webhook-` or unprefixed name) or no
+`replyTopic` (a `topic-` name) is accepted and printed, and notified to nobody: the partner has no target of its own to
+fall back on. Such a customer learns that the job is printed by polling `GET /jobs/{jobId}`.
+
+What each customer sends:
+
+| Customer | `jobId` | `name` | Reply targets |
+|---|---|---|---|
+| `example-a` | the greeting's `id` | the greeting's name | `replyWebhook` and `replyTopic`, always |
+| `example-b`, banners | `banner-<text>` | the banner's text, lower case | `replyWebhook` and `replyTopic`, always |
+| `example-b`, restocks | `restock-<restockId>` | the SKU | `replyWebhook` and `replyTopic`, always |
+| `example-c` | the `paymentId` | the customer | none: it polls every job |
+| `example-d` | the `shipmentId` | the customer | none: it polls every job |
 
 Answer, **200**:
 
@@ -58,8 +79,9 @@ The partner's view of a job, for polling. Answer, **200**:
 {"jobId": "banner-poll-ada", "name": "poll-ada", "status": "PENDING"}
 ```
 
-`status` is `PENDING`, then `DONE`. Only a `poll-` job ever becomes `DONE`: 5 seconds (the poll delay) after it was
-accepted. An unknown job is a 404.
+`status` is `PENDING`, then `DONE`, once the job is printed, whatever reply target it named or none: a `poll-` job
+5 seconds (the poll delay) after it was accepted, a `silent-` or `crash-` job never, every other name (`webhook-`,
+`topic-`, no known prefix) 1 second (the print delay) after it was accepted. An unknown job is a 404.
 
 ## How the partner answers, by the name's prefix
 
@@ -68,10 +90,10 @@ as `webhook-1`).
 
 | Prefix | What the partner does |
 |---|---|
-| `webhook-` (and any name with none of these prefixes) | accepts the job; 1 second later (the print delay) posts the notification to `replyWebhook` |
-| `topic-` | accepts the job; 1 second later produces the notification to `replyTopic` |
+| `webhook-` (and any name with none of these prefixes) | accepts the job; 1 second later (the print delay) posts the notification to `replyWebhook` (to nobody when there is none) and reads `DONE` |
+| `topic-` | accepts the job; 1 second later produces the notification to `replyTopic` (to nobody when there is none) and reads `DONE` |
 | `poll-` | accepts the job and tells nobody; `GET /jobs/{jobId}` answers `DONE` after the poll delay (5 s) |
-| `silent-` | accepts the job and never answers (the saga's timeout path) |
+| `silent-` | accepts the job and never answers, and never reads `DONE` (the saga's timeout path) |
 | `crash-` | accepts the job, then stops its whole process before answering the `POST /jobs` (the caller sees the connection break; the sandbox restarts the partner). The saga's unknown-outcome path |
 
 ## The notification
@@ -117,10 +139,13 @@ publishes its `…Printed` event ([messages.md](messages.md#examplespostcardprin
 
 ## The saga's side
 
+Applies to the print, restock, payment and shipment sagas alike; `example-c` and `example-d` take the answer by
+polling only.
+
 - **Submit.** The saga's print command (`examples.PrintPostcard`, `examples.PrintBanner`) is handled by an idempotent
   handler of the service that calls `POST /jobs` with `Idempotency-Key` set to the command's `idempotency-key` header
   (`<sagaId>:<seq>`, given by the library's saga relay), so a command the relay sends twice prints once.
-- **Poll.** For a `poll-` name the saga sends its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`)
+- **Poll.** For a `poll-` name (`example-a`, `example-b`; `example-c` and `example-d` poll every job) the saga sends its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`)
   every 2 seconds with `attempt` 1, 2, …; its handler calls `GET /jobs/{jobId}` once per attempt (idempotent by
   `jobId` and `attempt`) and publishes the `…Printed` event when the status is `DONE`. A 404 does nothing.
 - **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes the `…Failed` event with

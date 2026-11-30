@@ -6,14 +6,10 @@ spring:
   application:
     name: fake-partner
 partner:
-  # The configured customer's webhook: used when a job names no replyWebhook (example-a and example-b always do).
-  webhook-url: ${PARTNER_WEBHOOK_URL:http://localhost:8091/printer/webhook}
-  # Hosts a job's replyWebhook may name besides webhook-url's (comma-separated): any other is refused with 400.
-  reply-hosts: ${PARTNER_REPLY_HOSTS:}
+  # Hosts a job's replyWebhook may name (comma-separated): any other is refused with 400.
+  reply-hosts: ${PARTNER_REPLY_HOSTS:localhost}
   # Dev-only value shared with example-a and example-b; not a secret.
   webhook-secret: ${PARTNER_WEBHOOK_SECRET:dev-only-partner-webhook-secret}
-  # The configured customer's topic: used when a job names no replyTopic.
-  topic: ${PARTNER_TOPIC:partner.example-a.events}
   kafka-bootstrap: ${KAFKA_BOOTSTRAP:localhost:9092}
   print-delay: ${PARTNER_PRINT_DELAY:1s}
   poll-delay: ${PARTNER_POLL_DELAY:5s}
