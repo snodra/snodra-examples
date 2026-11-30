@@ -1,0 +1,266 @@
+//! The ring and the toy (contracts/http.md, "The ring and the toy"): `POST /ring/command` and `GET /ring/query` send
+//! the neighbour's toy through the hub; `POST /toy/command` and `GET /toy/query` send this service's own
+//! (`examples.Shout`, `examples.Reverse`), which the library answers in-process (its default for a command, or a query
+//! not registered as shared, that this instance handles), so the reply is this instance's.
+//!
+//! The neighbour's types are not this service's: they are sent by wire name. Each wire name has a small type below
+//! whose payload is a JSON object (`{"<field>": value}`) and whose reply is any JSON value, so the reply is returned
+//! exactly as the neighbour wrote it. A sender declares nothing to the hub, so these types have no schema to agree on.
+
+use axum::Json;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::routing::{get, post};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use snodra_messaging::hub::Sender;
+use snodra_messaging::{Command, MessageSchema, MessagingError, Query, SendOptions, message_type};
+
+use crate::http::{ApiError, AppState, Params, body_value};
+use crate::messages::{Reverse, Shout};
+
+/// The toy of each service of the ring: its owner, the wire names of its command and query, and their value field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RingToy {
+    pub owner: &'static str,
+    pub command: &'static str,
+    pub query: &'static str,
+    pub field: &'static str,
+}
+
+/// The four toys, in ring order (`example-a` → `example-b` → `example-c` → `example-d` → `example-a`).
+pub const RING: [RingToy; 4] = [
+    RingToy {
+        owner: "example-a",
+        command: "examples.SendGreeting",
+        query: "examples.CountGreetings",
+        field: "name",
+    },
+    RingToy {
+        owner: "example-b",
+        command: "examples.Shout",
+        query: "examples.Reverse",
+        field: "text",
+    },
+    RingToy {
+        owner: "example-c",
+        command: "examples.RollDice",
+        query: "examples.CountRolls",
+        field: "player",
+    },
+    RingToy {
+        owner: "example-d",
+        command: "examples.FlipCoin",
+        query: "examples.CountFlips",
+        field: "caller",
+    },
+];
+
+/// The toy owned by `owner`.
+pub fn toy_of(owner: &str) -> Option<RingToy> {
+    RING.iter().copied().find(|toy| toy.owner == owner)
+}
+
+/// A request known by its wire name only: its JSON object, written and read as it is; the reply is any JSON.
+macro_rules! by_name {
+    ($name:ident, $wire:literal, $kind:ident) => {
+        #[derive(Serialize, Deserialize, Debug, Clone, MessageSchema)]
+        #[serde(transparent)]
+        pub struct $name(pub Map<String, Value>);
+        message_type!($name, $wire);
+        impl $kind for $name {
+            type Reply = Value;
+        }
+    };
+}
+
+by_name!(SendGreetingByName, "examples.SendGreeting", Command);
+by_name!(CountGreetingsByName, "examples.CountGreetings", Query);
+by_name!(ShoutByName, "examples.Shout", Command);
+by_name!(ReverseByName, "examples.Reverse", Query);
+by_name!(RollDiceByName, "examples.RollDice", Command);
+by_name!(CountRollsByName, "examples.CountRolls", Query);
+by_name!(FlipCoinByName, "examples.FlipCoin", Command);
+by_name!(CountFlipsByName, "examples.CountFlips", Query);
+
+/// What the ring and toy endpoints answer: the service that owns the type, the wire name sent, and the reply as
+/// received.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ToyAnswer {
+    pub target: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub reply: Value,
+}
+
+/// The payload of `toy`'s messages for `value`: `{"<field>": value}`.
+fn payload(toy: &RingToy, value: &str) -> Map<String, Value> {
+    let mut json = Map::new();
+    json.insert(toy.field.to_string(), Value::String(value.to_string()));
+    json
+}
+
+/// Sends `toy`'s command for `value` through the hub; the reply as received.
+pub async fn send_command(
+    sender: &Sender,
+    toy: &RingToy,
+    value: &str,
+) -> Result<Value, MessagingError> {
+    let json = payload(toy, value);
+    let options = SendOptions::default();
+    match toy.owner {
+        "example-a" => {
+            sender
+                .send_command(&SendGreetingByName(json), options)
+                .await
+        }
+        "example-b" => sender.send_command(&ShoutByName(json), options).await,
+        "example-c" => sender.send_command(&RollDiceByName(json), options).await,
+        _ => sender.send_command(&FlipCoinByName(json), options).await,
+    }
+}
+
+/// Sends `toy`'s query for `value` through the hub; the reply as received.
+pub async fn send_query(
+    sender: &Sender,
+    toy: &RingToy,
+    value: &str,
+) -> Result<Value, MessagingError> {
+    let json = payload(toy, value);
+    let options = SendOptions::default();
+    match toy.owner {
+        "example-a" => {
+            sender
+                .send_query(&CountGreetingsByName(json), options)
+                .await
+        }
+        "example-b" => sender.send_query(&ReverseByName(json), options).await,
+        "example-c" => sender.send_query(&CountRollsByName(json), options).await,
+        _ => sender.send_query(&CountFlipsByName(json), options).await,
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/ring/command", post(ring_command))
+        .route("/ring/query", get(ring_query))
+        .route("/toy/command", post(toy_command))
+        .route("/toy/query", get(toy_query))
+}
+
+fn neighbour(state: &AppState) -> RingToy {
+    toy_of(&state.settings.neighbour).expect("the settings check the neighbour")
+}
+
+async fn ring_command(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<ToyAnswer>, ApiError> {
+    let value = body_value(&body)?;
+    let toy = neighbour(&state);
+    let reply = send_command(state.app.commands(), &toy, &value).await?;
+    Ok(Json(ToyAnswer {
+        target: toy.owner.to_string(),
+        type_name: toy.command.to_string(),
+        reply,
+    }))
+}
+
+async fn ring_query(
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<ToyAnswer>, ApiError> {
+    let value = params.text("value", None)?;
+    let toy = neighbour(&state);
+    let reply = send_query(state.app.queries(), &toy, &value).await?;
+    Ok(Json(ToyAnswer {
+        target: toy.owner.to_string(),
+        type_name: toy.query.to_string(),
+        reply,
+    }))
+}
+
+async fn toy_command(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<ToyAnswer>, ApiError> {
+    let value = body_value(&body)?;
+    let shouted = state
+        .app
+        .commands()
+        .send_command(&Shout { text: value }, SendOptions::default())
+        .await?;
+    Ok(Json(ToyAnswer {
+        target: state.settings.service.clone(),
+        type_name: "examples.Shout".to_string(),
+        reply: serde_json::to_value(shouted).map_err(MessagingError::from)?,
+    }))
+}
+
+async fn toy_query(
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<ToyAnswer>, ApiError> {
+    let value = params.text("value", None)?;
+    let reversed = state
+        .app
+        .queries()
+        .send_query(&Reverse { text: value }, SendOptions::default())
+        .await?;
+    Ok(Json(ToyAnswer {
+        target: state.settings.service.clone(),
+        type_name: "examples.Reverse".to_string(),
+        reply: serde_json::to_value(reversed).map_err(MessagingError::from)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use snodra_messaging::MessageType;
+
+    use super::{CountRollsByName, RING, RollDiceByName, ShoutByName, payload, toy_of};
+
+    #[test]
+    fn the_ring_runs_a_b_c_d_and_names_each_toy() {
+        let owners: Vec<_> = RING.iter().map(|t| t.owner).collect();
+        assert_eq!(owners, ["example-a", "example-b", "example-c", "example-d"]);
+        let c = toy_of("example-c").unwrap();
+        assert_eq!(
+            (c.command, c.query, c.field),
+            ("examples.RollDice", "examples.CountRolls", "player")
+        );
+        assert!(toy_of("example-z").is_none());
+    }
+
+    #[test]
+    fn a_message_by_name_carries_the_wire_name_and_the_one_field() {
+        assert_eq!(RollDiceByName::TYPE, "examples.RollDice");
+        assert_eq!(CountRollsByName::TYPE, "examples.CountRolls");
+        assert_eq!(ShoutByName::TYPE, "examples.Shout");
+        let json = payload(&toy_of("example-c").unwrap(), "Ada");
+        assert_eq!(
+            serde_json::to_value(RollDiceByName(json)).unwrap(),
+            serde_json::json!({"player": "Ada"})
+        );
+    }
+
+    #[test]
+    fn every_wire_name_of_the_ring_has_a_message_by_name() {
+        use super::*;
+        let names = [
+            SendGreetingByName::TYPE,
+            CountGreetingsByName::TYPE,
+            ShoutByName::TYPE,
+            ReverseByName::TYPE,
+            RollDiceByName::TYPE,
+            CountRollsByName::TYPE,
+            FlipCoinByName::TYPE,
+            CountFlipsByName::TYPE,
+        ];
+        for toy in RING {
+            assert!(names.contains(&toy.command), "{}", toy.command);
+            assert!(names.contains(&toy.query), "{}", toy.query);
+        }
+    }
+}

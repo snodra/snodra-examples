@@ -330,3 +330,57 @@ services:
       retries: 24
       start_period: 15s
     restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # example-b, the Rust example service (example-b/README.md): the shout toy, the banner saga with fake-partner, and
+  # its share of the shared queries and of the audit. Connected to both hubs; Kafka is its event store (and carries
+  # its partner reply topic), PostgreSQL its message store (database example_b). Its ring neighbour is example-c.
+  # Metrics go to otel-lgtm over OTLP/gRPC every 5 s.
+  # ---------------------------------------------------------------------------
+  example-b:
+    build:
+      context: ..
+      dockerfile: example-b/Dockerfile
+    ports:
+      - "${EXAMPLE_B_PORT:-8092}:8080"
+    environment:
+      SNODRA_SERVICE_NAME: example-b
+      SERVER_PORT: "8080"
+      SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
+      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      DATABASE_URL: postgres://examples:examples@postgres:5432/example_b
+      EXAMPLES_NEIGHBOUR: example-c
+      PARTNER_URL: http://fake-partner:8080
+      PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
+      PARTNER_REPLY_WEBHOOK: http://example-b:8080/printer/webhook
+      PARTNER_TOPIC: partner.example-b.events
+      SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
+      OTEL_METRIC_EXPORT_INTERVAL: "5000"
+    # The one-shot jobs as `service_completed_successfully`, as for fake-partner: `up --wait` expects them to exit.
+    depends_on:
+      hub:
+        condition: service_healthy
+      hub-2:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      partner-topic-init:
+        condition: service_completed_successfully
+      otel-lgtm:
+        condition: service_started
+    # The slim image has neither curl nor wget: bash asks GET /info over /dev/tcp.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /info HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped

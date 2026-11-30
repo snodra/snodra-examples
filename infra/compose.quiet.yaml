@@ -13,3 +13,6 @@ services:
   example-a:
     environment:
       EXAMPLES_SCHEDULE: "off"
+  example-b:
+    environment:
+      EXAMPLES_SCHEDULE: "off"
