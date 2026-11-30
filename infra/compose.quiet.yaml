@@ -1,0 +1,12 @@
+# `make quiet`: the sandbox without the built-in schedule, so the example services send nothing on their own (the
+# tests run under it). Always used on top of compose.yaml.
+#
+# One entry per example service in compose.yaml, each exactly:
+#
+#   example-a:
+#     environment:
+#       EXAMPLES_SCHEDULE: "off"
+#
+# An entry for a service that compose.yaml does not define is an error ("neither an image nor a build context"),
+# so each service's entry lands together with the service.
+services: {}

@@ -1,0 +1,16 @@
+# Grafana dashboard provider for the Snodra dashboards. compose.yaml mounts this file into otel-lgtm's
+# provisioning directory and ../../dashboards at /otel-lgtm/snodra/dashboards. The dashboards query the image's bundled
+# Prometheus data source (uid `prometheus`).
+apiVersion: 1
+
+providers:
+  - name: snodra
+    type: file
+    folder: Snodra
+    folderUid: snodra
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /otel-lgtm/snodra/dashboards
+      foldersFromFilesStructure: false

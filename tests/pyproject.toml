@@ -1,0 +1,16 @@
+[project]
+name = "snodra-examples-tests"
+version = "0.0.0"
+description = "End-to-end tests of the Snodra examples sandbox, over HTTP only"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28",
+    "pytest>=8.3",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+addopts = "--strict-markers"

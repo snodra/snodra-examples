@@ -1,0 +1,239 @@
+# The Snodra examples sandbox: two hubs, the event browser, Kafka, MongoDB, PostgreSQL and Grafana (otel-lgtm).
+#
+# Use it through the Makefile at the repository root (`make up`, `make down`, ...), which runs
+# scripts/dev-hub-pki.sh first and always names the compose project `snodra-examples`:
+#
+#   docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait
+#
+# Containers are named snodra-examples-<service>-<n>. Every published port comes from an environment variable with
+# the default shown next to it; set the variable when the port is taken on the host. Kafka, MongoDB, PostgreSQL and
+# the OTLP receiver are reached inside the compose network only.
+
+name: snodra-examples
+
+volumes:
+  kafka-data:
+  mongodb-data:
+  postgres-data:
+  otel-lgtm-data:
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Apache Kafka 4.4, KRaft mode, a single combined broker and controller node: the event store of every example
+  # service, read by the event browser. Clients in the compose network use kafka:19092. Replication factors are 1
+  # because this is a one-broker cluster.
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  # One-shot job: creates the events topic every service writes to and the event browser reads (6 partitions,
+  # 30 days retention). Exits 0 once the topic exists; safe to re-run.
+  kafka-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 \
+          --create --if-not-exists --topic snodra.events \
+          --partitions 6 --replication-factor 1 \
+          --config retention.ms=2592000000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --describe --topic snodra.events
+    restart: "no"
+
+  # One-shot job: the reply topics of fake-partner, one per example service (the topic a job answers on comes with
+  # the job). kafka-init creates only snodra.events, and the broker does not auto-create topics. Safe to re-run.
+  partner-topic-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for service in example-a example-b example-c example-d; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 \
+            --create --if-not-exists --topic "partner.$$service.events" \
+            --partitions 1 --replication-factor 1 \
+            --config retention.ms=86400000 || exit 1
+        done
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # MongoDB 8.3 as a single-node replica set `rs0`, the message store of example-a and example-d (one database
+  # each). A replica set is required for multi-document transactions (the outbox) and change streams. The health
+  # check initiates the replica set the first time it runs.
+  # ---------------------------------------------------------------------------
+  mongodb:
+    image: mongo:8.3.17
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval
+          "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongodb:27017'}]}).ok }"
+          | grep -q 1
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 18, the message store of example-b and example-c: postgres/init.sql creates their databases
+  # example_b and example_c on the first start. Dev-only credentials (examples/examples), never used anywhere else:
+  # postgres://examples:examples@postgres:5432/<database>. The health check goes over TCP, which the image opens only
+  # once the init scripts have run.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: examples
+      POSTGRES_PASSWORD: examples
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U examples -d example_c"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # Grafana LGTM all-in-one: OTLP receiver (otel-lgtm:4317 gRPC, otel-lgtm:4318 HTTP), Tempo, Loki, Prometheus and
+  # Grafana on 3000. Anonymous access is on, as Admin: a dev stack. The Snodra dashboards (Overview, Server,
+  # Messaging) are provisioned from ./grafana into the folder "Snodra"; Grafana re-reads them every 30 s.
+  # ---------------------------------------------------------------------------
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.38.1
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      ENABLE_LOGS_ALL: "false"
+    volumes:
+      - otel-lgtm-data:/data
+      - ./grafana/provisioning/dashboards/snodra.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/snodra.yaml:ro
+      - ./grafana/dashboards:/otel-lgtm/snodra/dashboards:ro
+
+  # ---------------------------------------------------------------------------
+  # Two hubs (snodra-server). Stateless, they never talk to each other: every service connects to both
+  # (SNODRA_SERVER_ADDRESS=static://hub:7000,hub-2:7000), and stopping either leaves the calls running through the
+  # other. Each dashboard reads the other from the browser (SNODRA_SERVER_PEERS, both dashboards as the browser
+  # reaches them) and flags where they disagree. The schema catalogue is on (the server's default).
+  #
+  # Dashboards: http://localhost:7001/ and http://localhost:7011/. gRPC is published on 7002 and 7012, because
+  # macOS's AirPlay receiver owns port 7000.
+  #
+  # The processor controls (pause, resume, reset, dead letters) need the write token that scripts/dev-hub-pki.sh
+  # writes to the git-ignored .secrets/: hub-control.env names the file (SNODRA_SERVER_DASHBOARD_WRITE_TOKEN_FILE),
+  # never the token. Without it the hubs start with the controls disabled (403).
+  # ---------------------------------------------------------------------------
+  hub:
+    image: snodra/snodra-server:0.8.0
+    hostname: snodra-server
+    ports:
+      - "${HUB_GRPC_PORT:-7002}:7000"
+      - "${HUB_HTTP_PORT:-7001}:7001"
+    environment: &hub-environment
+      SNODRA_SERVER_LISTEN: 0.0.0.0:7000
+      SNODRA_SERVER_HTTP_LISTEN: 0.0.0.0:7001
+      SNODRA_SERVER_LOG: info
+      # Metrics to otel-lgtm every 5 s (the SDK's default is 60 s), so Grafana sees traffic within seconds.
+      SNODRA_SERVER_OTLP_ENDPOINT: http://otel-lgtm:4317
+      OTEL_METRIC_EXPORT_INTERVAL: "5000"
+      SNODRA_SERVER_GRAFANA_URL: http://localhost:${GRAFANA_PORT:-3000}
+      SNODRA_SERVER_PEERS: http://localhost:${HUB_HTTP_PORT:-7001},http://localhost:${HUB2_HTTP_PORT:-7011}
+    env_file:
+      - path: ./.secrets/hub-control.env
+        required: false
+    volumes:
+      - ./.secrets/hub-control:/etc/snodra-server/control:ro
+    depends_on:
+      otel-lgtm:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/app/snodra-server", "--health-check"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  hub-2:
+    image: snodra/snodra-server:0.8.0
+    hostname: snodra-server-2
+    ports:
+      - "${HUB2_GRPC_PORT:-7012}:7000"
+      - "${HUB2_HTTP_PORT:-7011}:7001"
+    environment: *hub-environment
+    env_file:
+      - path: ./.secrets/hub-control.env
+        required: false
+    volumes:
+      - ./.secrets/hub-control:/etc/snodra-server/control:ro
+    depends_on:
+      otel-lgtm:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/app/snodra-server", "--health-check"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # The event browser: a hub client that reads snodra.events read-only and answers the hubs' reserved
+  # snodra.events.* queries (search, record, sources, lag, tail), which serve the dashboards' Events page. It
+  # connects to both hubs and starts without Kafka; an events route answers only while a browser is registered.
+  # ---------------------------------------------------------------------------
+  snodra-event-browser:
+    image: snodra/snodra-event-browser:0.3.4
+    environment:
+      SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
+      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_EVENT_BROWSER_SOURCES: snodra.events
+      SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
+    # Stopping ends every open tail (up to 5 s), then lets calls in flight finish (up to 10 s) before the hub
+    # connections close: more than Docker's default 10 s before SIGKILL.
+    stop_grace_period: 30s
+    depends_on:
+      hub:
+        condition: service_healthy
+      hub-2:
+        condition: service_healthy
+      otel-lgtm:
+        condition: service_started
+    restart: unless-stopped

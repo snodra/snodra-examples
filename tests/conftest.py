@@ -1,0 +1,87 @@
+"""Shared fixtures of the sandbox tests. The tests speak HTTP only: to the example services and to the hubs' JSON API.
+
+Environment:
+  EXAMPLE_A_URL ... EXAMPLE_D_URL   the services' base URLs (default http://localhost:8091 ... 8094)
+  EXAMPLES_SERVICES                 the services that run, comma-separated (default all four)
+  HUB_URL, HUB2_URL                 the hubs' HTTP base URLs (default http://localhost:7001 and 7011)
+"""
+
+import os
+import time
+
+import httpx
+import pytest
+
+from hub import Hub
+
+DEFAULT_URLS = {
+    "example-a": "http://localhost:8091",
+    "example-b": "http://localhost:8092",
+    "example-c": "http://localhost:8093",
+    "example-d": "http://localhost:8094",
+}
+
+NEIGHBOUR = {"example-a": "example-b", "example-b": "example-c", "example-c": "example-d", "example-d": "example-a"}
+
+MARKERS = {
+    "parity": "the behaviour every example service has in common",
+    "ring": "calls between neighbours: needs the neighbour running too",
+    "sagas": "the sagas that talk to fake-partner",
+    "schedule": "the built-in schedule",
+    "disruptive": "stops, scales or recreates containers",
+    "clean": "brings the sandbox down (make test-clean)",
+}
+
+
+def _env_name(service: str) -> str:
+    return service.upper().replace("-", "_") + "_URL"
+
+
+def _services() -> dict[str, str]:
+    wanted = [s.strip() for s in os.environ.get("EXAMPLES_SERVICES", ",".join(DEFAULT_URLS)).split(",") if s.strip()]
+    unknown = [s for s in wanted if s not in DEFAULT_URLS]
+    if unknown:
+        raise ValueError(f"EXAMPLES_SERVICES: unknown service(s) {unknown}; known: {list(DEFAULT_URLS)}")
+    return {name: os.environ.get(_env_name(name), DEFAULT_URLS[name]).rstrip("/") for name in wanted}
+
+
+SERVICES = _services()
+
+
+def pytest_configure(config):
+    for name, description in MARKERS.items():
+        config.addinivalue_line("markers", f"{name}: {description}")
+
+
+def eventually(fn, timeout: float = 20.0, interval: float = 0.25):
+    """Calls `fn` until it returns without an AssertionError and returns its result; re-raises the last one after
+    `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return fn()
+        except AssertionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(interval)
+
+
+@pytest.fixture(params=list(SERVICES), ids=list(SERVICES))
+def service(request):
+    name = request.param
+    with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
+        yield name, client
+
+
+@pytest.fixture(scope="session")
+def hub():
+    client = Hub(os.environ.get("HUB_URL", "http://localhost:7001"))
+    yield client
+    client.close()
+
+
+@pytest.fixture(scope="session")
+def hub2():
+    client = Hub(os.environ.get("HUB2_URL", "http://localhost:7011"))
+    yield client
+    client.close()

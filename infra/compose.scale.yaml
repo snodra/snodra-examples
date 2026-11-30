@@ -1,0 +1,12 @@
+# `make scale SERVICE=<name> N=<n>`: several instances of one example service. A fixed host port can be published
+# by one container only, so this overlay lets Docker pick the host ports of the example services. Always used on top
+# of compose.yaml.
+#
+# One entry per example service in compose.yaml, each exactly:
+#
+#   example-a:
+#     ports: !override ["8080"]
+#
+# An entry for a service that compose.yaml does not define is an error ("neither an image nor a build context"),
+# so each service's entry lands together with the service.
+services: {}
