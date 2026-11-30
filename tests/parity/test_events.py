@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from conftest import SERVICES, eventually, unique
+from conftest import DEFAULT_URLS, SERVICES, eventually, unique
+from storykit import STORY_EVENTS, create, settled
 from toys import TOYS, check_event_payload, event_text
 
 pytestmark = pytest.mark.parity
@@ -68,7 +69,7 @@ def test_processors_reported(service, hub, hub2):
         processors = {p["name"]: p for p in h.processors(name)}
         assert {"default", "audit"} <= set(processors), f"{h.base_url}: {name} reports {sorted(processors)}"
         instances = len(h.instances(name))
-        for processor, consumed in (("default", TOY_EVENTS), ("audit", {"examples.AuditNote"})):
+        for processor, consumed in (("default", TOY_EVENTS | set(STORY_EVENTS)), ("audit", {"examples.AuditNote"})):
             p = processors[processor]
             assert p["subscription"] == f"{name}.{processor}", p
             assert p["instancesReporting"] == instances, f"{h.base_url}: {name}.{processor}: " \
@@ -94,3 +95,29 @@ def test_event_browser_finds_toy_events(service, hub, hub2):
 
     for h in (hub, hub2):
         eventually(lambda h=h: found(h))
+
+
+@pytest.mark.ring
+@pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all four services")
+def test_every_service_sees_every_story_event(service):
+    """One order, placed on example-a for a fresh SKU of which it takes 85 (the stock goes low and is restocked), runs
+    to COMPLETED; every service has then seen the nine events of the order and the SKU's low-stock and restock."""
+    _, client = service
+    order, sku = unique("ord"), unique("sku")
+    with httpx.Client(base_url=SERVICES["example-a"], timeout=30.0) as placer:
+        response = create(placer, "example-a", order, sku=sku, quantity=85)
+        assert response.status_code == 202, response.text
+        settled(placer, "example-a", order, {"status": "COMPLETED"}, within=60)
+
+    def seen(event: str, contains: str) -> None:
+        response = client.get("/events/seen", params={"type": event, "contains": contains})
+        assert response.status_code == 200, response.text
+        assert response.json(), f"{event} for {contains} not seen on {client.base_url}"
+
+    of_the_order = ("orders.OrderPlaced", "orders.OrderConfirmed", "orders.OrderCompleted", "stock.StockReserved",
+                    "payments.PaymentAuthorized", "payments.PaymentCaptured", "shipping.ShipmentCreated",
+                    "shipping.ShipmentDispatched", "shipping.ShipmentDelivered")
+    for event in of_the_order:
+        eventually(lambda event=event: seen(event, order))
+    for event in ("stock.StockLow", "stock.StockRestocked"):
+        eventually(lambda event=event: seen(event, sku))

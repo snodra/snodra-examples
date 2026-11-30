@@ -91,3 +91,18 @@ def test_a_text_shouted_again_is_printed_again():
         for job in jobs:
             outcome = _outcome(client, path, job, 5)
             assert (outcome["jobId"], outcome["status"]) == (job, "PRINTED"), outcome
+
+
+@pytest.mark.disruptive
+def test_crashing_partner_is_an_unknown_outcome(saga):
+    """A `crash-` job stops the partner during the submit: the outcome is unknown, so nobody submits again by itself and
+    the saga ends failed. The sandbox restarts the partner, and a `webhook-` job is printed again."""
+    name, client, path = saga
+    job = _start(name, client, unique("crash"))
+    outcome = _outcome(client, path, job, TIMED_OUT_WITHIN)
+    assert outcome["jobId"] == job, outcome
+    assert outcome["status"] == "FAILED", outcome
+    assert outcome["reason"] == "UNKNOWN_OUTCOME", outcome
+
+    job = _start(name, client, unique("webhook"))
+    assert _outcome(client, path, job, 90)["status"] == "PRINTED"
