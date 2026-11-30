@@ -868,7 +868,8 @@ starts with `prefix` (`""`: all of them), in the order they were first touched.
 ### stock.WatchStockLevel
 
 Subscription query owned by `example-b` on `sku`: the initial result is its `StockLevel` (its initial level when never
-touched), and an update `StockLevel` is emitted each time its `level` or its `restockStatus` changes on the instance.
+touched), and an update `StockLevel` is emitted each time its `level` or its `restockStatus` changes on the instance (the first touch of an SKU
+included: a restock of 5 of a never-touched SKU emits `level` 105 after an initial 100).
 
 ```json payload
 {"sku": "mug-blue"}
@@ -1056,7 +1057,7 @@ starts with `prefix` (`""`: all of them), in the order they were recorded.
 
 Subscription query owned by `example-c` on the payment `paymentId`: the initial result is its `Payment` (status
 `UNKNOWN` when the instance does not know it), and an update `Payment` is emitted each time its status changes on the
-instance; a change of a flag alone emits nothing.
+instance (`UNKNOWN` to `PENDING` included); a change of a flag alone emits nothing.
 
 ```json payload
 {"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
@@ -1246,7 +1247,7 @@ Streaming query owned by `example-d`: streams, as items `Shipment`, the shipment
 
 Subscription query owned by `example-d` on the shipment `shipmentId`: the initial result is its `Shipment` (status
 `UNKNOWN` when the instance does not know it), and an update `Shipment` is emitted each time its status changes on the
-instance; a change of a flag alone emits nothing.
+instance (`UNKNOWN` to `CREATED` included); a change of a flag alone emits nothing.
 
 ```json payload
 {"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}

@@ -13,6 +13,8 @@ from storykit import DOMAINS, create, events_of, get, settled
 
 pytestmark = pytest.mark.story
 
+# The shipment saga's 30 s and a margin (the same as the partner sagas' PAST_THE_DEADLINE).
+PAST_THE_DEADLINE = 40
 RUNNING = [name for name in DOMAINS if name in SERVICES]
 
 
@@ -50,6 +52,9 @@ def test_create_and_get(domain):
     ident = unique("dom")
     response = create(client, d.service, ident)
     assert response.status_code == d.created, response.text
+    if d.service == "example-b":
+        reply = response.json()
+        assert (reply["level"], reply["reserved"], reply["restockStatus"]) == (105, 0, "NONE"), reply
     body = get(client, d.service, ident).json()
     assert body[d.id_field] == ident
     if d.service == "example-b":
@@ -169,20 +174,20 @@ def test_a_repeated_command_changes_nothing(domain, hub):
 # (service, what is sent, method, path, JSON body, status, `error`); `{u}` is a value of this run
 ERRORS = [
     ("example-a", "order without fields", "POST", "/orders", {}, 400, "BAD_REQUEST"),
-    ("example-a", "order of quantity 0", "POST", "/orders", {"customer": "a", "sku": "s", "quantity": 0}, 400,
+    ("example-a", "order of quantity 0", "POST", "/orders", {"customer": "a-{u}", "sku": "sku-{u}", "quantity": 0}, 400,
      "BAD_REQUEST"),
-    ("example-a", "order with a string as quantity", "POST", "/orders", {"customer": "a", "sku": "s", "quantity": "1"},
+    ("example-a", "order with a string as quantity", "POST", "/orders", {"customer": "a-{u}", "sku": "sku-{u}", "quantity": "1"},
      400, "BAD_REQUEST"),
     ("example-a", "cancel of an unknown order", "POST", "/orders/{u}/cancel", None, 404, "NOT_FOUND"),
-    ("example-b", "reserve of quantity 0", "POST", "/stock/s/reserve", {"orderId": "o", "quantity": 0}, 400,
+    ("example-b", "reserve of quantity 0", "POST", "/stock/{u}/reserve", {"orderId": "{u}", "quantity": 0}, 400,
      "BAD_REQUEST"),
     ("example-b", "reserve out of stock", "POST", "/stock/out-{u}/reserve", {"orderId": "{u}", "quantity": 1}, 502,
      "HANDLER_ERROR"),
-    ("example-b", "restock with a string as quantity", "POST", "/stock/s/restock", {"quantity": "5"}, 400,
+    ("example-b", "restock with a string as quantity", "POST", "/stock/{u}/restock", {"quantity": "5"}, 400,
      "BAD_REQUEST"),
-    ("example-b", "release without orderId", "POST", "/stock/s/release", {}, 400, "BAD_REQUEST"),
+    ("example-b", "release without orderId", "POST", "/stock/{u}/release", {}, 400, "BAD_REQUEST"),
     ("example-c", "payment without fields", "POST", "/payments", {}, 400, "BAD_REQUEST"),
-    ("example-c", "payment of amount 0", "POST", "/payments", {"orderId": "o", "customer": "a", "amount": 0}, 400,
+    ("example-c", "payment of amount 0", "POST", "/payments", {"orderId": "{u}", "customer": "a-{u}", "amount": 0}, 400,
      "BAD_REQUEST"),
     ("example-c", "capture of an unknown payment", "POST", "/payments/{u}/capture", None, 404, "NOT_FOUND"),
     ("example-c", "refund of an unknown payment", "POST", "/payments/{u}/refund", None, 404, "NOT_FOUND"),
@@ -287,7 +292,7 @@ def test_cancel_shipment(shipments):
     assert get(client, name, ident).json()["reason"] == "REQUESTED"
     delivered = client.post(f"/shipments/{ident}/delivered")
     assert (delivered.status_code, delivered.json()["status"]) == (200, "CANCELLED")
-    # Past the saga's 30 s: a cancelled shipment is never overwritten by the saga's timeout.
-    time.sleep(35)
+    # Past the saga's 30 s and a margin: a cancelled shipment is never overwritten by the saga's timeout.
+    time.sleep(PAST_THE_DEADLINE)
     body = get(client, name, ident).json()
     assert (body["status"], body["reason"]) == ("CANCELLED", "REQUESTED"), body
