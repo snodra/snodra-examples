@@ -24,10 +24,13 @@ import snodra
 from fastapi import APIRouter
 
 from example_d.audit import publish_note
+from example_d.facts import order_facts
 from example_d.http import ApiError, to_api_error
 from example_d.messages import now
 from example_d.ring import RingCaller
 from example_d.shared import Shared, collect_rows, scatter, watch_counter
+from example_d.shipments import SHIPMENT_PREFIX, UNKNOWN, call_create, call_get
+from example_d.story_messages import CreateShipment
 
 log = logging.getLogger("example_d.schedule")
 
@@ -100,6 +103,12 @@ def toy_value(service: str, v: str, r: int) -> str:
     return {0: f"webhook-{v}", 1: f"poll-{v}", 2: f"topic-{v}"}.get(r % 4, v)
 
 
+def story_value(v: str, r: int) -> str:
+    """The story's value in round ``r``, whose value is ``v``: the prefix makes the partner answer by webhook, by
+    polling or on the topic in turn, ``v`` as it is every fourth round."""
+    return {0: f"webhook-{v}", 1: f"poll-{v}", 2: f"topic-{v}"}.get(r % 4, v)
+
+
 class Schedule:
     """The schedule's settings, what it has done, and its rounds."""
 
@@ -156,12 +165,27 @@ class Schedule:
             if not any(u["service"] == service and u["instance"] == self._shared.instance for u in watch["updates"]):
                 raise ApiError(504, "TIMEOUT", f"no update of its own increment within {SUBSCRIBE_TIMEOUT:g} s")
 
+        shipment_id = SHIPMENT_PREFIX + v
+
+        async def create() -> None:
+            cmd = CreateShipment(
+                shipment_id=shipment_id, order_id=v, customer=story_value(v, r), sku="widget", quantity=1
+            )
+            await call_create(self._app, cmd)
+
+        async def get() -> None:
+            if (await call_get(self._app, shipment_id)).status == UNKNOWN:
+                raise ApiError.not_found(f"no shipment {shipment_id}")
+
         calls: list[tuple[str, Callable[[], Awaitable[object]]]] = [
+            ("story.command", create),
+            ("story.query", get),
             ("toy.command", lambda: self._ring.toy_command(toy_value(service, v, r))),
             ("toy.query", lambda: self._ring.toy_query(v)),
             ("ring.command", lambda: self._ring.ring_command(v)),
             ("ring.query", lambda: self._ring.ring_query(v)),
             ("inventory.scatter", lambda: scatter(self._app, "widget", 0)),
+            ("facts.scatter", lambda: order_facts(self._app, v)),
             ("rows.stream", lambda: collect_rows(self._app, 20, 8)),
             ("counter.subscribe", subscribe),
             ("audit.note", lambda: publish_note(self._app, v, f"fail-{v}" if r % 6 == 0 else v)),

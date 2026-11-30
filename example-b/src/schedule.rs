@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::http::{ApiError, AppState};
 use crate::messages::now;
 use crate::settings::SettingsError;
-use crate::{audit, ring, shared};
+use crate::{audit, facts, ring, shared, stock};
 
 /// How long `counter.subscribe` waits for the initial result, and then for the update of its own increment.
 const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -197,6 +197,20 @@ pub fn toy_value(service: &str, v: &str, r: u64) -> String {
     }
 }
 
+/// The story's value in round `r`, whose value is `v`: the prefix makes the partner answer by webhook, by polling or
+/// on the topic in turn, `v` as it is every fourth round.
+pub fn story_value(v: &str, r: u64) -> String {
+    match r % 4 {
+        0 => format!("webhook-{v}"),
+        1 => format!("poll-{v}"),
+        2 => format!("topic-{v}"),
+        _ => v.to_string(),
+    }
+}
+
+/// How much `story.command` reserves of a fresh SKU: the level falls to the low level, so the restock saga runs.
+const STORY_QUANTITY: i64 = 85;
+
 /// A small generator (SplitMix64) seeded with a hash (FNV-1a) of the instance's host name.
 struct Generator(u64);
 
@@ -274,7 +288,13 @@ async fn round(state: &AppState, run: &str, r: u64) -> RoundView {
     let at = now();
     let service = &state.settings.service;
     let v = round_value(service, run, r);
-    let mut steps = Vec::with_capacity(8);
+    let mut steps = Vec::with_capacity(11);
+    let sku = story_value(&v, r);
+    steps.push(step(
+        "story.command",
+        stock::call_reserve(state, sku.clone(), v.clone(), STORY_QUANTITY).await,
+    ));
+    steps.push(step("story.query", stock::call_level(state, sku).await));
     let value = toy_value(service, &v, r);
     steps.push(step(
         "toy.command",
@@ -289,6 +309,10 @@ async fn round(state: &AppState, run: &str, r: u64) -> RoundView {
     steps.push(step(
         "inventory.scatter",
         shared::scatter(state, "widget".to_string(), 0).await,
+    ));
+    steps.push(step(
+        "facts.scatter",
+        facts::call_order_facts(state, v.clone()).await,
     ));
     let rows = shared::RowsRequest {
         count: 20,
@@ -348,7 +372,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::time::Duration;
 
-    use super::{ScheduleSettings, new_run, round_value, toy_value};
+    use super::{ScheduleSettings, new_run, round_value, story_value, toy_value};
 
     #[test]
     fn a_round_value_is_the_service_the_run_and_the_round() {
@@ -378,6 +402,14 @@ mod tests {
         assert_eq!(toy_value("example-b", v, 6), format!("topic-{v}"));
         assert_eq!(toy_value("example-b", v, 7), v);
         assert_eq!(toy_value("example-c", v, 4), v);
+    }
+
+    #[test]
+    fn the_story_value_carries_the_partner_prefix_by_r_mod_4() {
+        assert_eq!(story_value("x", 4), "webhook-x");
+        assert_eq!(story_value("x", 5), "poll-x");
+        assert_eq!(story_value("x", 6), "topic-x");
+        assert_eq!(story_value("x", 7), "x");
     }
 
     fn settings(vars: &[(&str, &str)]) -> Result<ScheduleSettings, String> {

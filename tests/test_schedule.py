@@ -20,15 +20,22 @@ from toys import TOYS
 pytestmark = pytest.mark.schedule
 
 STEPS = [
+    "story.command",
+    "story.query",
     "toy.command",
     "toy.query",
     "ring.command",
     "ring.query",
     "inventory.scatter",
+    "facts.scatter",
     "rows.stream",
     "counter.subscribe",
     "audit.note",
 ]
+
+# Story types whose requests the rounds send across a hub: example-a's fulfilment saga sends the first three to their
+# owners, and every `facts.scatter` is a gather (contracts/http.md, "GET /schedule").
+STORY_TYPES = ["stock.ReserveStock", "payments.AuthorizePayment", "shipping.CreateShipment", "examples.OrderFacts"]
 
 FAST = {"EXAMPLES_SCHEDULE": "on", "EXAMPLES_SCHEDULE_MIN": "2s", "EXAMPLES_SCHEDULE_MAX": "3s"}
 DEFAULTS = dict.fromkeys(FAST)  # unset: compose.yaml's defaults
@@ -75,6 +82,27 @@ def _discard_schedule_letters(keep: dict[str, set[str]]) -> int:
     return found
 
 
+def _grows(hub, hub2, types: list[str]) -> None:
+    """The requests of every one of `types` grow over 6 seconds, summed over both hubs."""
+
+    def counts() -> dict[str, int]:
+        totals = dict.fromkeys(types, 0)
+        for h in (hub, hub2):
+            for entry in h.types():
+                if entry["type"] in totals:
+                    totals[entry["type"]] += entry["traffic"]["count"]
+        return totals
+
+    def grows() -> None:
+        first = counts()
+        time.sleep(6)
+        second = counts()
+        stalled = {t: (first[t], second[t]) for t in types if second[t] <= first[t]}
+        assert not stalled, f"requests (before, after 6 s) that did not grow: {stalled}"
+
+    eventually(grows, timeout=40, interval=0)
+
+
 @pytest.fixture(scope="class")
 def fast_schedule():
     """The four services with a round every 2 to 3 seconds; the schedule's letters there were before, by service."""
@@ -110,24 +138,24 @@ class TestScheduleOn:
         # Each toy command crosses the hub as its owner's predecessor's ring.command. A service spreads its requests
         # over both hubs, and a hub counts over a sliding window (it drops its oldest slot every 30 s), so the counts
         # are summed over both hubs and a pair of reads that a slot's end spoils is read again.
-        commands = [TOYS[name].command for name in SERVICES]
+        _grows(hub, hub2, [TOYS[name].command for name in SERVICES])
 
-        def counts() -> dict[str, int]:
-            totals = dict.fromkeys(commands, 0)
-            for h in (hub, hub2):
-                for entry in h.types():
-                    if entry["type"] in totals:
-                        totals[entry["type"]] += entry["traffic"]["count"]
-            return totals
+    def test_schedule_walks_the_order_outcomes(self, fast_schedule):
+        # example-a's order of round r ends by r % 6: rounds 1 to 3 complete one, run one out of stock and have one
+        # declined.
+        def walked() -> None:
+            response = httpx.get(f"{SERVICES['example-a']}/orders", params={"prefix": "example-a-"}, timeout=30.0)
+            assert response.status_code == 200, response.text
+            orders = response.json()["items"]
+            seen = {(o["status"], o["reason"]) for o in orders}
+            assert {("COMPLETED", ""), ("CANCELLED", "OUT_OF_STOCK"), ("CANCELLED", "PAYMENT_DECLINED")} <= seen, seen
 
-        def grows() -> None:
-            first = counts()
-            time.sleep(6)
-            second = counts()
-            stalled = {t: (first[t], second[t]) for t in commands if second[t] <= first[t]}
-            assert not stalled, f"requests (before, after 6 s) that did not grow: {stalled}"
+        eventually(walked, timeout=90, interval=2)
 
-        eventually(grows, timeout=40, interval=0)
+    def test_schedule_story_traffic_reaches_the_hub(self, fast_schedule, hub, hub2):
+        # As test_schedule_traffic_reaches_the_hub: the story's commands cross the hub from example-a's fulfilment
+        # saga, and every order-facts gather crosses it.
+        _grows(hub, hub2, STORY_TYPES)
 
     def test_schedule_parks_a_dead_letter(self, fast_schedule):
         before = fast_schedule

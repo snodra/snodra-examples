@@ -84,4 +84,12 @@ func TestScheduleRound(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the story value carries the partner prefix by r mod 4", func(t *testing.T) {
+		cases := map[int64]string{4: "webhook-x", 5: "poll-x", 6: "topic-x", 7: "x"}
+		for r, want := range cases {
+			if got := storyValue("x", r); got != want {
+				t.Errorf("round %d: %q, want %q", r, got, want)
+			}
+		}
+	})
 }

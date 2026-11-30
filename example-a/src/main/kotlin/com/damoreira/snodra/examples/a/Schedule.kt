@@ -102,6 +102,7 @@ class Schedule(
     private val toy: ToyCaller,
     private val ring: RingCaller,
     private val shared: SharedCaller,
+    private val orders: OrderCaller,
     private val counters: CounterHandler,
     private val notes: AuditNotes,
 ) {
@@ -161,12 +162,18 @@ class Schedule(
     private suspend fun round(r: Long): RoundView {
         val at = AT.format(Instant.now())
         val v = roundValue(settings.service, run, r)
+        val (customer, sku, quantity) = orderOf(v, r)
         val steps = listOf(
+            step("story.command") { orders.place(v, customer, sku, quantity) },
+            step("story.query") {
+                if (orders.get(v).status == Order.UNKNOWN) throw ApiError.notFound("no order $v")
+            },
             step("toy.command") { toy.command(toyValue(settings.service, v, r)) },
             step("toy.query") { toy.query(v) },
             step("ring.command") { ring.command(v) },
             step("ring.query") { ring.query(v) },
             step("inventory.scatter") { shared.scatter("widget", 0) },
+            step("facts.scatter") { shared.facts(v) },
             step("rows.stream") { shared.rows(count = 20, credit = 8, maxResults = 0, take = 0, failAt = 0) },
             step("counter.subscribe") {
                 val watch = shared.watch(v, updates = 1, timeoutMs = SUBSCRIBE_TIMEOUT_MS) { counters.increment(v) }
@@ -192,6 +199,8 @@ class Schedule(
             StepView(name, false, e.toString())
         } catch (e: MessagingException) {
             StepView(name, false, "${ErrorAdvice.hubCode(e)}: ${e.message}")
+        } catch (e: ApiError) {
+            StepView(name, false, "${e.code}: ${e.message}")
         } catch (e: Exception) {
             StepView(name, false, e.toString())
         }
@@ -216,6 +225,19 @@ class Schedule(
 
         /** The value `v` of round [r] of the run [run]: `<service>-<run>-r<r>`. */
         fun roundValue(service: String, run: String, r: Long): String = "$service-$run-r$r"
+
+        /**
+         * The order of round [r], whose value is [v]: (customer, SKU, quantity), walking the outcomes by `r % 6`: 0 and 1
+         * paid and delivered, 2 out of stock, 3 declined, 4 the slow partner, 5 the silent partner (contracts/http.md,
+         * "GET /schedule").
+         */
+        fun orderOf(v: String, r: Long): Triple<String, String, Int> = when (r % 6) {
+            2L -> Triple(v, "out-$v", 1)
+            3L -> Triple("declined-$v", "sku-$v", 1)
+            4L -> Triple("poll-$v", "sku-$v", 1)
+            5L -> Triple("silent-$v", "sku-$v", 1)
+            else -> Triple(v, "sku-$v", 1)
+        }
 
         /**
          * The toy command's value in round [r], whose value is [v]: on the services with a partner saga (`example-a`,

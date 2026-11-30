@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from example_d.schedule import ScheduleSettings, new_run, round_value, toy_value
+from example_d.schedule import ScheduleSettings, new_run, round_value, story_value, toy_value
 
 
 def test_the_defaults_are_on_30_s_and_60_s() -> None:
@@ -53,3 +53,10 @@ def test_the_toy_value_carries_the_partner_prefix_on_example_a_and_example_b_onl
     assert toy_value("example-b", v, 6) == f"topic-{v}"
     assert toy_value("example-a", v, 7) == v
     assert toy_value("example-d", v, 4) == v
+
+
+def test_the_story_value_carries_the_partner_prefix_by_r_mod_4() -> None:
+    assert story_value("x", 4) == "webhook-x"
+    assert story_value("x", 5) == "poll-x"
+    assert story_value("x", 6) == "topic-x"
+    assert story_value("x", 7) == "x"

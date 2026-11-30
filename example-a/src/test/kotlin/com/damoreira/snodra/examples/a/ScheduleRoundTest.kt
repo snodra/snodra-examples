@@ -29,4 +29,15 @@ class ScheduleRoundTest {
         assertEquals(v, Schedule.toyValue("example-a", v, 7))
         assertEquals(v, Schedule.toyValue("example-c", v, 4))
     }
+
+    @Test
+    fun `the order of a round walks the outcomes by r mod 6`() {
+        assertEquals(Triple("v", "sku-v", 1), Schedule.orderOf("v", 1))
+        assertEquals(Triple("v", "out-v", 1), Schedule.orderOf("v", 2))
+        assertEquals("declined-v", Schedule.orderOf("v", 3).first)
+        assertEquals("poll-v", Schedule.orderOf("v", 4).first)
+        assertEquals("silent-v", Schedule.orderOf("v", 5).first)
+        assertEquals("v", Schedule.orderOf("v", 6).first)
+        assertEquals("sku-v", Schedule.orderOf("v", 5).second)
+    }
 }

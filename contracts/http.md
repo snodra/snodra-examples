@@ -859,33 +859,54 @@ the values of its earlier runs: example-b's banners and their outcomes are keyed
 
 | # | Step | What it does (as the endpoint) |
 |---|---|---|
-| 1 | `toy.command` | `POST /toy/command` with `v`; on `example-a` and `example-b` the value is `webhook-<v>` when `r % 4 == 0`, `poll-<v>` when `r % 4 == 1`, `topic-<v>` when `r % 4 == 2`, `v` otherwise, so the partner sagas run each way |
-| 2 | `toy.query` | `GET /toy/query?value=<v>` |
-| 3 | `ring.command` | `POST /ring/command` with `v` |
-| 4 | `ring.query` | `GET /ring/query?value=<v>` |
-| 5 | `inventory.scatter` | `GET /scatter/inventory?item=widget` |
-| 6 | `rows.stream` | `GET /stream/rows?count=20&credit=8` |
-| 7 | `counter.subscribe` | `GET /subscribe/counter?name=<v>&updates=1&timeoutMs=5000`, with one `POST /counters/<v>/increment` of its own once the subscription is open; ok when the update of that increment (this instance's `service` and `instance`) arrives |
-| 8 | `audit.note` | `POST /audit/notes` with key `v` and text `v`; when `r % 6 == 0` the text is `fail-<v>`, which parks a dead letter on every running service |
+| 1 | `story.command` | the service's own story command, as in the table below |
+| 2 | `story.query` | the service's own story query, as in the table below |
+| 3 | `toy.command` | `POST /toy/command` with `v`; on `example-a` and `example-b` the value is `webhook-<v>` when `r % 4 == 0`, `poll-<v>` when `r % 4 == 1`, `topic-<v>` when `r % 4 == 2`, `v` otherwise, so the partner sagas run each way |
+| 4 | `toy.query` | `GET /toy/query?value=<v>` |
+| 5 | `ring.command` | `POST /ring/command` with `v` |
+| 6 | `ring.query` | `GET /ring/query?value=<v>` |
+| 7 | `inventory.scatter` | `GET /scatter/inventory?item=widget` |
+| 8 | `facts.scatter` | `GET /scatter/order-facts?orderId=<v>` |
+| 9 | `rows.stream` | `GET /stream/rows?count=20&credit=8` |
+| 10 | `counter.subscribe` | `GET /subscribe/counter?name=<v>&updates=1&timeoutMs=5000`, with one `POST /counters/<v>/increment` of its own once the subscription is open; ok when the update of that increment (this instance's `service` and `instance`) arrives |
+| 11 | `audit.note` | `POST /audit/notes` with key `v` and text `v`; when `r % 6 == 0` the text is `fail-<v>`, which parks a dead letter on every running service |
 
-A step is ok when the call succeeds as the endpoint would answer 200 (or 202). Each round logs one line,
+The story steps place each domain's traffic of [The story](#the-story), every id built from `v`. `s` is the story
+value: `webhook-<v>` when `r % 4 == 0`, `poll-<v>` when `r % 4 == 1`, `topic-<v>` when `r % 4 == 2`, `v` otherwise.
+No round makes a `crash-` value, and the only `silent-` one is `example-a`'s customer of `r % 6 == 5`:
+
+| Service | `story.command` | `story.query` |
+|---|---|---|
+| `example-a` | `POST /orders` with `orderId` `v`, `quantity` 1, and by `r % 6`: 0 and 1, customer `v` and SKU `sku-<v>` (paid and delivered); 2, customer `v` and SKU `out-<v>` (out of stock); 3, customer `declined-<v>` (declined); 4, customer `poll-<v>` (the slow partner); 5, customer `silent-<v>` (the silent partner: the order ends on its payment deadline); the SKU `sku-<v>` unless said | `GET /orders/<v>` |
+| `example-b` | `POST /stock/<s>/reserve` `{"orderId": v, "quantity": 85}`: a fresh SKU falls to the low level, so every round starts a restock saga, the supplier answering by the SKU's prefix | `GET /stock/<s>` |
+| `example-c` | `POST /payments` `{"paymentId": "pay-<v>", "orderId": v, "customer": s, "amount": 10}` | `GET /payments/pay-<v>` |
+| `example-d` | `POST /shipments` `{"shipmentId": "ship-<v>", "orderId": v, "customer": s, "sku": "widget", "quantity": 1}` | `GET /shipments/ship-<v>` |
+
+`example-a`'s orders walk the outcomes of [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix); the
+sixth outcome, a failing `audit` handler, is `audit.note`'s `fail-<v>` of `r % 6 == 0`.
+
+A step is ok when the call succeeds as the endpoint would answer 200 (or 202): an order that the story cancels later
+(out of stock, declined, the deadline) is an ok `story.command`. Each round logs one line,
 `schedule round=<r> outcome=<ok|failed> failed=<the failed steps, comma-separated>` (nothing after `failed=` when
 none failed). The service stops its schedule before it stops its hub connections: a round in flight when the service
 stops is dropped, neither recorded nor logged.
 
 `GET /schedule` answers the settings (`min` and `max` as given), the number of rounds run since the service started,
 and the last round, `null` before the first. `at` is when the round started (UTC, milliseconds); `outcome` is `ok`
-when every step was ok, else `failed`; `steps` are the eight steps in the order above, each with `error` `null` when
+when every step was ok, else `failed`; `steps` are the eleven steps in the order above, each with `error` `null` when
 it was ok, else a text for people (not normative).
 
 ```json
 {"enabled": true, "min": "30s", "max": "60s", "rounds": 12,
  "last": {"round": 12, "at": "2026-11-30T10:00:00.000Z", "outcome": "failed",
-          "steps": [{"step": "toy.command", "ok": true, "error": null},
+          "steps": [{"step": "story.command", "ok": true, "error": null},
+                    {"step": "story.query", "ok": true, "error": null},
+                    {"step": "toy.command", "ok": true, "error": null},
                     {"step": "toy.query", "ok": true, "error": null},
                     {"step": "ring.command", "ok": false, "error": "NO_HANDLER: no handler registered for type examples.Shout"},
                     {"step": "ring.query", "ok": false, "error": "NO_HANDLER: no handler registered for type examples.Reverse"},
                     {"step": "inventory.scatter", "ok": true, "error": null},
+                    {"step": "facts.scatter", "ok": true, "error": null},
                     {"step": "rows.stream", "ok": true, "error": null},
                     {"step": "counter.subscribe", "ok": true, "error": null},
                     {"step": "audit.note", "ok": true, "error": null}]}}

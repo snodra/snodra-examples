@@ -32,6 +32,8 @@ const (
 	subscribeTimeout = 5 * time.Second
 	// registrationWait is how long one wait for the hub's confirmation of the registration lasts before the next.
 	registrationWait = 5 * time.Second
+	// storyAmount is the amount story.command asks to authorize: one unit at the story's unit price.
+	storyAmount = 10
 )
 
 // ScheduleSettings are the schedule's settings; MinText and MaxText are the bounds as given, which GET /schedule shows.
@@ -174,6 +176,21 @@ func toyValue(service, v string, r int64) string {
 	}
 }
 
+// storyValue is the story's value in round r, whose value is v: the prefix makes the partner answer by webhook, by
+// polling or on the topic in turn, v as it is every fourth round.
+func storyValue(v string, r int64) string {
+	switch r % 4 {
+	case 0:
+		return "webhook-" + v
+	case 1:
+		return "poll-" + v
+	case 2:
+		return "topic-" + v
+	default:
+		return v
+	}
+}
+
 func (s *server) scheduleRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /schedule", endpoint(func(*http.Request) (int, any, error) {
 		return http.StatusOK, s.schedule.snapshot(), nil
@@ -243,11 +260,25 @@ func (s *server) round(ctx context.Context, run string, r int64) RoundView {
 	v := roundValue(service, run, r)
 	var steps []StepView
 	step := func(name string, call func() error) { steps = append(steps, stepView(name, call())) }
+	paymentID := paymentIDPrefix + v
+	step("story.command", func() error {
+		cmd := AuthorizePayment{PaymentID: paymentID, OrderID: v, Customer: storyValue(v, r), Amount: storyAmount}
+		_, err := s.callAuthorize(ctx, cmd)
+		return err
+	})
+	step("story.query", func() error {
+		payment, err := s.callGetPayment(ctx, paymentID)
+		if err == nil && payment.Status == statusUnknown {
+			err = notFound("no payment %s", paymentID)
+		}
+		return err
+	})
 	step("toy.command", func() error { _, err := s.callToyCommand(ctx, toyValue(service, v, r)); return err })
 	step("toy.query", func() error { _, err := s.callToyQuery(ctx, v); return err })
 	step("ring.command", func() error { _, err := s.callRingCommand(ctx, v); return err })
 	step("ring.query", func() error { _, err := s.callRingQuery(ctx, v); return err })
 	step("inventory.scatter", func() error { _, err := s.scatter(ctx, "widget", 0); return err })
+	step("facts.scatter", func() error { _, err := s.orderFacts(ctx, v); return err })
 	step("rows.stream", func() error {
 		_, err := s.collectRows(ctx, RowsRequest{Count: 20, Credit: 8})
 		return err
