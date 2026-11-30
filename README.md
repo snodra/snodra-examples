@@ -1,44 +1,630 @@
-# Snodra examples
+<p align="center">
+  <img alt="Snodra mascot" src="docs/assets/brand/svg/snodra.svg" width="160">
+</p>
 
-Example services for the [Snodra](https://snodra.damoreira.com/) messaging suite, one per official library, running
-together in a local sandbox: two hubs (`snodra/snodra-server` 0.8.0), the event browser
-(`snodra/snodra-event-browser` 0.3.4), Kafka, MongoDB, PostgreSQL and Grafana with the Snodra dashboards.
+<h1 align="center">Snodra Examples</h1>
 
-> Work in progress: the sandbox's infrastructure and test harness are in place; the example services follow.
+<p align="center">
+  Four example services, one on each official Snodra library, running together in a local sandbox with two hubs, Kafka and a fake partner.
+</p>
 
-## Requirements
+<p align="center">
+  <a href="https://snodra.damoreira.com/docs/"><img alt="docs" src="https://img.shields.io/badge/docs-snodra.damoreira.com-0B5FFF"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+</p>
 
-Docker with Compose v2, `make`, and [uv](https://docs.astral.sh/uv/) for the tests.
+---
 
-## Commands
+## What it is
 
-| Command | What it does |
+Snodra is a messaging suite for services: a stateless gRPC hub, Snodra Server, routes each command and query to a
+live instance of the service that handles it, while events go through Kafka and each service keeps its state in its
+own database. The official libraries for Kotlin, Rust, Go and Python speak the same protocol, so services written with
+any of them work together in front of the hub and on the event store.
+
+This repository shows that in practice. It holds four example services, `example-a` (Kotlin), `example-b` (Rust),
+`example-c` (Go) and `example-d` (Python), each on the released Snodra library of its language, together with a fake
+external partner, the message and HTTP contracts they all follow, a Docker Compose sandbox and an end-to-end test
+suite. Every service serves the same HTTP API and the same kinds of messages: a small "toy" of its own (a command, a
+query and an event), calls to its neighbour in a ring, four queries shared by all four services, an audit processor
+with dead letters, and, for `example-a` and `example-b`, a saga that talks to the partner.
+
+When you run it, nobody has to drive it. Every service sends its own traffic on a schedule, so after a minute the hubs'
+dashboards show the topology and the traffic between the four services, the types and their owners, the schema
+catalogue, the event processors, the events on Kafka and, after a few minutes, dead letters. Grafana shows the metrics
+of the hubs and of the services.
+
+## Contents
+
+- [How to run it](#how-to-run-it)
+- [What to open](#what-to-open)
+- [The built-in schedule](#the-built-in-schedule)
+- [The commands](#the-commands)
+- [How the services talk to each other](#how-the-services-talk-to-each-other)
+- [The services](#the-services)
+- [The infrastructure](#the-infrastructure)
+- [The parameters](#the-parameters)
+- [The tests](#the-tests)
+- [The contracts](#the-contracts)
+- [Repository layout](#repository-layout)
+
+## How to run it
+
+You need:
+
+- Docker with Compose v2;
+- `make`;
+- `openssl` and `curl` (the Makefile and `infra/scripts/dev-hub-pki.sh` use them);
+- [uv](https://docs.astral.sh/uv/), for the tests only.
+
+The services are built inside Docker, so no JDK, Rust, Go or Python toolchain is needed on the host. From the
+repository root:
+
+```sh
+make up
+```
+
+`make up` generates the sandbox's dev-only secrets (the hubs' write token, in the git-ignored `infra/.secrets/`),
+builds the five images, starts the sandbox, waits until every container is healthy and prints the addresses. The first
+run takes several minutes, because it downloads the images and builds the services.
+
+The host ports are 7001, 7002, 7011, 7012, 3000 and 8091 to 8095. Each one is a variable that you can set when it is
+taken, for make and compose alike, for example `make up GRAFANA_PORT=13000 EXAMPLE_A_PORT=18091` (the full list is in
+[The parameters](#the-parameters)). If another sandbox already holds these ports, stop it first, or move this one with
+the variables: Docker cannot publish a host port that is already in use.
+
+When you are done:
+
+```sh
+make down
+```
+
+`make down` removes the sandbox's containers, volumes and networks, and nothing else.
+
+## What to open
+
+The pinned versions of what you will see:
+
+| Component | Version |
 |---|---|
-| `make up` | generates the dev-only secrets (`infra/.secrets/`, git-ignored), starts the sandbox and prints the addresses |
-| `make quiet` | the same, with the examples' built-in schedule off |
-| `make scale SERVICE=<name> N=<n>` | runs `n` instances of one example service (Docker picks the example services' host ports: `make ps`) |
-| `make down` | removes the sandbox's containers, volumes and networks, and nothing else |
-| `make test` | runs the tests under `quiet`, then restores the schedule if it was on |
-| `make test-all` | the same, the disruptive tests included |
-| `make test-clean` | checks that `make down` leaves nothing behind (brings the sandbox down) |
-| `make logs [SERVICE=<name>]`, `make ps` | the sandbox's logs and containers |
+| Snodra Server (two hubs) | `snodra/snodra-server:0.8.0` |
+| Snodra event browser | `snodra/snodra-event-browser:0.3.4` |
+| Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.10.1 |
+| Rust library (`example-b`) | `snodra-messaging` 0.12.0 |
+| Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.12.1 |
+| Python library (`example-d`) | `snodra-messaging` 0.12.3 |
+| Kafka | `apache/kafka:4.4.0` |
+| MongoDB | `mongo:8.3.17` |
+| PostgreSQL | `postgres:18` |
+| Grafana (otel-lgtm) | `grafana/otel-lgtm:0.38.1` |
 
-Addresses: the hubs' dashboards on <http://localhost:7001/> and <http://localhost:7011/> (gRPC on 7002 and 7012),
-Grafana on <http://localhost:3000/>. Every host port is an environment variable with that default (`HUB_HTTP_PORT`,
-`HUB_GRPC_PORT`, `HUB2_HTTP_PORT`, `HUB2_GRPC_PORT`, `GRAFANA_PORT`), for example
-`make up GRAFANA_PORT=13000`.
+The hub's dashboard is at <http://localhost:7001/>. Its pages, and what the schedule makes appear on them:
+
+| Page | Address | What you see |
+|---|---|---|
+| Overview | <http://localhost:7001/#/overview> | The traffic graph and the requests by sender and type: the ring between the four services and the shared queries, from the first round of each service, 30 seconds to 1 minute after `make up` returns. |
+| Services | <http://localhost:7001/#/services> | The four example services and the event browser, one live instance each, as soon as `make up` returns. |
+| Types | <http://localhost:7001/#/types> | Every command and query type with its owners at once; the senders and the request counts appear with the first rounds. |
+| Catalogue | <http://localhost:7001/#/catalog> | The contracts (schemas) each service declares for the types it handles and the events it consumes, as soon as `make up` returns. |
+| Processors | <http://localhost:7001/#/processors> | The `default` and `audit` event processors of each service, with their consumer groups, state, lag and counts, which move with every round. |
+| Dead letters | <http://localhost:7001/#/dead-letters> | The audit notes that fail on purpose. Every sixth round of a service publishes one, and every service parks it. After each service's sixth round, 3 to 6 minutes after `make up`, every `audit` processor holds four letters, one per publishing service, and the count grows by four every 3 to 6 minutes after that. |
+| Events | <http://localhost:7001/#/events> | The records of the `snodra.events` topic: the toy events, the audit notes and the sagas' events, from the first round. |
+
+The second hub's dashboard, <http://localhost:7011/>, has the same pages. The two hubs never talk to each other; each
+dashboard also reads the other one from your browser and flags where they disagree.
+
+The processor controls of the dashboard (pause, resume, reset, retry or discard a dead letter) need the hubs' write
+token. `make up` writes a dev-only token to `infra/.secrets/hub-control/dashboard-write.token`; paste it into the
+write-token card of the Processors or Dead letters page.
+
+Grafana is at <http://localhost:3000/>, with anonymous access. The folder **Snodra** holds three dashboards: **Snodra /
+Overview**, **Snodra / Server** and **Snodra / Messaging**. The hubs and the services export their metrics every
+5 seconds, so the panels fill within seconds of the first round. The event-processing panels have series for
+`example-a` and `example-b` only (see [The tests](#the-tests)).
 
 ## The built-in schedule
 
-After `make up` there is nothing to drive: every example service sends its own traffic, a round every 30 s to 1 min
-(the toy, the ring to its neighbour, the shared queries, a counter subscription and an audit note, whose every sixth
-one fails on purpose and parks a dead letter on every service), so the hubs' dashboards fill with the topology, the
-traffic, the catalogue, the connected instances, the events and the dead letters. `make scale SERVICE=example-c N=2`
-adds a second instance, which runs its own schedule. The rounds are described in
-[contracts/http.md, GET /schedule](contracts/http.md#get-schedule), which also answers the last one;
-`EXAMPLES_SCHEDULE_MIN` and `EXAMPLES_SCHEDULE_MAX` change the pace, for example
-`make up EXAMPLES_SCHEDULE_MIN=5s EXAMPLES_SCHEDULE_MAX=10s`. `make quiet` turns the schedule off; the tests run under
-it and turn it back on afterwards when it was on.
+After `make up` every example service sends its own traffic. Once a hub has confirmed its registration, each instance
+runs **rounds**, one after the other, each after a random wait between `EXAMPLES_SCHEDULE_MIN` (30 seconds) and
+`EXAMPLES_SCHEDULE_MAX` (1 minute). The values of round `r` are `<service>-<run>-r<r>`, for example
+`example-b-3fa9c1-r7`, where `<run>` is six hexadecimal characters drawn when the process starts. A round runs eight
+steps, in this order, through the same code as the HTTP endpoints named in parentheses:
+
+| # | Step | What it does |
+|---|---|---|
+| 1 | `toy.command` | The service's own toy command (`POST /toy/command`). On `example-a` and `example-b`, rounds 1, 2, 3 and 4 give the value the prefix `poll-`, `topic-`, none and `webhook-`, and so on, so the partner sagas run each way. |
+| 2 | `toy.query` | The service's own toy query (`GET /toy/query`). |
+| 3 | `ring.command` | The neighbour's toy command, through a hub (`POST /ring/command`). |
+| 4 | `ring.query` | The neighbour's toy query, through a hub (`GET /ring/query`). |
+| 5 | `inventory.scatter` | `examples.Inventory` as a scatter-gather to every instance of every service (`GET /scatter/inventory`). |
+| 6 | `rows.stream` | `examples.Rows`, 20 rows streamed by one instance of any service (`GET /stream/rows`). |
+| 7 | `counter.subscribe` | A subscription to `examples.WatchCounter`, with one increment of its own (`GET /subscribe/counter`). |
+| 8 | `audit.note` | An `examples.AuditNote` (`POST /audit/notes`). Every sixth round its text starts with `fail-`, and every running service parks it as a dead letter. |
+
+A failed step does not stop the round. Each round logs one line, `schedule round=<r> outcome=<ok|failed> failed=<steps>`,
+and `GET /schedule` on each service answers its settings, the number of rounds run and the last round, step by step.
+For example, with the default ports, `curl -s localhost:8092/schedule`.
+
+Three variables set the schedule, the same for every service:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EXAMPLES_SCHEDULE` | `on` | `on` or `off` |
+| `EXAMPLES_SCHEDULE_MIN` | `30s` | the shortest wait before a round |
+| `EXAMPLES_SCHEDULE_MAX` | `60s` | the longest wait before a round |
+
+A duration is a whole number followed by `ms`, `s` or `m`. A wrong value, or a minimum above the maximum, stops the
+service at startup with one line naming the variable. To change the pace, pass them to make, for example
+`make up EXAMPLES_SCHEDULE_MIN=5s EXAMPLES_SCHEDULE_MAX=10s`. `make quiet` starts the sandbox with the schedule off.
+
+The full description is in [contracts/http.md, GET /schedule](contracts/http.md#get-schedule).
+
+## The commands
+
+| Command | What it does |
+|---|---|
+| `make up` | Generates the dev-only secrets, builds the images, starts the sandbox with the schedule on, waits until it is healthy and prints the addresses. |
+| `make quiet` | The same, with the schedule off: the services send nothing on their own. |
+| `make scale SERVICE=<name> N=<n>` | Runs `n` instances of one example service, for example `make scale SERVICE=example-c N=2`. Each instance runs its own schedule. A fixed host port can belong to one container only, so under `make scale` Docker picks the host ports of all four example services: `make ps` shows them. `make up` or `make quiet` afterwards brings back one instance of each on the usual ports. |
+| `make down` | Removes the sandbox's containers, volumes and networks, and nothing else. |
+| `make test` | Runs the tests under `make quiet`, then runs `make up` again if the schedule was on. |
+| `make test-all` | The same, with the disruptive tests too (they scale and recreate containers). |
+| `make test-clean` | Checks that `make down` leaves nothing behind. It brings the sandbox down. |
+| `make logs [SERVICE=<name>]` | Follows the logs of the sandbox, or of one of its services. |
+| `make ps` | Lists the sandbox's containers. |
+| `make help` | Lists these commands. |
+
+The Makefile always names the compose project `snodra-examples`, so the containers are `snodra-examples-<service>-<n>`
+and nothing outside the project is touched.
+
+## How the services talk to each other
+
+Each service owns one toy and sends its neighbour's toy through a hub, in a ring: `example-a` → `example-b` →
+`example-c` → `example-d` → `example-a`. All four serve the four shared queries. Every service is connected to both
+hubs, and every request between services goes through one of them. Every service publishes its events to the Kafka
+topic `snodra.events` and consumes the events of all four. `example-a` and `example-b` each run a saga that has
+`fake-partner` print something; the partner answers on the service's webhook, on the service's reply topic, or when
+it is polled.
+
+```mermaid
+flowchart LR
+    A["example-a<br/>Kotlin"]
+    B["example-b<br/>Rust"]
+    C["example-c<br/>Go"]
+    D["example-d<br/>Python"]
+    H1["hub<br/>Snodra Server"]
+    H2["hub-2<br/>Snodra Server"]
+    SQ["Shared queries, served by all four:<br/>examples.Inventory<br/>examples.Rows<br/>examples.WatchCounter<br/>examples.OpenSubscriptions"]
+    K[("Kafka<br/>snodra.events")]
+    ALL["Every service consumes:<br/>the five toy events in its default processor<br/>examples.AuditNote in its audit processor<br/>example-a and example-b: their saga events in default"]
+    P["fake-partner<br/>a fake printer"]
+    PT[("Kafka<br/>partner.example-a.events<br/>partner.example-b.events")]
+
+    A -->|"examples.Shout<br/>examples.Reverse"| B
+    B -->|"examples.RollDice<br/>examples.CountRolls"| C
+    C -->|"examples.FlipCoin<br/>examples.CountFlips"| D
+    D -->|"examples.SendGreeting<br/>examples.CountGreetings"| A
+
+    A -.- H1
+    B -.- H1
+    C -.- H1
+    D -.- H1
+    A -.- H2
+    B -.- H2
+    C -.- H2
+    D -.- H2
+    H1 -.- SQ
+    H2 -.- SQ
+
+    A -->|"examples.GreetingDelivered<br/>examples.PostcardPrinted<br/>examples.PostcardFailed<br/>examples.AuditNote"| K
+    B -->|"examples.TextShouted<br/>examples.TextReversed<br/>examples.BannerPrinted<br/>examples.BannerFailed<br/>examples.AuditNote"| K
+    C -->|"examples.DiceRolled<br/>examples.AuditNote"| K
+    D -->|"examples.CoinFlipped<br/>examples.AuditNote"| K
+    K --> ALL
+
+    A -->|"examples.PrintPostcard: POST /jobs<br/>examples.PollPrintJob: GET /jobs"| P
+    B -->|"examples.PrintBanner: POST /jobs<br/>examples.PollBannerJob: GET /jobs"| P
+    P -->|"POST /printer/webhook"| A
+    P -->|"POST /printer/webhook"| B
+    P --> PT
+    PT --> A
+    PT --> B
+```
+
+The solid arrows between the services are the ring: the sender sends the owner's toy command and query by wire name,
+through one of the hubs (the dotted lines). The shared queries reach one instance of any service (a point query or a
+stream) or every instance of every service (a scatter-gather, a subscription). The `…Printed` events of the sagas reach
+Kafka when they come from a poll; a notification on the webhook or on the reply topic is handed by the library to the
+service's own handlers.
+
+One round of the schedule on `example-a`, round 4 (so the toy value has the prefix `webhook-`):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as example-a
+    participant H as hub or hub-2
+    participant B as example-b
+    participant ALL as all four services
+    participant K as Kafka
+    participant P as fake-partner
+
+    Note over A: round 4, v is example-a-3fa9c1-r4
+    A->>A: examples.SendGreeting webhook-example-a-3fa9c1-r4, answered in-process
+    A->>K: examples.GreetingDelivered
+    K->>ALL: to every default processor
+    A->>A: examples.CountGreetings, answered in-process
+    A->>H: examples.Shout example-a-3fa9c1-r4
+    H->>B: examples.Shout
+    B-->>A: Shouted, through the hub
+    B->>K: examples.TextShouted, and the banner saga of example-b starts
+    A->>H: examples.Reverse
+    H->>B: examples.Reverse
+    B-->>A: Reversed, through the hub
+    A->>H: examples.Inventory as a scatter-gather
+    H->>ALL: to every instance
+    ALL-->>A: one InventoryLevel from each, through the hub
+    A->>H: examples.Rows, count 20
+    H->>ALL: to one instance of any service
+    ALL-->>A: rows 1 to 20, through the hub
+    A->>H: examples.WatchCounter, then an increment of its own counter
+    H-->>A: the initial Counter, then the update of that increment
+    A->>K: examples.AuditNote, key v
+    K->>ALL: to every audit processor
+    Note over A,P: meanwhile, the postcard saga started by the greeting
+    A->>P: POST /jobs, from the handler of examples.PrintPostcard
+    P-->>A: 200 ACCEPTED
+    P->>A: one second later, POST /printer/webhook, signed
+    Note over A: examples.PostcardPrinted ends the saga
+```
+
+## The services
+
+| Service | Language | Library | Event store | Message store | Owns | Host port |
+|---|---|---|---|---|---|---|
+| [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.10.1 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga | 8091 |
+| [`example-b`](example-b/README.md) | Rust, axum | `snodra-messaging` 0.12.0 | Kafka | PostgreSQL, database `example_b` | the shout toy, the banner saga | 8092 |
+| [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.12.1 | Kafka | PostgreSQL, database `example_c` | the dice toy | 8093 |
+| [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.12.3 | Kafka | MongoDB, database `example-d` | the coin toy | 8094 |
+| `fake-partner` | Kotlin, Spring Boot | none: not a Snodra service | none | none | the fake printer | 8095 |
+
+Every example service:
+
+- serves the HTTP API of [contracts/http.md](contracts/http.md) on port 8080 in its container;
+- is connected to both hubs (`SNODRA_SERVER_ADDRESS=static://hub:7000,hub-2:7000`);
+- handles its own toy command and query and publishes its toy's event;
+- sends its neighbour's toy command and query by wire name, and its own toy to itself, answered in-process by its own
+  handler without the hub;
+- handles the four shared queries, `examples.Inventory`, `examples.Rows`, `examples.WatchCounter` and
+  `examples.OpenSubscriptions`, and sends them as a point query, a scatter-gather, a stream or a subscription;
+- publishes `examples.AuditNote` from `POST /audit/notes`;
+- consumes the five toy events of all four services in its `default` processor (Kafka consumer group
+  `<service>.default`) and every service's `examples.AuditNote` in its `audit` processor (consumer group
+  `<service>.audit`), which has a second handler that a replay does not run and a reset handler;
+- exports its metrics to Grafana over OTLP every 5 seconds;
+- runs the built-in schedule.
+
+Its state is in memory (counts, counters, the events seen, the audit lists), except what its library keeps in its
+message store: the outbox, the processed events, the dead letters and, where there is one, the saga.
+
+In the tables below, **handles** means the service serves the command or query, **sends** that it sends it (and to
+whom), **publishes** that it publishes the event, and **consumes** that one of its processors handles the event.
+
+### example-a
+
+The Kotlin service: a Spring Boot application on `com.damoreira.snodra:snodra-messaging` 0.10.1 from Maven Central,
+with the Kafka event store (`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). Host
+port 8091 (`EXAMPLE_A_PORT`). Its neighbour is `example-b`. Details: [example-a/README.md](example-a/README.md).
+
+| Type | Kind | What example-a does with it |
+|---|---|---|
+| `examples.SendGreeting` | command | **handles** it: counts one greeting for `name`, publishes `examples.GreetingDelivered`, replies `{id, name}`. **Sends** it to itself (`/toy/command`). `example-d` sends it through the ring. |
+| `examples.CountGreetings` | query | **handles** it: the count of greetings for `name` on this instance. **Sends** it to itself (`/toy/query`). `example-d` sends it through the ring. |
+| `examples.Shout` | command | **sends** it to `example-b` (`/ring/command`). |
+| `examples.Reverse` | query | **sends** it to `example-b` (`/ring/query`). |
+| `examples.Inventory` | shared query | **handles** it (a count of 7); **sends** it to any instance (`/inventory`) and to every instance (`/scatter/inventory`). |
+| `examples.Rows` | shared streaming query | **handles** it; **sends** it to one instance of any service (`/stream/rows`). |
+| `examples.WatchCounter` | shared subscription query | **handles** it; **sends** it as a subscription (`/subscribe/counter`). |
+| `examples.OpenSubscriptions` | shared query | **handles** it; **sends** it to every instance (`/subscribe/open`). |
+| `examples.PrintPostcard` | command | **handles** it: submits the postcard to `fake-partner` (`POST /jobs`, with an idempotency key). **Sends** it from its postcard saga. |
+| `examples.PollPrintJob` | command | **handles** it: asks `fake-partner` about the job (`GET /jobs/{jobId}`) and publishes `examples.PostcardPrinted` when it is done. **Sends** it from its postcard saga. |
+| `examples.GreetingDelivered` | event | **publishes** it (keyed by `name`); **consumes** it in `default`; it starts the postcard saga. |
+| `examples.TextShouted`, `examples.TextReversed`, `examples.DiceRolled`, `examples.CoinFlipped` | event | **consumes** them in `default`. |
+| `examples.AuditNote` | event | **publishes** it (`POST /audit/notes`); **consumes** every service's notes in `audit`. |
+| `examples.PostcardPrinted` | event | **publishes** it from the poll handler; a notification on the webhook or the reply topic becomes it through the external source `partner`. **Consumes** it in `default` (the outcome for `GET /postcards/{jobId}`); it ends the saga. |
+| `examples.PostcardFailed` | event | **publishes** it from the saga (keyed by `name`); **consumes** it in `default`. |
+
+- **Processors:** `default`: the five toy events, `examples.PostcardPrinted`, `examples.PostcardFailed` and the
+  library's `SagaCommandFailed` event. `audit`: `examples.AuditNote`.
+- **Saga `examples.Postcard`:** starts on every `examples.GreetingDelivered` (the job id is the greeting's `id`), sends
+  `examples.PrintPostcard`, sends `examples.PollPrintJob` every 2 seconds for a name starting with `poll-`, and gives
+  the partner 30 seconds. `examples.PostcardPrinted` ends it; otherwise it publishes `examples.PostcardFailed` with the
+  reason `TIMEOUT`, or the reason of a command that failed for good, such as `UNKNOWN_OUTCOME`.
+- **External source `partner`:** the reply topic `partner.example-a.events` and the webhook `POST /printer/webhook`,
+  de-duplicated by `deliveryId`.
+- **Its own endpoints:** `POST /printer/webhook` and `GET /postcards/{jobId}`.
+
+### example-b
+
+The Rust service: a binary on the crate `snodra-messaging` 0.12.0 from crates.io, with the Kafka event store
+(`snodra-messaging-kafka`), the SQL message store on PostgreSQL (`snodra-messaging-sqlx`, feature `postgres`) and an
+HTTP API on axum. Host port 8092 (`EXAMPLE_B_PORT`). Its neighbour is `example-c`. Details:
+[example-b/README.md](example-b/README.md).
+
+| Type | Kind | What example-b does with it |
+|---|---|---|
+| `examples.Shout` | command | **handles** it: replies the text in upper case and publishes `examples.TextShouted`. **Sends** it to itself (`/toy/command`). `example-a` sends it through the ring. |
+| `examples.Reverse` | query | **handles** it: replies the text reversed and publishes `examples.TextReversed`. **Sends** it to itself (`/toy/query`). `example-a` sends it through the ring. |
+| `examples.RollDice` | command | **sends** it to `example-c` (`/ring/command`). |
+| `examples.CountRolls` | query | **sends** it to `example-c` (`/ring/query`). |
+| `examples.Inventory` | shared query | **handles** it (a count of 3); **sends** it to any instance and to every instance. |
+| `examples.Rows` | shared streaming query | **handles** it; **sends** it to one instance of any service. |
+| `examples.WatchCounter` | shared subscription query | **handles** it; **sends** it as a subscription. |
+| `examples.OpenSubscriptions` | shared query | **handles** it; **sends** it to every instance. |
+| `examples.PrintBanner` | command | **handles** it with an idempotent handler whose calls the message store records: submits the banner to `fake-partner` (`POST /jobs`). **Sends** it from its banner saga. |
+| `examples.PollBannerJob` | command | **handles** it: asks `fake-partner` about the job and publishes `examples.BannerPrinted` when it is done. **Sends** it from its banner saga. |
+| `examples.TextShouted` | event | **publishes** it (keyed by the original text); **consumes** it in `default`; it starts the banner saga. |
+| `examples.TextReversed` | event | **publishes** it (keyed by the original text); **consumes** it in `default`. |
+| `examples.GreetingDelivered`, `examples.DiceRolled`, `examples.CoinFlipped` | event | **consumes** them in `default`. |
+| `examples.AuditNote` | event | **publishes** it; **consumes** every service's notes in `audit`. |
+| `examples.BannerPrinted` | event | **publishes** it from the poll handler; a notification on the webhook or the reply topic becomes it through the external source `partner`. **Consumes** it in `default` (the outcome for `GET /banners/{jobId}`); it ends the saga. |
+| `examples.BannerFailed` | event | **publishes** it from the saga; **consumes** it in `default`. |
+
+- **Processors:** `default`: the five toy events, `examples.BannerPrinted`, `examples.BannerFailed` and the library's
+  `SagaCommandFailed` event. `audit`: `examples.AuditNote`.
+- **Saga `examples.Banner`:** starts on every `examples.TextShouted`. The job id is `banner-` followed by the shouted
+  text in lower case, so the partner reads its prefix; a text shouted again while its banner is in flight starts
+  nothing new. It sends `examples.PrintBanner`, sends `examples.PollBannerJob` every 2 seconds for a `poll-` text, and
+  gives the partner 30 seconds. `examples.BannerPrinted` ends it; otherwise it publishes `examples.BannerFailed` with
+  the reason `TIMEOUT` or the reason of a command that failed for good.
+- **External source `partner`:** the reply topic `partner.example-b.events` and the webhook `POST /printer/webhook`,
+  de-duplicated by `deliveryId`.
+- **Its own endpoints:** `POST /printer/webhook` and `GET /banners/{jobId}`.
+
+### example-c
+
+The Go service: a binary on the module `github.com/snodra/snodra-messaging-go` v0.12.1, with the Kafka event store
+(`.../kafka`), the SQL message store on PostgreSQL (`.../sql`), the OpenTelemetry instrumentation
+(`.../observability`) and an HTTP API on the standard library's `net/http`. Host port 8093 (`EXAMPLE_C_PORT`). Its
+neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
+
+| Type | Kind | What example-c does with it |
+|---|---|---|
+| `examples.RollDice` | command | **handles** it: replies `value = len(player) % 6 + 1`, counts one roll for `player`, publishes `examples.DiceRolled`. **Sends** it to itself (`/toy/command`). `example-b` sends it through the ring. |
+| `examples.CountRolls` | query | **handles** it: the count of rolls for `player` on this instance. **Sends** it to itself (`/toy/query`). `example-b` sends it through the ring. |
+| `examples.FlipCoin` | command | **sends** it to `example-d` (`/ring/command`). |
+| `examples.CountFlips` | query | **sends** it to `example-d` (`/ring/query`). |
+| `examples.Inventory` | shared query | **handles** it (a count of 5); **sends** it to any instance and to every instance. |
+| `examples.Rows` | shared streaming query | **handles** it; **sends** it to one instance of any service. |
+| `examples.WatchCounter` | shared subscription query | **handles** it; **sends** it as a subscription. |
+| `examples.OpenSubscriptions` | shared query | **handles** it; **sends** it to every instance. |
+| `examples.DiceRolled` | event | **publishes** it (keyed by `player`); **consumes** it in `default`. |
+| `examples.GreetingDelivered`, `examples.TextShouted`, `examples.TextReversed`, `examples.CoinFlipped` | event | **consumes** them in `default`. |
+| `examples.AuditNote` | event | **publishes** it; **consumes** every service's notes in `audit`. |
+
+- **Processors:** `default`: the five toy events. `audit`: `examples.AuditNote`.
+- **Sagas:** none.
+- **Dead letters:** the Go library parks them in the message store and works them through the hub's processor
+  control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
+  (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
+
+### example-d
+
+The Python service: a process on the PyPI distribution `snodra-messaging` 0.12.3 (the package `snodra`), with the
+Kafka event store (`snodra-messaging-kafka`), the MongoDB message store (`snodra-messaging-mongo`), the OpenTelemetry
+instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI and uvicorn, on Python 3.13. Host port
+8094 (`EXAMPLE_D_PORT`). Its neighbour is `example-a`, which closes the ring. Details:
+[example-d/README.md](example-d/README.md).
+
+| Type | Kind | What example-d does with it |
+|---|---|---|
+| `examples.FlipCoin` | command | **handles** it: replies `heads` when `len(caller)` is even, else `tails`, counts one flip for `caller`, publishes `examples.CoinFlipped`. **Sends** it to itself (`/toy/command`). `example-c` sends it through the ring. |
+| `examples.CountFlips` | query | **handles** it: the count of flips for `caller` on this instance. **Sends** it to itself (`/toy/query`). `example-c` sends it through the ring. |
+| `examples.SendGreeting` | command | **sends** it to `example-a` (`/ring/command`). |
+| `examples.CountGreetings` | query | **sends** it to `example-a` (`/ring/query`). |
+| `examples.Inventory` | shared query | **handles** it (a count of 9); **sends** it to any instance and to every instance. |
+| `examples.Rows` | shared streaming query | **handles** it; **sends** it to one instance of any service. |
+| `examples.WatchCounter` | shared subscription query | **handles** it; **sends** it as a subscription. |
+| `examples.OpenSubscriptions` | shared query | **handles** it; **sends** it to every instance. |
+| `examples.CoinFlipped` | event | **publishes** it (keyed by `caller`); **consumes** it in `default`. |
+| `examples.GreetingDelivered`, `examples.TextShouted`, `examples.TextReversed`, `examples.DiceRolled` | event | **consumes** them in `default`. |
+| `examples.AuditNote` | event | **publishes** it; **consumes** every service's notes in `audit`. |
+
+- **Processors:** `default`: the five toy events. `audit`: `examples.AuditNote`.
+- **Sagas:** none.
+- **Dead letters:** the Python library parks them in the message store and works them through the hub's processor
+  control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
+  (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
+
+### fake-partner
+
+The sandbox's external partner, a fake printer: a Spring Boot application in Kotlin with no Snodra library. It never
+talks to a hub. `example-a` (postcards) and `example-b` (banners) are its customers. Host port 8095
+(`FAKE_PARTNER_PORT`); inside the sandbox it is `http://fake-partner:8080`. Its protocol is in
+[contracts/partner.md](contracts/partner.md).
+
+| Call | Who calls it | What the partner does |
+|---|---|---|
+| `POST /jobs` | the handlers of `examples.PrintPostcard` and `examples.PrintBanner` | Accepts a job (`jobId`, `name`, `replyWebhook`, `replyTopic`); the header `Idempotency-Key` is required, and a job is printed once per key. |
+| `GET /jobs/{jobId}` | the handlers of `examples.PollPrintJob` and `examples.PollBannerJob` | Answers the job's status, `PENDING` and then `DONE`. |
+| `POST <replyWebhook>` | the partner calls the customer's `/printer/webhook` | Sends the notification `{deliveryId, jobId, name}`, signed with `X-Snodra-Signature: sha256=<hex>` (HMAC-SHA256 of the raw body with the shared secret); retries every 2 seconds, at most 10 tries. |
+| a record on `<replyTopic>` | the partner produces to `partner.example-a.events` or `partner.example-b.events` | The same notification as the record's value, keyed by `jobId`. |
+
+How it answers depends on the prefix of the job's `name`:
+
+| Prefix | What the partner does |
+|---|---|
+| `webhook-`, or none of these prefixes | accepts the job and, 1 second later, posts the notification to the webhook |
+| `topic-` | accepts the job and, 1 second later, produces the notification to the reply topic |
+| `poll-` | accepts the job and tells nobody; `GET /jobs/{jobId}` answers `DONE` 5 seconds after it was accepted |
+| `silent-` | accepts the job and never answers (the saga's timeout path) |
+| `crash-` | stops its whole process before answering `POST /jobs` (the saga's unknown-outcome path); the sandbox restarts it |
+
+## The infrastructure
+
+Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
+
+| Container | Image | What it is for | Host port (variable) |
+|---|---|---|---|
+| `hub` | `snodra/snodra-server:0.8.0` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
+| `hub-2` | `snodra/snodra-server:0.8.0` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
+| `snodra-event-browser` | `snodra/snodra-event-browser:0.3.4` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
+| `kafka` | `apache/kafka:4.4.0` | Kafka in KRaft mode, one node: the event store of every service and the partner's reply topics. | none |
+| `kafka-init` | `apache/kafka:4.4.0` | One-shot job: creates `snodra.events` (6 partitions, 30 days retention). | none |
+| `partner-topic-init` | `apache/kafka:4.4.0` | One-shot job: creates the partner's reply topics, `partner.example-a.events` to `partner.example-d.events` (1 partition, 1 day retention). | none |
+| `mongodb` | `mongo:8.3.17` | A single-node replica set `rs0`: the message store of `example-a` and `example-d`. | none |
+| `postgres` | `postgres:18` | The message store of `example-b` and `example-c` (databases `example_b` and `example_c`, created by `infra/postgres/init.sql`). | none |
+| `otel-lgtm` | `grafana/otel-lgtm:0.38.1` | The OTLP receiver, Prometheus, Tempo, Loki and Grafana with the Snodra dashboards (from `infra/grafana/`). | 3000 (`GRAFANA_PORT`) |
+| `fake-partner` | built from `fake-partner/Dockerfile` | The fake printer. | 8095 (`FAKE_PARTNER_PORT`) |
+| `example-a` | built from `example-a/Dockerfile` | The Kotlin example service. | 8091 (`EXAMPLE_A_PORT`) |
+| `example-b` | built from `example-b/Dockerfile` | The Rust example service. | 8092 (`EXAMPLE_B_PORT`) |
+| `example-c` | built from `example-c/Dockerfile` | The Go example service. | 8093 (`EXAMPLE_C_PORT`) |
+| `example-d` | built from `example-d/Dockerfile` | The Python example service. | 8094 (`EXAMPLE_D_PORT`) |
+
+The hubs publish gRPC on 7002 and 7012 rather than 7000, because macOS's AirPlay receiver owns port 7000. Kafka
+(`kafka:19092`), MongoDB (`mongodb:27017`), PostgreSQL (`postgres:5432`), the OTLP receiver (`otel-lgtm:4317` gRPC,
+`otel-lgtm:4318` HTTP) and the event browser are deliberately not published on the host: they are reached inside the
+compose network only. The PostgreSQL credentials (`examples`/`examples`), the partner's webhook secret
+(`dev-only-partner-webhook-secret`) and the hubs' write token are dev-only values for this sandbox; never reuse them.
+
+Two overlays change the sandbox: `infra/compose.quiet.yaml` (used by `make quiet`) sets `EXAMPLES_SCHEDULE: "off"` on
+the four example services, and `infra/compose.scale.yaml` (used by `make scale`) replaces their fixed host ports with
+ports Docker picks.
+
+## The parameters
+
+### The sandbox
+
+The Makefile's variables. Set them on the command line, for example `make up HUB_HTTP_PORT=17001 GRAFANA_PORT=13000`;
+make passes them on to compose.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HUB_HTTP_PORT` | `7001` | host port of `hub`'s HTTP API and dashboard |
+| `HUB_GRPC_PORT` | `7002` | host port of `hub`'s gRPC |
+| `HUB2_HTTP_PORT` | `7011` | host port of `hub-2`'s HTTP API and dashboard |
+| `HUB2_GRPC_PORT` | `7012` | host port of `hub-2`'s gRPC |
+| `GRAFANA_PORT` | `3000` | host port of Grafana |
+| `EXAMPLE_A_PORT` … `EXAMPLE_D_PORT` | `8091` … `8094` | host ports of the example services |
+| `FAKE_PARTNER_PORT` | `8095` | host port of `fake-partner` |
+| `HUB_URL`, `HUB2_URL` | `http://localhost:$(HUB_HTTP_PORT)`, `http://localhost:$(HUB2_HTTP_PORT)` | the hubs, as the tests reach them |
+| `GRAFANA_URL` | `http://localhost:$(GRAFANA_PORT)` | Grafana, as the tests reach it |
+| `EXAMPLE_A_URL` … `EXAMPLE_D_URL` | `http://localhost:$(EXAMPLE_A_PORT)` … | the example services, as the tests reach them |
+| `SERVICE`, `N` | none | the service and the number of instances of `make scale`; `SERVICE` also selects the logs of `make logs` |
+| `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule of the four example services (compose passes them on) |
+
+### The example services
+
+What `infra/compose.yaml` gives each service, and the default the service uses when the variable is not set (when it
+runs on the host, as each service's README explains). Every service also reads `HOSTNAME`, the `instance` it writes
+(`local` when there is none).
+
+| Variable | Service | In the sandbox | Default | What it does |
+|---|---|---|---|---|
+| `SNODRA_SERVICE_NAME` | b, c, d | `example-b`, `example-c`, `example-d` | b: required; c: `example-c`; d: `example-d` | the service's name (example-a's is in its `application.yaml`) |
+| `SERVER_PORT` | all four | `8080` | a: `8091`; b: `8092`; c: `8093`; d: `8094` | the HTTP port |
+| `SNODRA_SERVER_ADDRESS` | all four | `static://hub:7000,hub-2:7000` | a: `static://localhost:7002,static://localhost:7012`; b, c, d: `static://snodra-server:7000` | the hubs |
+| `SNODRA_KAFKA_BOOTSTRAP` | all four | `kafka:19092` | a: `localhost:9092`; b, c, d: `kafka:19092` | Kafka, the event store |
+| `SNODRA_MONGODB_URI` | a | `mongodb://mongodb:27017/example-a?replicaSet=rs0` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, the message store |
+| `DATABASE_URL` | b | `postgres://examples:examples@postgres:5432/example_b` | `postgres://examples:examples@localhost:5432/example_b` | PostgreSQL, the message store |
+| `SNODRA_STORE_SQL_URL` | c | `postgres://examples:examples@postgres:5432/example_c` | `postgres://examples:examples@localhost:5432/example_c` | PostgreSQL, the message store |
+| `SNODRA_STORE_MONGO_URI` | d | `mongodb://mongodb:27017/?replicaSet=rs0` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store |
+| `SNODRA_STORE_MONGO_DATABASE` | d | `example-d` | `example-d` | the service's database |
+| `EXAMPLES_NEIGHBOUR` | all four | a: `example-b`; b: `example-c`; c: `example-d`; d: `example-a` | the same | the next service in the ring |
+| `EXAMPLES_SCHEDULE` | all four | `on` (`off` under `make quiet`) | `on` | the built-in schedule, `on` or `off` |
+| `EXAMPLES_SCHEDULE_MIN` | all four | `30s` | `30s` | the shortest wait before a round |
+| `EXAMPLES_SCHEDULE_MAX` | all four | `60s` | `60s` | the longest wait before a round |
+| `PARTNER_URL` | a, b | `http://fake-partner:8080` | `http://localhost:8095` | where `fake-partner` is |
+| `PARTNER_WEBHOOK_SECRET` | a, b | `dev-only-partner-webhook-secret` | the same | the webhook secret shared with `fake-partner` (a dev-only value) |
+| `PARTNER_REPLY_WEBHOOK` | a, b | `http://example-a:8080/printer/webhook`, `http://example-b:8080/printer/webhook` | `http://localhost:<the HTTP port>/printer/webhook` | the service's webhook as the partner reaches it, sent with every job |
+| `PARTNER_TOPIC` | a, b | `partner.example-a.events`, `partner.example-b.events` | the same | the service's reply topic, sent with every job and consumed by the service |
+| `HUB_HTTP_URL` | c, d | `http://hub:7001,http://hub-2:7001` | `http://localhost:7001` | the hubs' HTTP API, for the dead-letter administration |
+| `HUB_WRITE_TOKEN_FILE` | c, d | `/run/secrets/hub-control/dashboard-write.token` | none | the file holding the hubs' write token |
+| `SNODRA_OTLP_METRICS_ENABLED` | a | `true` | `false` | metrics over OTLP/HTTP on or off |
+| `SNODRA_OTLP_METRICS_ENDPOINT` | a | `http://otel-lgtm:4318/v1/metrics` | `http://localhost:4318/v1/metrics` | where the metrics go |
+| `SNODRA_OTLP_METRICS_STEP` | a | `5s` | `60s` | how often the metrics are exported |
+| `SNODRA_OTLP_ENDPOINT` | b, c, d | `http://otel-lgtm:4317` | unset: no metrics | the OTLP/gRPC endpoint of the metrics |
+| `OTEL_METRIC_EXPORT_INTERVAL` | b, c, d | `5000` | `60000` | how often the metrics are exported, in milliseconds |
+
+### fake-partner
+
+From `infra/compose.yaml` and `fake-partner/src/main/resources/application.yaml`:
+
+| Variable | In the sandbox | Default | What it does |
+|---|---|---|---|
+| `SERVER_PORT` | `8080` | `8095` | the HTTP port |
+| `PARTNER_REPLY_HOSTS` | `example-a,example-b` | empty | the hosts a job's `replyWebhook` may name besides the host of `PARTNER_WEBHOOK_URL`; any other is refused with 400 |
+| `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the same | the secret the notifications are signed with |
+| `KAFKA_BOOTSTRAP` | `kafka:19092` | `localhost:9092` | Kafka, for the reply topics |
+| `PARTNER_WEBHOOK_URL` | not set | `http://localhost:8091/printer/webhook` | the webhook used for a job that names none (the examples always name one) |
+| `PARTNER_TOPIC` | not set | `partner.example-a.events` | the topic used for a job that names none (the examples always name one) |
+| `PARTNER_PRINT_DELAY` | not set | `1s` | how long printing takes before a `webhook-` or `topic-` job is answered |
+| `PARTNER_POLL_DELAY` | not set | `5s` | how long a `poll-` job stays `PENDING` |
+
+### The hubs and the event browser
+
+From `infra/compose.yaml`; both hubs get the same settings.
+
+| Variable | Container | In the sandbox | What it does |
+|---|---|---|---|
+| `SNODRA_SERVER_LISTEN` | hubs | `0.0.0.0:7000` | the gRPC listener |
+| `SNODRA_SERVER_HTTP_LISTEN` | hubs | `0.0.0.0:7001` | the HTTP API and dashboard listener |
+| `SNODRA_SERVER_LOG` | hubs | `info` | the log level |
+| `SNODRA_SERVER_OTLP_ENDPOINT` | hubs | `http://otel-lgtm:4317` | where the hubs' metrics go |
+| `OTEL_METRIC_EXPORT_INTERVAL` | hubs | `5000` | how often the metrics are exported, in milliseconds |
+| `SNODRA_SERVER_GRAFANA_URL` | hubs | `http://localhost:${GRAFANA_PORT:-3000}` | the dashboard's link to Grafana |
+| `SNODRA_SERVER_PEERS` | hubs | `http://localhost:${HUB_HTTP_PORT:-7001},http://localhost:${HUB2_HTTP_PORT:-7011}` | both dashboards as the browser reaches them |
+| `SNODRA_SERVER_DASHBOARD_WRITE_TOKEN_FILE` | hubs | `/etc/snodra-server/control/dashboard-write.token` | the write token of the processor controls; set by `infra/.secrets/hub-control.env`, which `make up` generates |
+| `SNODRA_SERVER_ADDRESS` | event browser | `static://hub:7000,hub-2:7000` | the hubs |
+| `SNODRA_KAFKA_BOOTSTRAP` | event browser | `kafka:19092` | Kafka |
+| `SNODRA_EVENT_BROWSER_SOURCES` | event browser | `snodra.events` | the topics it reads |
+| `SNODRA_OTLP_ENDPOINT` | event browser | `http://otel-lgtm:4317` | where its metrics go |
+
+## The tests
+
+The suite in [tests/](tests/) is written in Python with pytest. It checks the sandbox over HTTP: the example services'
+API, the hubs' JSON API and Prometheus through Grafana; the disruptive tests also run make and Docker Compose. It runs
+with uv, which installs its dependencies on the first run.
+
+```sh
+make test       # everything except the disruptive tests
+make test-all   # the disruptive tests too: they scale and recreate containers
+make test-clean # checks that make down leaves nothing behind; brings the sandbox down
+```
+
+`make test` and `make test-all` first run `make quiet`, because the tests need a sandbox that sends nothing on its own,
+and run `make up` afterwards when the schedule was on. Their exit status is pytest's. The tests cover the contracts,
+the behaviour every service has in common (parity), the ring, the topology and the schema catalogue as the hubs see
+them, the partner sagas, the schedule, `make scale`, and the metrics in Grafana.
+
+`make test-all` ends with 105 passed and 2 expected failures. The two expected failures (strict `xfail`) are the
+event-metrics test for `example-c` and `example-d`: the released observability modules they use,
+`github.com/snodra/snodra-messaging-go/observability` v0.12.1 and `snodra-messaging-observability` 0.12.3, record the
+hub client's metrics but no event-processing metrics yet.
+
+Each service also has unit tests that need no Docker; its README says how to run them.
+
+## The contracts
+
+[contracts/](contracts/) is the reference that every service implements and the tests check:
+
+| File | What it fixes |
+|---|---|
+| [contracts/messages.md](contracts/messages.md) | Every message type: wire name, kind, owner, who declares it, JSON fields, replies and examples. |
+| [contracts/http.md](contracts/http.md) | The HTTP API every example service serves, its errors, and the built-in schedule. |
+| [contracts/partner.md](contracts/partner.md) | The protocol of `fake-partner`, the settings of its customers and the sagas' side. |
+| [contracts/schemas/](contracts/schemas/) | The JSON Schemas of the types that more than one service declares; every service uses these bytes as they are. |
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `example-a/` … `example-d/` | The four example services, each with its own README, Dockerfile and unit tests. |
+| `fake-partner/` | The fake printer. |
+| `contracts/` | The message, HTTP and partner contracts and the shared schemas. |
+| `infra/` | `compose.yaml` and its two overlays, the Grafana dashboards, the PostgreSQL init script and `scripts/dev-hub-pki.sh`, which generates the dev-only secrets. |
+| `tests/` | The end-to-end test suite. |
+| `Makefile` | The commands above. |
 
 ## Licence
 
