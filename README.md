@@ -373,10 +373,11 @@ HTTP API on axum. Host port 8092 (`EXAMPLE_B_PORT`). Its neighbour is `example-c
 - **Processors:** `default`: the five toy events, `examples.BannerPrinted`, `examples.BannerFailed` and the library's
   `SagaCommandFailed` event. `audit`: `examples.AuditNote`.
 - **Saga `examples.Banner`:** starts on every `examples.TextShouted`. The job id is `banner-` followed by the shouted
-  text in lower case, so the partner reads its prefix; a text shouted again while its banner is in flight starts
-  nothing new. It sends `examples.PrintBanner`, sends `examples.PollBannerJob` every 2 seconds for a `poll-` text, and
-  gives the partner 30 seconds. `examples.BannerPrinted` ends it; otherwise it publishes `examples.BannerFailed` with
-  the reason `TIMEOUT` or the reason of a command that failed for good.
+  text in lower case, so the partner reads its prefix; a text shouted again while its banner is in flight starts nothing
+  new, and one shouted again after its banner ended is printed again. It sends `examples.PrintBanner`, sends
+  `examples.PollBannerJob` every 2 seconds for a `poll-` text, and gives the partner 30 seconds.
+  `examples.BannerPrinted` ends it; otherwise it publishes `examples.BannerFailed` with the reason `TIMEOUT` or the
+  reason of a command that failed for good.
 - **External source `partner`:** the reply topic `partner.example-b.events` and the webhook `POST /printer/webhook`,
   de-duplicated by `deliveryId`.
 - **Its own endpoints:** `POST /printer/webhook` and `GET /banners/{jobId}`.

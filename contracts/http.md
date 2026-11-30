@@ -465,12 +465,14 @@ and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) 
 `fake-partner` tells the service a job is printed. Request:
 
 ```json
-{"deliveryId": "printed-banner-webhook-ada", "jobId": "banner-webhook-ada", "name": "webhook-ada"}
+{"deliveryId": "printed-banner-webhook-ada-0d5f9b8e-3c1a-4f2b-9e6d-7a8b9c0d1e2f:1", "jobId": "banner-webhook-ada",
+ "name": "webhook-ada"}
 ```
 
 The request is verified against the shared secret (`PARTNER_WEBHOOK_SECRET`) on its **raw body**, before the body is
-read, as [partner.md, The webhook](partner.md#the-webhook) says. `deliveryId` is the partner's id of the delivery: the
-service applies a delivery once, however often it is sent and whichever way (webhook or topic) it comes. `example-a`
+read, as [partner.md, The webhook](partner.md#the-webhook) says. `deliveryId` is the partner's id of the delivery, one
+per print ([partner.md, The notification](partner.md#the-notification)): the service applies a delivery once, however
+often it is sent and whichever way (webhook or topic) it comes. `example-a`
 turns it into `examples.PostcardPrinted{jobId, name}`, `example-b` into `examples.BannerPrinted{jobId, text}` (`text`
 is `name`).
 
@@ -526,7 +528,7 @@ generator seeded with the instance's `instance`: several instances of a service 
 calls the same code as the HTTP endpoints named below, never the service's own HTTP API, in this order, and goes on
 after a failed step. With `r` the round's number (from 1), `<run>` 6 lower-case hex characters drawn once when the
 process starts (from the platform's random source, not from the seeded generator, so a restarted service never repeats
-the values of its earlier runs: example-b's banners and the partner's deliveries are keyed by them) and
+the values of its earlier runs: example-b's banners and their outcomes are keyed by them) and
 `v` = `<service>-<run>-r<r>`, for example `example-b-3fa9c1-r7`:
 
 | # | Step | What it does (as the endpoint) |

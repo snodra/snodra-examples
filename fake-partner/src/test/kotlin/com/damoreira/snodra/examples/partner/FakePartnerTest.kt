@@ -38,14 +38,14 @@ private class Fixture(val pollDelay: Duration = Duration.ofSeconds(5)) {
 }
 
 class FakePartnerTest {
-    @Test fun `a webhook job notifies the webhook, later, with the delivery id printed-jobId`() {
+    @Test fun `a webhook job notifies the webhook, later, with the delivery id printed-jobId-key`() {
         val f = Fixture()
 
         f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
         assertTrue(f.webhooks.isEmpty(), "the partner takes a moment")
         f.runScheduled()
 
-        assertEquals(listOf(Notification("printed-g1", "g1", "webhook-ada")), f.webhooks)
+        assertEquals(listOf(Notification("printed-g1-k1", "g1", "webhook-ada")), f.webhooks)
         assertTrue(f.topic.isEmpty())
     }
 
@@ -66,9 +66,9 @@ class FakePartnerTest {
         f.partner.submit("k2", JobRequest("banner-topic-1", "topic-1", replyWebhook = webhook, replyTopic = "partner.example-b.events"))
         f.runScheduled()
 
-        assertEquals(listOf(Notification("printed-banner-webhook-1", "banner-webhook-1", "webhook-1")), f.webhooks)
+        assertEquals(listOf(Notification("printed-banner-webhook-1-k1", "banner-webhook-1", "webhook-1")), f.webhooks)
         assertEquals(listOf<String?>(webhook), f.webhookUrls)
-        assertEquals(listOf(Notification("printed-banner-topic-1", "banner-topic-1", "topic-1")), f.topic)
+        assertEquals(listOf(Notification("printed-banner-topic-1-k2", "banner-topic-1", "topic-1")), f.topic)
         assertEquals(listOf<String?>("partner.example-b.events"), f.topics)
     }
 
@@ -114,7 +114,7 @@ class FakePartnerTest {
         f.partner.submit("k1", JobRequest("g1", "topic-ada"))
         f.runScheduled()
 
-        assertEquals(listOf(Notification("printed-g1", "g1", "topic-ada")), f.topic)
+        assertEquals(listOf(Notification("printed-g1-k1", "g1", "topic-ada")), f.topic)
         assertTrue(f.webhooks.isEmpty())
     }
 
@@ -162,13 +162,13 @@ class FakePartnerTest {
         assertEquals(1, f.webhooks.size)
     }
 
-    @Test fun `a new key for the same job id is a new job request all the same`() {
+    @Test fun `a new key for the same job id prints again, with a delivery id of its own`() {
         val f = Fixture()
         f.partner.submit("k1", JobRequest("g1", "webhook-ada"))
         f.partner.submit("k2", JobRequest("g1", "webhook-ada"))
         f.runScheduled()
 
-        assertEquals(2, f.webhooks.size)
+        assertEquals(listOf("printed-g1-k1", "printed-g1-k2"), f.webhooks.map { it.deliveryId })
     }
 
     @Test fun `an unknown job has no status`() {

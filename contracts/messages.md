@@ -410,7 +410,8 @@ Event of `example-a`, published by the saga keyed by `name`: the postcard of `jo
 Command owned by `example-b` (sent by its banner saga, which starts on every `examples.TextShouted`; `jobId` is
 `banner-` followed by the shouted text in lower case, ASCII letters `A`-`Z` to `a`-`z` only, and `text` is that
 lower-case text, so the partner reads its prefix): print `text` as a banner. One banner per job id: a text shouted
-again while its banner is in flight starts nothing new. No reply content.
+again while its banner is in flight starts nothing new; a text shouted again after its banner ended is printed again.
+No reply content.
 
 ```json payload
 {"jobId": "banner-webhook-ada", "text": "webhook-ada"}

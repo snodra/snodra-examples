@@ -2,6 +2,8 @@
 postcard, a shout sent to example-b gets a banner, printed by fake-partner, which answers by the prefix of the name.
 The trigger is the service's own toy command with that prefix in its value."""
 
+import time
+
 import httpx
 import pytest
 
@@ -15,6 +17,8 @@ RUNNING = [name for name in SAGAS if name in SERVICES]
 # The saga gives the partner 30 s; a `poll-` job is done after 5 s and polled every 2 s.
 PRINTED_WITHIN = 40
 TIMED_OUT_WITHIN = 60
+# The saga's 30 s and a margin: past it, a saga has ended one way or the other.
+PAST_THE_DEADLINE = 40
 
 
 @pytest.fixture(params=RUNNING, ids=RUNNING)
@@ -65,3 +69,25 @@ def test_silent_partner_times_out(saga):
     assert outcome["jobId"] == job, outcome
     assert outcome["status"] == "FAILED", outcome
     assert outcome["reason"] == "TIMEOUT", outcome
+
+
+@pytest.mark.skipif("example-b" not in SERVICES, reason="example-b is not running")
+def test_a_text_shouted_again_is_printed_again():
+    """A banner's job id is the shouted text, so a text shouted again after its banner ended starts a new saga under the
+    same job id. The partner's notification of that second print has a delivery id of its own, so the service applies
+    it: the second saga ends printed too, instead of being refused as a repeated delivery and timing out."""
+    path = SAGAS["example-b"]
+    with httpx.Client(base_url=SERVICES["example-b"], timeout=30.0) as client:
+        jobs = [_start("example-b", client, unique(mode)) for mode in ("webhook", "topic")]
+        for job in jobs:
+            assert _outcome(client, path, job, PRINTED_WITHIN)["status"] == "PRINTED", job
+        time.sleep(1)  # the first sagas have ended
+
+        again = [_start("example-b", client, job.removeprefix("banner-")) for job in jobs]
+        assert again == jobs
+        # The second sagas give the partner 30 s, like the first. A second notification refused as a repeat would end
+        # them with `BannerFailed` (`TIMEOUT`), which replaces the outcome: past the deadline, PRINTED means printed.
+        time.sleep(PAST_THE_DEADLINE)
+        for job in jobs:
+            outcome = _outcome(client, path, job, 5)
+            assert (outcome["jobId"], outcome["status"]) == (job, "PRINTED"), outcome

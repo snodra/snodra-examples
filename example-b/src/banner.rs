@@ -341,13 +341,19 @@ mod tests {
             .expect_dispatched_commands(&[&print("webhook-1")]);
     }
 
+    /// The partner gives each print a delivery id of its own, so the second print's notification reaches the second
+    /// saga as `BannerPrinted` and ends it, like the first.
     #[test]
-    fn a_text_shouted_after_its_banner_was_printed_prints_again() {
+    fn a_text_shouted_after_its_banner_was_printed_prints_again_and_ends_printed() {
         fixture()
             .given_events(&[&shouted("WEBHOOK-1"), &printed("webhook-1")])
             .when_event(&shouted("WEBHOOK-1"))
             .expect_active_sagas(1)
-            .expect_dispatched_commands(&[&print("webhook-1")]);
+            .expect_dispatched_commands(&[&print("webhook-1")])
+            .when_event(&printed("webhook-1"))
+            .expect_saga_ended()
+            .expect_no_scheduled_deadlines()
+            .expect_published_events(&[]);
     }
 
     #[test]

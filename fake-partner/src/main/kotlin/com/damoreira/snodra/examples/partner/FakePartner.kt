@@ -20,7 +20,11 @@ data class SubmitResult(val jobId: String, val status: String, val duplicate: Bo
 /** A job as [FakePartner.status] reports it: `PENDING`, then `DONE`. */
 data class JobStatus(val jobId: String, val name: String, val status: String)
 
-/** What the partner tells its customer when a job is printed (webhook body and topic record alike). */
+/**
+ * What the partner tells its customer when a job is printed (webhook body and topic record alike). [deliveryId] is
+ * `printed-<jobId>-<idempotency key>`: one per print, so a job id printed again (a new key) is a new delivery, while every
+ * repeat of one notification carries the same id.
+ */
 data class Notification(val deliveryId: String, val jobId: String, val name: String)
 
 /** How the partner reaches its customer: a signed webhook call to [url], or a record on [topic]; null means the configured default. */
@@ -42,7 +46,8 @@ interface Notifier {
  *   restarts it).
  *
  * A job submitted twice under the same idempotency key is accepted twice and printed once, as a real partner that
- * de-duplicates by the key it is given. A job's `replyWebhook` must be an absolute `http(s)` URL on one of [replyHosts]
+ * de-duplicates by the key it is given; a job id submitted again under a new key is printed again, with a delivery id of
+ * its own. A job's `replyWebhook` must be an absolute `http(s)` URL on one of [replyHosts]
  * (the customers the partner serves): any other is refused before anything is accepted, so a caller cannot make the
  * partner post its signed notifications to an address of its choosing. [later] runs a task after a delay (the printing
  * time); the other collaborators are seams for the tests.
@@ -70,7 +75,7 @@ class FakePartner(
             return SubmitResult(job.jobId, "ACCEPTED", duplicate = true)
         }
         jobs.putIfAbsent(job.jobId, Accepted(job.name, clock()))
-        val notification = Notification("printed-${job.jobId}", job.jobId, job.name)
+        val notification = Notification("printed-${job.jobId}-$idempotencyKey", job.jobId, job.name)
         when {
             job.name.startsWith("silent-") -> log.info("Partner: job {} accepted, going silent", job.jobId)
             job.name.startsWith("poll-") -> log.info("Partner: job {} accepted, done in {}", job.jobId, pollDelay)

@@ -79,10 +79,13 @@ as `webhook-1`).
 What the partner tells its customer when a job is printed, the same on the webhook and on the topic:
 
 ```json
-{"deliveryId": "printed-banner-webhook-ada", "jobId": "banner-webhook-ada", "name": "webhook-ada"}
+{"deliveryId": "printed-banner-webhook-ada-0d5f9b8e-3c1a-4f2b-9e6d-7a8b9c0d1e2f:1", "jobId": "banner-webhook-ada",
+ "name": "webhook-ada"}
 ```
 
-`deliveryId` is `printed-<jobId>`: the customer applies a delivery once by this id, whichever way it comes.
+`deliveryId` is `printed-<jobId>-<Idempotency-Key>`, one per print: every repeat of one notification (a retried webhook
+call or produce) carries the same id, and a job id printed again under a new key (a banner text shouted again after
+its banner ended) gets a new one. The customer applies a delivery once by this id, whichever way it comes.
 
 ### The webhook
 
