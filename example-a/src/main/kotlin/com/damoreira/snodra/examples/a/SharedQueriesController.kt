@@ -101,7 +101,8 @@ class SharedQueriesController(private val queries: QueryBus, private val counter
         try {
             if (updates > 0) withTimeoutOrNull(timeoutMs) { subscription.updates.take(updates).collect { collected += it } }
         } finally {
-            subscription.cancel()
+            // A failing cancel must not hide the outcome of the collection.
+            runCatching { subscription.cancel() }
         }
         return CounterWatch(subscription.initial, collected, complete = collected.size == updates)
     }
