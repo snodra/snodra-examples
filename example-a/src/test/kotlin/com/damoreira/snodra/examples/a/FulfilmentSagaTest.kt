@@ -172,7 +172,7 @@ class FulfilmentSagaTest {
     }
 
     @Test
-    fun `a failure while cancelling does not cancel again`() {
+    fun `a failure or an event after the saga ended is ignored`() {
         saga().givenEvents(placed, reserved, authorized, created, OrderCancelled("o1", "STEP_FAILED", "x", at))
             .whenCommandFailed(CancelShipment("ship-o1"), Reason.FAILED)
             .whenCommandFailed(RefundPayment("pay-o1"), Reason.EXHAUSTED)

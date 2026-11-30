@@ -34,8 +34,8 @@ like the other example services, connected to both hubs of the sandbox.
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
-letters, the sagas). A command whose event cannot be published takes its change of the orders back, so a retry
-publishes again.
+letters, the sagas). An orders command whose event cannot be published takes its change back and fails: a caller that
+sends it again (over HTTP) publishes then, and for the fulfilment saga it is a failed command.
 
 ## Feature → file
 

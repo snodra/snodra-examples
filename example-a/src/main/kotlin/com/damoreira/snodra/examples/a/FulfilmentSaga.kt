@@ -24,7 +24,11 @@ import java.time.Duration
  * stock) and ends the saga. Once cancelling, nothing sends `orders.CancelOrder` again.
  *
  * A command whose owner is not running is retried by the library's relay and holds back the commands the saga records after
- * it, the deadline's `orders.CancelOrder` included; the relay gives it up as `EXHAUSTED` after its settings' attempts.
+ * it, which go out in the order recorded once it went through or was given up (`EXHAUSTED`, after the relay's settings'
+ * attempts); the `orders.CancelOrder` sent first wins. A reservation or payment request still held when the deadline falls
+ * due is therefore followed by the deadline's cancel: the order ends `PAYMENT_TIMEOUT` whether the owner came back or not.
+ * Only a step held after the payment was authorized ends `STEP_FAILED` with `<commandType>: EXHAUSTED` (or goes on, when its
+ * owner is back in time).
  */
 @Saga(name = "orders.Fulfilment")
 class FulfilmentSaga {

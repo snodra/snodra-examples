@@ -18,8 +18,9 @@ import java.time.Instant
  *
  * A command changes the state under the lock and publishes outside it: the outbox append is a database write, not part of
  * any transaction with this memory. When the publish fails the change is taken back (the fact recorded for the event always
- * goes; the status is restored only while it is still the one the command set), so the command fails as a whole and a
- * retry publishes again. Every status change is emitted under the lock to the [WatchOrder] subscriptions, so they see the
+ * goes; the status is restored only while it is still the one the command set), so the command fails as a whole: a caller
+ * that sends it again (an HTTP client) finds the state it found and publishes then; for the fulfilment saga, which sent it,
+ * it is a failed command (`FAILED`). Every status change is emitted under the lock to the [WatchOrder] subscriptions, so they see the
  * changes in order; a change of a flag alone emits nothing.
  */
 @Component
@@ -110,15 +111,15 @@ class Orders(private val events: EventBus, private val emitter: QueryUpdateEmitt
         change: (Order) -> Order,
         eventOf: (String) -> Event,
     ): OrderStatus {
-        val at = now()
-        val (before, after) = synchronized(lock) {
+        val (at, before, after) = synchronized(lock) {
+            val at = now() // under the lock, so the facts are stored oldest first
             val order = orders[orderId] ?: return OrderStatus(orderId, Order.UNKNOWN)
             if (order.status !in from) return OrderStatus(orderId, order.status)
             val changed = change(order)
             orders[orderId] = changed
             addFact(orderId, type, at)
             emitChange(changed)
-            order to changed
+            Triple(at, order, changed)
         }
         publishOrUndo(eventOf(at), orderId) {
             removeFact(orderId, type, at)

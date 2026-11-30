@@ -1398,10 +1398,18 @@ Once *cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFaile
 nothing.
 
 When the owner of a step is not running, its command is not a failed command at once: the saga's relay retries it, and
-it holds back the commands the saga records after it. The order stays as it is until the owner is back (the command
-goes through and the story goes on) or the relay gives it up after the attempts of the relay's settings (the reason is
-`EXHAUSTED`, so the order is cancelled `STEP_FAILED` with `<commandType>: EXHAUSTED`). A `payment-deadline` that falls
-due meanwhile records its `orders.CancelOrder`, which is sent after the held command.
+it holds back the commands the saga records after it, which are sent in the order recorded once the held command went
+through (the owner is back) or was given up after the attempts of the relay's settings (`EXHAUSTED`). The
+`orders.CancelOrder` sent first wins. So:
+
+- a `stock.ReserveStock` or `payments.AuthorizePayment` still held when `payment-deadline` falls due: the deadline's
+  `orders.CancelOrder` is recorded while it is held and sent right after it, so the order ends `CANCELLED` with
+  `PAYMENT_TIMEOUT` and `""`, whether the owner came back or the relay gave up (a held step that goes through, or is
+  given up, before the deadline is as any other: the story goes on, or the order ends `STEP_FAILED` with
+  `<commandType>: EXHAUSTED`);
+- a command held after `payments.PaymentAuthorized` (`shipping.CreateShipment`, `payments.CapturePayment`): when its
+  owner comes back before the relay gives up, the story goes on; otherwise the order ends `CANCELLED` with
+  `STEP_FAILED` and `<commandType>: EXHAUSTED`.
 
 **stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `jobId` = `restock-<restockId>` only:
 every `stock.StockLow` starts a new instance, whatever other restock of the SKU is still live. The partner job is
