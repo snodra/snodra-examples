@@ -1,0 +1,10 @@
+infra/.secrets/
+target/
+build/
+.gradle/
+.venv/
+__pycache__/
+.pytest_cache/
+.superpowers/
+.idea/
+.DS_Store
