@@ -237,3 +237,42 @@ services:
       otel-lgtm:
         condition: service_started
     restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # fake-partner: the sandbox's external partner, a fake printer (not a Snodra service; contracts/partner.md). The
+  # customers example-a (postcards) and example-b (banners) reach it at http://fake-partner:8080; it answers on the
+  # webhook and the reply topic each job names, signed with the dev-only shared secret. A `crash-` job stops its
+  # process on purpose: the restart policy brings it back.
+  # ---------------------------------------------------------------------------
+  fake-partner:
+    build:
+      context: ..
+      dockerfile: fake-partner/Dockerfile
+    ports:
+      - "${FAKE_PARTNER_PORT:-8095}:8080"
+    environment:
+      SERVER_PORT: "8080"
+      PARTNER_REPLY_HOSTS: example-a,example-b
+      PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
+      KAFKA_BOOTSTRAP: kafka:19092
+    # Both one-shot jobs as `service_completed_successfully`: `up --wait` then expects them to exit, instead of failing
+    # on a job that has exited by the time it starts waiting.
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      partner-topic-init:
+        condition: service_completed_successfully
+    # The JRE image has neither curl nor wget: bash asks the actuator over /dev/tcp.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped

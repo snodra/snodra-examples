@@ -8,6 +8,7 @@ Environment:
 
 import os
 import time
+import uuid
 
 import httpx
 import pytest
@@ -64,6 +65,12 @@ def eventually(fn, timeout: float = 20.0, interval: float = 0.25):
             if time.monotonic() >= deadline:
                 raise
         time.sleep(interval)
+
+
+def unique(prefix: str) -> str:
+    """A value no other test run uses: `<prefix>-` and 12 lower-case hex digits (ASCII, so upper-casing and reversing
+    it are plain)."""
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
 @pytest.fixture(params=list(SERVICES), ids=list(SERVICES))
