@@ -30,8 +30,9 @@ in [http.md](http.md).
   tests use ASCII values only.
 - **Counts are per instance and in memory**: lost on restart, and with several instances of one service a count
   query answers for the instance it reaches.
-- **Events** go to the event store's default source. Each service consumes the five toy events in its `default`
-  processor and `examples.AuditNote` in its `audit` processor. The key of each event is given with the type.
+- **Events** go to the event store's default source, except the two `…Printed` events, see their sections. Each
+  service consumes the five toy events in its `default` processor and `examples.AuditNote` in its `audit` processor.
+  The key of each event is given with the type.
 
 ## Which types have schema files
 
@@ -391,7 +392,9 @@ Command owned by `example-a`: ask the partner about job `jobId`, poll number `at
 ### examples.PostcardPrinted
 
 Event of `example-a`: the partner printed the postcard of `jobId` (reported by webhook, by the partner topic, or found
-by polling).
+by polling). It is published to the event store only when the poll handler finds the job done. A notification on the
+webhook or on the reply topic becomes this event inside the service (the library hands it to the service's own handlers
+and saga) and is not published.
 
 ```json payload
 {"jobId": "6f1c2b9e-4a7d-4e2f-9b1a-2c3d4e5f6a7b", "name": "webhook-ada"}
@@ -436,7 +439,10 @@ publishes `examples.BannerPrinted` when the job is done. No reply content.
 
 ### examples.BannerPrinted
 
-Event of `example-b`: the partner printed the banner of `jobId`.
+Event of `example-b`: the partner printed the banner of `jobId` (reported by webhook, by the partner topic, or found by
+polling). It is published to the event store only when the poll handler finds the job done. A notification on the
+webhook or on the reply topic becomes this event inside the service (the library hands it to the service's own handlers
+and saga) and is not published.
 
 ```json payload
 {"jobId": "banner-webhook-ada", "text": "webhook-ada"}
