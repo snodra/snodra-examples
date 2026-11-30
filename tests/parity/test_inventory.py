@@ -35,14 +35,12 @@ def test_inventory_scatter(service):
         response = client.get("/scatter/inventory", params={"item": "widget"})
         assert response.status_code == 200, response.text
         body = response.json()
-        answered = {part["service"] for part in body["parts"] if part["result"] is not None}
-        assert answered == set(SERVICES), body
+        assert body["failed"] == 0 and body["timedOut"] == 0, body
+        assert all(part["error"] is None and part["result"] is not None for part in body["parts"]), body
+        assert {part["service"] for part in body["parts"]} == set(SERVICES), body
         return body
 
     body = eventually(gather)
-    assert body["failed"] == 0, body
-    assert body["timedOut"] == 0, body
     for part in body["parts"]:
-        assert part["error"] is None, part
         # A part's `instance` is the hub's instance id, which the library chooses: never asserted.
         _check_level(part["result"], part["service"])

@@ -32,7 +32,9 @@ def _assert_nothing_in_flight(hub) -> None:
     # The hub has no per-type view of the requests in flight; its topology counts them per instance. In the quiet
     # sandbox nothing else is in flight on the example services once the stream is gone.
     for name in SERVICES:
-        for instance in hub.instances(name):
+        instances = hub.instances(name)
+        assert instances, f"{name} is not registered on {hub.base_url}"
+        for instance in instances:
             busy = {k: instance[k] for k in ("inFlightAsHandler", "inFlightAsSender") if instance[k]}
             assert not busy, f"{name} {instance['instanceId']} on {hub.base_url} still has {busy}"
 

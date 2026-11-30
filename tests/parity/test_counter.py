@@ -3,7 +3,7 @@ queries"): the subscription query `examples.WatchCounter`. Every instance of eve
 subscription, and opening and closing reach the targets asynchronously, so the open counts are polled."""
 
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import httpx
 import pytest
@@ -29,6 +29,11 @@ def _assert_open(client, service: str) -> None:
     assert any(count >= 1 for count in _own_open_counts(client, service)), "no subscription open yet"
 
 
+def _assert_closed(client, service: str) -> None:
+    counts = _own_open_counts(client, service)
+    assert all(count == 0 for count in counts), f"{service} still serves {counts} subscriptions"
+
+
 def _increment(client, service: str, name: str, expected: int) -> None:
     response = client.post(f"/counters/{name}/increment")
     assert response.status_code == 200, response.text
@@ -45,14 +50,21 @@ def test_subscription_initial_and_updates(service):
         with httpx.Client(base_url=SERVICES[name], timeout=30.0) as own:
             return _subscribe(own, counter, updates=2, timeoutMs=15000)
 
+    # Every subscription targets every instance and a cancel reaches them later: wait until the subscriptions of the
+    # earlier tests are gone, so that the open count below is this test's own.
+    eventually(lambda: _assert_closed(client, name), timeout=30)
+
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(subscribe)
         try:
             eventually(lambda: _assert_open(client, name), timeout=10)
             _increment(client, name, counter, 1)
             _increment(client, name, counter, 2)
-        finally:
-            response = pending.result(timeout=30)
+        except BaseException:
+            # Let the subscription end without its outcome masking this failure.
+            wait([pending], timeout=30)
+            raise
+        response = pending.result(timeout=30)
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -87,8 +99,4 @@ def test_no_subscription_left_open(service):
     assert response.status_code == 200, response.text
     assert response.json()["complete"] is False
 
-    def closed() -> None:
-        counts = _own_open_counts(client, name)
-        assert all(count == 0 for count in counts), f"{name} still serves {counts} subscriptions"
-
-    eventually(closed, timeout=30)
+    eventually(lambda: _assert_closed(client, name), timeout=30)
