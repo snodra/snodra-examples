@@ -9,6 +9,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -137,10 +139,11 @@ class Schedule(
         runBlocking { withTimeoutOrNull(STOP_WAIT) { job?.cancelAndJoin() } }
     }
 
+    /** Until any hub has confirmed the registration: one hub of the pair being down must not hold the schedule back. */
     private suspend fun awaitRegistered() {
         while (true) {
             try {
-                if (hubs.awaitRegistered(REGISTRATION_WAIT)) return
+                if (awaitAnyHub(hubs.connected, REGISTRATION_WAIT)) return
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -190,6 +193,14 @@ class Schedule(
         private val REGISTRATION_WAIT: Duration = Duration.ofSeconds(5)
         private const val STOP_WAIT = 10_000L
         private val AT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
+
+        /**
+         * True once [connected] is true, false if [wait] passes first. [HubConnections.connected] is true while at least one
+         * hub is live, that is its stream completed the handshake: the hub accepted the `Register` and answered `RegisterAck`.
+         * (`HubConnections.awaitRegistered` waits for every configured hub instead.)
+         */
+        suspend fun awaitAnyHub(connected: Flow<Boolean>, wait: Duration): Boolean =
+            withTimeoutOrNull(wait.toMillis()) { connected.first { it } } != null
 
         /** 6 lower-case hex characters from the default (OS-seeded) random source, never from the schedule's generator. */
         fun newRun(): String = "%06x".format(SecureRandom().nextInt(1 shl 24))
