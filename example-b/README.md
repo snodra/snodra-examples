@@ -45,8 +45,9 @@ another instance than the one you ask, so ask each, or all of them with `GET /sc
 
 A stock command whose event cannot be published takes its change back and fails with the library's retryable marker
 (`MessagingError::RetryableExternal`): the fulfilment saga's relay sends it again, and a caller over HTTP gets a 502
-`HANDLER_ERROR` and may send it again. When only `stock.StockLow` cannot be published, only the restock order is taken
-back. A cancelled order whose `stock.StockReleased` cannot be published takes its release back and is handled again.
+`HANDLER_ERROR` and may send it again. When only `stock.StockLow` cannot be published, the reservation happened, so
+`stock.ReserveStock` succeeds: only the restock order is taken back (the next reservation that leaves the level low
+orders it again), and the failure is logged. A cancelled order whose `stock.StockReleased` cannot be published takes its release back and is handled again.
 
 ## Feature → file
 

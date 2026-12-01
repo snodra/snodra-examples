@@ -18,8 +18,8 @@
 //! publish fails, the change is taken back ([`Stock::unreserve`], [`Stock::unlow`], [`Stock::unrelease`],
 //! [`Stock::unrestock`]: the fact always, the rest only while it is still what the command made) and the command fails
 //! with the library's retryable marker (`MessagingError::RetryableExternal`): a saga's relay sends it again, and a
-//! caller over HTTP gets the handler error. When only `stock.StockLow` fails, the restock order alone is taken back:
-//! the reservation's event is already out.
+//! caller over HTTP gets the handler error. When only `stock.StockLow` fails, the reservation happened and its event is
+//! out: the restock order alone is taken back, the failure is logged and `stock.ReserveStock` succeeds.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -631,9 +631,14 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                 }
                 if let Some(low) = &reserved.low {
                     if let Err(e) = events.publish(low, Some(&low.sku)).await {
-                        // The reservation's event is out: only the restock order is taken back.
+                        // The reservation happened and its event is out: only the restock order is taken back (the
+                        // next reservation that leaves the level low orders it again), and the command succeeds.
                         stock.unlow(&reserved);
-                        return Err(not_published("stock.StockLow", &e));
+                        tracing::warn!(
+                            "stock.StockLow of {} could not be published, its restock is taken back: {e}",
+                            low.sku
+                        );
+                        return Ok(reserved.reply);
                     }
                     tracing::info!(
                         "{} is low ({}): restock {}",
@@ -1259,7 +1264,7 @@ mod tests {
 #[cfg(test)]
 mod publish_tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use futures::future::BoxFuture;
@@ -1276,22 +1281,31 @@ mod publish_tests {
     use super::{Stock, register};
     use crate::story_messages::{ReleaseStock, ReserveStock, Restock};
 
-    /// The in-memory message store, with an outbox that refuses every append while `down` is set.
+    /// The in-memory message store, with an outbox that refuses every append while `down` is set, except the first
+    /// `passes` appends it lets through.
     #[derive(Clone)]
     struct FlakyStore {
         inner: MemoryStore,
         down: Arc<AtomicBool>,
+        passes: Arc<AtomicUsize>,
     }
 
     struct FlakyOutbox {
         inner: Arc<dyn OutboxStore>,
         down: Arc<AtomicBool>,
+        passes: Arc<AtomicUsize>,
     }
 
     impl FlakyOutbox {
         fn refused(&self) -> Option<StoreError> {
-            self.down
-                .load(Ordering::SeqCst)
+            if !self.down.load(Ordering::SeqCst) {
+                return None;
+            }
+            let passed = self
+                .passes
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            (!passed)
                 .then(|| StoreError::Failed(MessagingError::Storage("the outbox is down".into())))
         }
     }
@@ -1369,6 +1383,7 @@ mod publish_tests {
             Arc::new(FlakyOutbox {
                 inner: self.inner.outbox(),
                 down: Arc::clone(&self.down),
+                passes: Arc::clone(&self.passes),
             })
         }
         fn processed_events(&self) -> Arc<dyn ProcessedEventStore> {
@@ -1399,6 +1414,7 @@ mod publish_tests {
         let flaky = FlakyStore {
             inner: MemoryStore::new(),
             down: Arc::default(),
+            passes: Arc::default(),
         };
         let stock = Stock::default();
         // The flaky store first: the event bus binds the first store's outbox it is given.
@@ -1455,6 +1471,59 @@ mod publish_tests {
             (level.level, level.restock_status.as_str()),
             (15, "ORDERED")
         );
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_reservation_whose_stock_low_cannot_be_published_succeeds_without_its_restock() {
+        let stores = InMemoryStores::new();
+        let flaky = FlakyStore {
+            inner: MemoryStore::new(),
+            down: Arc::default(),
+            passes: Arc::default(),
+        };
+        let stock = Stock::default();
+        let builder = SnodraMessaging::builder(stores.config("example-b"))
+            .await
+            .unwrap()
+            .store(Arc::new(flaky.clone()))
+            .event_store(Arc::new(stores.event_store().clone()));
+        let app = register(builder, &stock).start().await.unwrap();
+
+        // stock.StockReserved goes out, stock.StockLow does not.
+        flaky.passes.store(1, Ordering::SeqCst);
+        flaky.down.store(true, Ordering::SeqCst);
+        let reserve = ReserveStock {
+            order_id: "o1".into(),
+            sku: "mug".into(),
+            quantity: 85,
+        };
+        let reply = app
+            .commands()
+            .send_command(&reserve, SendOptions::default())
+            .await
+            .unwrap();
+        assert_eq!((reply.order_id.as_str(), reply.level), ("o1", 15));
+        // The reservation stands; only the restock order is taken back.
+        assert_eq!(stock.facts("o1").0, "RESERVED");
+        let level = stock.level("mug");
+        assert_eq!(
+            (level.level, level.reserved, level.restock_status.as_str()),
+            (15, 85, "NONE")
+        );
+
+        // The next reservation that leaves the level low orders the restock again.
+        flaky.down.store(false, Ordering::SeqCst);
+        let next = ReserveStock {
+            order_id: "o2".into(),
+            sku: "mug".into(),
+            quantity: 1,
+        };
+        app.commands()
+            .send_command(&next, SendOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(stock.level("mug").restock_status, "ORDERED");
         app.shutdown().await;
     }
 }

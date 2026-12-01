@@ -560,9 +560,10 @@ command changed is restored while it is still the one the command set (a stock l
 a restock whose units another order reserved meanwhile stands without its event, and a repeat finds nothing to
 release, or adds again); the retryable failure is the library's
 retryable marker, which a caller sees as `HANDLER_ERROR` ([http.md](http.md#the-story): a 502). When only the
-`stock.StockLow` of a `stock.ReserveStock` cannot be published, the restock order alone is taken back (the
-reservation's `stock.StockReserved` is out) and the command still answers the retryable failure; a repeat answers the
-reservation's first reply, and the next reservation that leaves the level low asks for a restock again. Likewise
+`stock.StockLow` of a `stock.ReserveStock` cannot be published, the reservation happened (its `stock.StockReserved` is
+out), so the command answers its reply, a success; only the restock order is taken back (the SKU's restock status,
+reason and id are again what they were before) and the failure is logged, and the next reservation that leaves the
+level low asks for a restock again. Likewise
 `example-b`'s handler of `orders.OrderCancelled` takes its release back when `stock.StockReleased` cannot be published,
 and fails, so the event is handled again.
 
