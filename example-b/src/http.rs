@@ -227,20 +227,22 @@ impl Params {
 }
 
 /// A request body's integer field (contracts/http.md, head of the page), for `#[serde(deserialize_with = "integer")]`:
-/// any JSON number with an integral value (`3`, `3.0`, `3e0`, as JSON Schema's `integer`). A number with a fractional
-/// part, one beyond `i64`, a string, a boolean and `null` are refused (the body is then a 400).
+/// any JSON number with an integral value (`3`, `3.0`, `3e0`, as JSON Schema's `integer`) within a 32-bit signed
+/// integer. A number with a fractional part, one beyond `i32` (above 2147483647), a string, a boolean and `null` are
+/// refused (the body is then a 400).
 pub fn integer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
     use serde::Deserialize;
     use serde::de::Error;
-    /// 2^63: the first integral `f64` beyond `i64`.
-    const BEYOND: f64 = 9_223_372_036_854_775_808.0;
     let number = serde_json::Number::deserialize(deserializer)?;
+    let too_large = || D::Error::custom(format!("{number} is too large"));
     if let Some(n) = number.as_i64() {
-        return Ok(n);
+        return i32::try_from(n).map(i64::from).map_err(|_| too_large());
     }
     match number.as_f64() {
-        Some(f) if f.fract() == 0.0 && (-BEYOND..BEYOND).contains(&f) => Ok(f as i64),
-        Some(f) if f.fract() == 0.0 => Err(D::Error::custom(format!("{number} is too large"))),
+        Some(f) if f.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&f) => {
+            Ok(f as i64)
+        }
+        Some(f) if f.fract() == 0.0 => Err(too_large()),
         _ => Err(D::Error::custom(format!("{number} is not an integer"))),
     }
 }

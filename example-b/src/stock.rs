@@ -1164,6 +1164,14 @@ mod tests {
             (r#"{"orderId": "o1", "quantity": 3.0}"#, 3),
             (r#"{"orderId": "o1", "quantity": 3e0}"#, 3),
             (r#"{"orderId": "o1", "quantity": 0.3E2}"#, 30),
+            (
+                r#"{"orderId": "o1", "quantity": 2147483647}"#,
+                2_147_483_647,
+            ),
+            (
+                r#"{"orderId": "o1", "quantity": 2147483647.0}"#,
+                2_147_483_647,
+            ),
         ] {
             let request: ReserveBody = body(raw.as_bytes()).unwrap();
             assert_eq!(request.quantity, quantity, "{raw}");
@@ -1179,6 +1187,9 @@ mod tests {
             r#"{"orderId": "o1"}"#,
             r#"{"orderId": "o1", "quantity": 1e30}"#,
             r#"{"orderId": "o1", "quantity": 9223372036854775808}"#,
+            r#"{"orderId": "o1", "quantity": 3000000000}"#,
+            r#"{"orderId": "o1", "quantity": 2147483648}"#,
+            r#"{"orderId": "o1", "quantity": 3e9}"#,
         ] {
             let refused = body::<ReserveBody>(raw.as_bytes()).map(|r| r.quantity);
             assert!(

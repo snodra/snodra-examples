@@ -40,9 +40,8 @@ class OrdersController(private val caller: OrderCaller) {
         val customer = textField(body, "customer")
         val sku = textField(body, "sku")
         val quantity = intField(body, "quantity", min = 1)
-        requireRequest(quantity <= Int.MAX_VALUE) { "quantity is too large" }
         val orderId = if (body.has("orderId")) textField(body, "orderId") else null
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(caller.place(orderId, customer, sku, quantity.toInt()))
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(caller.place(orderId, customer, sku, quantity))
     }
 
     /** Cancels the order on request (`REQUESTED`); 404 for an order this instance does not know. */

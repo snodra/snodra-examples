@@ -317,10 +317,11 @@ func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 	}
 	// An integer is any JSON number with an integral value.
 	for body, amount := range map[string]int64{
-		`{"orderId":"ord-1","customer":"ada","amount":3.0}`:   3,
-		`{"orderId":"ord-1","customer":"ada","amount":3e0}`:   3,
-		`{"orderId":"ord-1","customer":"ada","amount":2e1}`:   20,
-		`{"orderId":"ord-1","customer":"ada","amount":0.3E2}`: 30,
+		`{"orderId":"ord-1","customer":"ada","amount":3.0}`:        3,
+		`{"orderId":"ord-1","customer":"ada","amount":3e0}`:        3,
+		`{"orderId":"ord-1","customer":"ada","amount":2e1}`:        20,
+		`{"orderId":"ord-1","customer":"ada","amount":0.3E2}`:      30,
+		`{"orderId":"ord-1","customer":"ada","amount":2147483647}`: 2147483647,
 	} {
 		got, err := paymentRequest([]byte(body))
 		if err != nil || got.Amount != amount {
@@ -341,6 +342,9 @@ func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 		`{"orderId":"ord-1","customer":"ada","amount":true}`,
 		`{"orderId":"ord-1","customer":"ada","amount":1e30}`,
 		`{"orderId":"ord-1","customer":"ada","amount":9223372036854775808}`,
+		`{"orderId":"ord-1","customer":"ada","amount":3000000000}`,
+		`{"orderId":"ord-1","customer":"ada","amount":2147483648}`,
+		`{"orderId":"ord-1","customer":"ada","amount":3e9}`,
 		`{"orderId":"ord-1","customer":"ada","amount":1e400}`,
 		`{"orderId":"ord-1","customer":"ada","amount":0.0}`,
 		`{"orderId":"ord-1","customer":"ada","amount":null}`,

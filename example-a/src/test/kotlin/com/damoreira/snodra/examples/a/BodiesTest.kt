@@ -36,7 +36,7 @@ class BodiesTest {
     fun `a text field returns its text`() = assertEquals("k", textField(json("""{"key":"k"}"""), "key"))
 
     @Test
-    fun `an int field that is a string, a boolean, null, a fraction, too large or below the minimum is a bad request`() {
+    fun `an int field that is a string, a boolean, null, a fraction, beyond 32 bits or below the minimum is a bad request`() {
         assertBadRequest { intField(json("""{"n":"3"}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":true}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":null}"""), "n", min = 1) }
@@ -45,17 +45,23 @@ class BodiesTest {
         assertBadRequest { intField(json("""{"n":0.35e1}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":1e30}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":99999999999999999999}"""), "n", min = 1) }
+        assertBadRequest { intField(json("""{"n":3000000000}"""), "n", min = 1) }
+        assertBadRequest { intField(json("""{"n":2147483648}"""), "n", min = 1) }
+        assertBadRequest { intField(json("""{"n":3e9}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":0}"""), "n", min = 1) }
         assertBadRequest { intField(json("""{"n":0.0}"""), "n", min = 1) }
     }
 
     @Test
-    fun `an int field returns its number`() = assertEquals(3L, intField(json("""{"n":3}"""), "n", min = 1))
+    fun `an int field returns its number`() {
+        assertEquals(3, intField(json("""{"n":3}"""), "n", min = 1))
+        assertEquals(2147483647, intField(json("""{"n":2147483647}"""), "n", min = 1))
+    }
 
     @Test
     fun `an int field takes a number with an integral value`() {
-        assertEquals(3L, intField(json("""{"n":3.0}"""), "n", min = 1))
-        assertEquals(3L, intField(json("""{"n":3e0}"""), "n", min = 1))
-        assertEquals(30L, intField(json("""{"n":0.3E2}"""), "n", min = 1))
+        assertEquals(3, intField(json("""{"n":3.0}"""), "n", min = 1))
+        assertEquals(3, intField(json("""{"n":3e0}"""), "n", min = 1))
+        assertEquals(30, intField(json("""{"n":0.3E2}"""), "n", min = 1))
     }
 }

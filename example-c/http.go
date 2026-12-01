@@ -309,8 +309,8 @@ func (f bodyFields) text(name string) (string, error) {
 }
 
 // integer is the field name as a JSON integer of at least minimum: any JSON number with an integral value (3, 3.0,
-// 3e0, as JSON Schema's integer). Missing, null, a string, a boolean or another JSON type, a number with a fractional
-// part and one beyond int64 are a 400.
+// 3e0, as JSON Schema's integer) within a 32-bit signed integer. Missing, null, a string, a boolean or another JSON
+// type, a number with a fractional part and one beyond int32 (above 2147483647) are a 400.
 func (f bodyFields) integer(name string, minimum int64) (int64, error) {
 	raw, ok := f[name]
 	if !ok {
@@ -319,6 +319,9 @@ func (f bodyFields) integer(name string, minimum int64) (int64, error) {
 	value, err := integral(raw)
 	if err != nil {
 		return 0, badRequest("%s %s", name, err)
+	}
+	if value > math.MaxInt32 || value < math.MinInt32 {
+		return 0, badRequest("%s is too large", name)
 	}
 	if value < minimum {
 		return 0, badRequest("%s must be at least %d", name, minimum)

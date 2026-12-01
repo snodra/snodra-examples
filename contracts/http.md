@@ -10,13 +10,14 @@ shown in the path as its default, except `value` (`/ring/query`, `/toy/query`) a
 which are required, and the filters marked optional. A JSON example is given for every request body and every answer;
 the values in them are examples.
 
-A body field has the JSON type its endpoint names. A string field given as a number, boolean, object, array or `null`
-is a 400 `BAD_REQUEST`. A number field follows its schema type, as JSON Schema does: a field of type **integer** (every
+A body field has the JSON type its endpoint names. A string field given as a number, boolean, object, array or `null` is
+a 400 `BAD_REQUEST`. A number field follows its schema type, as JSON Schema does: a field of type **integer** (every
 number field of these bodies, `quantity` and `amount`) accepts any JSON number with an integral value, `3`, `3.0` and
 `3e0` alike, and refuses a number with a fractional part (`3.5`), a string, a boolean and `null` with a 400
 `BAD_REQUEST`; a field of type **number** would accept any JSON number (no endpoint has one). The range checks stand: an
-integer below its endpoint's minimum, or beyond a 64-bit signed integer, is a 400. No service converts one JSON type
-into another. The query-string parameters are not JSON and keep their own rules.
+integer below its endpoint's minimum, or beyond a 32-bit signed integer (above 2147483647, the one bound of every
+integer body field), is a 400. No service converts one JSON type into another. The query-string parameters are not JSON
+and keep their own rules.
 
 Each service has a **neighbour**, the next one in the ring: `example-a` → `example-b` → `example-c` → `example-d` →
 `example-a`.

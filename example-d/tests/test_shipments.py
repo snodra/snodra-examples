@@ -415,6 +415,9 @@ def test_undo_restores_only_the_status_it_set() -> None:
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 0.0}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 1e30}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 9223372036854775808}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 3000000000}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2147483648}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 3e9}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": true}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": null}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2, "shipmentId": ""}',
@@ -444,3 +447,8 @@ def test_a_shipment_body_integer_is_any_number_with_an_integral_value(quantity: 
     request = shipment_request(body)
     assert request == command()
     assert type(request.quantity) is int
+
+
+def test_a_shipment_body_integer_reaches_the_32_bit_bound() -> None:
+    body = b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2147483647}'
+    assert shipment_request(body).quantity == 2147483647

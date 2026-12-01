@@ -40,20 +40,22 @@ def test_error_answer(service, method, path, params, body, status, code):
 
 
 # The integer field of each service's own create endpoint (contracts/http.md, head of the page): a number with a
-# fractional part is refused; tests/story/test_domain.py sends 3.0 to the same field, which is accepted.
-FRACTIONS = {
-    "example-a": ("/orders", {"customer": "ada", "sku": "sku-{u}", "quantity": 3.5}),
-    "example-b": ("/stock/{u}/restock", {"quantity": 3.5}),
-    "example-c": ("/payments", {"orderId": "ord-{u}", "customer": "ada", "amount": 3.5}),
-    "example-d": ("/shipments", {"orderId": "ord-{u}", "customer": "ada", "sku": "widget", "quantity": 3.5}),
+# fractional part, and one beyond a 32-bit signed integer, are refused; tests/story/test_domain.py sends 3.0 to the same
+# field, which is accepted.
+INTEGER_FIELDS = {
+    "example-a": ("/orders", {"customer": "ada", "sku": "sku-{u}"}, "quantity"),
+    "example-b": ("/stock/{u}/restock", {}, "quantity"),
+    "example-c": ("/payments", {"orderId": "ord-{u}", "customer": "ada"}, "amount"),
+    "example-d": ("/shipments", {"orderId": "ord-{u}", "customer": "ada", "sku": "widget"}, "quantity"),
 }
 
 
-def test_an_integer_with_a_fractional_part_is_refused(service):
+@pytest.mark.parametrize("number", [3.5, 3000000000], ids=["fraction", "beyond-32-bits"])
+def test_an_integer_with_a_fraction_or_beyond_32_bits_is_refused(service, number):
     name, client = service
-    u = unique("frac")
-    path, body = FRACTIONS[name]
-    body = {k: v.replace("{u}", u) if isinstance(v, str) else v for k, v in body.items()}
+    u = unique("int")
+    path, fields, field = INTEGER_FIELDS[name]
+    body = {k: v.replace("{u}", u) for k, v in fields.items()} | {field: number}
     response = client.post(path.replace("{u}", u), json=body)
     assert response.status_code == 400, response.text
     assert response.json()["error"] == "BAD_REQUEST", response.text
