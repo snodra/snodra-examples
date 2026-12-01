@@ -556,7 +556,9 @@ repeated with an id already known changes nothing and publishes nothing; its sec
 
 **A failed publish.** A command whose event cannot be published takes its change back and answers the retryable
 failure: a saga's relay sends it again. "Takes back" means the fact of the event goes, and the status or quantity the
-command changed is restored while it is still the one the command set; the retryable failure is the library's
+command changed is restored while it is still the one the command set (a stock level never goes below 0: a release or
+a restock whose units another order reserved meanwhile stands without its event, and a repeat finds nothing to
+release, or adds again); the retryable failure is the library's
 retryable marker, which a caller sees as `HANDLER_ERROR` ([http.md](http.md#the-story): a 502). When only the
 `stock.StockLow` of a `stock.ReserveStock` cannot be published, the restock order alone is taken back (the
 reservation's `stock.StockReserved` is out) and the command still answers the retryable failure; a repeat answers the

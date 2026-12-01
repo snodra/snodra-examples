@@ -403,7 +403,9 @@ impl Stock {
     }
 
     /// Takes back the release `released` when its `stock.StockReleased` could not be published: its fact goes, and while
-    /// the reservation is still `RELEASED` it is `RESERVED` again with its units.
+    /// the reservation is still `RELEASED` and the level still holds its units it is `RESERVED` again with them. A level
+    /// never goes below 0: when the units were reserved by another order meanwhile, the release stands (without its
+    /// event), and a repeat of the command finds nothing to release.
     pub fn unrelease(&self, released: &StockReleased) {
         let mut inner = self.lock();
         Self::drop_fact(
@@ -412,14 +414,20 @@ impl Stock {
             "stock.StockReleased",
             &released.at,
         );
-        let Some(reservation) = inner
+        let still_released = inner
             .reservations
-            .get_mut(&released.order_id)
-            .filter(|r| r.status == RELEASED)
-        else {
+            .get(&released.order_id)
+            .is_some_and(|r| r.status == RELEASED);
+        let units_held = inner
+            .skus
+            .get(&released.sku)
+            .is_some_and(|entry| entry.level.level >= released.quantity);
+        if !still_released || !units_held {
             return;
-        };
-        reservation.status = RESERVED;
+        }
+        if let Some(reservation) = inner.reservations.get_mut(&released.order_id) {
+            reservation.status = RESERVED;
+        }
         let entry = inner.touch(&released.sku);
         let before = entry.level.clone();
         entry.level.level -= released.quantity;
@@ -463,15 +471,21 @@ impl Stock {
         }
     }
 
-    /// Takes back the restock `restocked` of `quantity` when its `stock.StockRestocked` could not be published: the
-    /// level goes down by `quantity`, and a restock it made `DELIVERED` is `ORDERED` again while it is still `DELIVERED`.
+    /// Takes back the restock `restocked` of `quantity` when its `stock.StockRestocked` could not be published: while the
+    /// level still holds `quantity`, it goes down by it, and a restock it made `DELIVERED` is `ORDERED` again while it is
+    /// still `DELIVERED`. A level never goes below 0: when the units were reserved meanwhile, the restock stands (without
+    /// its event), and a repeat of the command adds again, as every `stock.Restock` does.
     pub fn unrestock(&self, sku: &str, quantity: i64, restocked: &Restocked) {
         let mut inner = self.lock();
         let Some(entry) = inner.skus.get_mut(sku) else {
             return;
         };
+        if entry.level.level < quantity {
+            // Reserved meanwhile: a level never goes below 0, so the restock stands (without its event).
+            return;
+        }
         let before = entry.level.clone();
-        entry.level.level = entry.level.level.saturating_sub(quantity);
+        entry.level.level -= quantity;
         if restocked.delivered && entry.level.restock_status == DELIVERED {
             entry.level.restock_status = ORDERED.to_string();
         }
@@ -1196,6 +1210,18 @@ mod tests {
         assert_eq!(restocked.level.restock_status, "DELIVERED");
         stock.unrestock("mug", 100, &restocked);
         assert_eq!(level(&stock, "mug"), (100, 0, "ORDERED".to_string()));
+        // Units reserved between the change and the failed publish: the level never goes below 0, the change stands.
+        stock.reserve("o2", "mug", 85).unwrap();
+        let released = stock.release("o2").unwrap();
+        stock.reserve("o3", "mug", 100).unwrap();
+        stock.unrelease(&released);
+        assert_eq!(level(&stock, "mug"), (0, 100, "ORDERED".to_string()));
+        assert_eq!(stock.facts("o2").0, "RELEASED");
+        let restocked = stock.restock("mug", 100);
+        stock.reserve("o4", "mug", 70).unwrap();
+        stock.unrestock("mug", 100, &restocked);
+        let l = stock.level("mug");
+        assert_eq!((l.level, l.restock_status.as_str()), (30, "DELIVERED"));
         // A restock that delivered nothing leaves the status alone when taken back.
         let plain = stock.restock("cup", 5);
         stock.unrestock("cup", 5, &plain);
