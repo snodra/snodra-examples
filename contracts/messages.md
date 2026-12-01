@@ -1438,7 +1438,11 @@ published. Otherwise the saga ends and publishes nothing. So:
 - a restock whose SKU has a newer current restock (a later `stock.StockLow` after a hand restock) ends at its timeout
   with nothing published; the newer saga runs on its own and alone decides the SKU's `restockStatus`;
 - a `stock.SupplierDelivered` always sends `stock.Restock`, which adds `RESTOCK_QUANTITY` whatever the SKU's state, and
-  turns `restockStatus` into `DELIVERED` only when it is `ORDERED` (whichever restock made it `ORDERED`).
+  turns `restockStatus` into `DELIVERED` only when it is `ORDERED` (whichever restock made it `ORDERED`);
+- two outcomes of one restock can race (below): a failure that finds the SKU already `FAILED` by this restock with
+  another `reason`, or a `stock.SupplierDelivered` that finds it `FAILED` by this restock, fails its handling, which is
+  attempted again and then finds the saga ended. So a delivered restock never leaves the SKU `FAILED`, and the
+  `restockReason` is the `reason` of the `stock.RestockFailed` published.
 
 **payments.Payment** (`example-c`), started by `payments.PaymentRequested`, associated by `paymentId`. The partner job
 is `{jobId: paymentId, name: customer}`. `example-c`: the partner is polled for every job (no reply target is sent).
@@ -1475,10 +1479,10 @@ command that follows the event never meets the old status: `payments.PaymentAuth
 `shipping.ShipmentCancelled` → `CANCELLED` with its `reason`; `stock.RestockFailed` → `restockStatus` `FAILED` and
 `restockReason` its `reason` (only under the condition of *Failing a restock* above). A payment that is `DECLINED`
 or `REFUNDED`, or a shipment that is `CANCELLED` or `DELIVERED`, is never overwritten by a saga's outcome, and the
-event is then not published. Two outcomes of one payment or shipment saga can race (an event's handling beside a
-deadline's, which the library runs side by side and keeps the one that commits first): an outcome that finds another
-outcome of the same saga already set in memory, not committed yet, fails its handling, which is attempted again and
-then finds the saga as the first one left it. So a status, its fact and its event always agree.
+event is then not published. Two outcomes of one payment, shipment or restock saga can race (an event's handling
+beside a deadline's, which the library runs side by side and keeps the one that commits first): an outcome that finds
+another outcome of the same saga already set in memory, not committed yet, fails its handling, which is attempted
+again and then finds the saga as the first one left it. So a status, its fact and its event always agree.
 
 ## Plain event handlers
 

@@ -13,6 +13,12 @@
 //!
 //! The facts of `examples.OrderFacts` (`facts.rs`) are the story events this instance published for an order, kept
 //! here as they are made.
+//!
+//! A command changes the state under the lock and publishes outside it (the outbox is a database write). When the
+//! publish fails, the change is taken back ([`Stock::unreserve`], [`Stock::unlow`], [`Stock::unrelease`],
+//! [`Stock::unrestock`]: the fact always, the rest only while it is still what the command made) and the command
+//! fails, so a repeat finds the state it found. When only `stock.StockLow` fails, the restock order alone is taken
+//! back: the reservation's event is already out.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -124,6 +130,40 @@ pub struct Reserved {
     pub reply: StockReservation,
     pub reserved: Option<StockReserved>,
     pub low: Option<StockLow>,
+    /// What `low` replaced, to take the restock order back ([`Stock::unlow`]).
+    replaced: Option<Restocking>,
+}
+
+/// An SKU's restock as it was before a `stock.StockLow` replaced it: its status, reason and id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Restocking {
+    status: String,
+    reason: String,
+    restock_id: String,
+}
+
+/// What a restock did: the SKU after it, and whether it turned an `ORDERED` restock into `DELIVERED` (to take it back,
+/// [`Stock::unrestock`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restocked {
+    pub level: StockLevel,
+    delivered: bool,
+}
+
+/// A restock saga's outcome met another outcome of the same restock that has not committed yet: the handling fails and
+/// is attempted again, and then finds the saga as the first one left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestockRace(pub String);
+
+impl From<RestockRace> for MessagingError {
+    /// The saga handler's failure: its handling is attempted again.
+    fn from(e: RestockRace) -> MessagingError {
+        MessagingError::RemoteHandler {
+            type_name: "stock.Restocking".to_string(),
+            message: e.0,
+            details: Vec::new(),
+        }
+    }
 }
 
 /// A reservation refused: `quantity` is above the SKU's `level`.
@@ -192,6 +232,7 @@ impl Stock {
                 reply: existing.reply.clone(),
                 reserved: None,
                 low: None,
+                replaced: None,
             });
         }
         let entry = inner.touch(sku);
@@ -207,7 +248,13 @@ impl Stock {
         entry.level.reserved = entry.level.reserved.saturating_add(quantity);
         let level = entry.level.level;
         let at = now();
+        let mut replaced = None;
         let low = (level <= LOW_LEVEL && entry.level.restock_status != ORDERED).then(|| {
+            replaced = Some(Restocking {
+                status: entry.level.restock_status.clone(),
+                reason: entry.level.restock_reason.clone(),
+                restock_id: entry.restock_id.clone(),
+            });
             let restock_id = uuid::Uuid::new_v4().to_string();
             entry.restock_id = restock_id.clone();
             entry.level.restock_status = ORDERED.to_string();
@@ -248,7 +295,72 @@ impl Stock {
             reply,
             reserved: Some(reserved),
             low,
+            replaced,
         })
+    }
+
+    /// Takes back the reservation `reserved` made for `order_id` when its `stock.StockReserved` could not be published:
+    /// its fact goes; while it is still `RESERVED`, the reservation goes and its units come back; and its restock order,
+    /// if it made one, is taken back ([`Stock::unlow`]).
+    pub fn unreserve(&self, order_id: &str, reserved: &Reserved) {
+        let Some(event) = &reserved.reserved else {
+            return;
+        };
+        {
+            let mut inner = self.lock();
+            Self::drop_fact(&mut inner, order_id, "stock.StockReserved", &event.at);
+            if inner
+                .reservations
+                .get(order_id)
+                .is_some_and(|r| r.status == RESERVED)
+            {
+                inner.reservations.remove(order_id);
+                let entry = inner.touch(&event.sku);
+                let before = entry.level.clone();
+                entry.level.level = entry.level.level.saturating_add(event.quantity);
+                entry.level.reserved -= event.quantity;
+                let after = entry.level.clone();
+                self.changed(&before, &after);
+            }
+        }
+        self.unlow(reserved);
+    }
+
+    /// Takes back the restock order a reservation made when its `stock.StockLow` could not be published: while the SKU's
+    /// current restock is still that one and `ORDERED`, its status, reason and id are again what they were before, so
+    /// a later reservation asks for a restock again.
+    pub fn unlow(&self, reserved: &Reserved) {
+        let (Some(low), Some(replaced)) = (&reserved.low, &reserved.replaced) else {
+            return;
+        };
+        let mut inner = self.lock();
+        let Some(entry) = inner.skus.get_mut(&low.sku) else {
+            return;
+        };
+        if entry.restock_id != low.restock_id || entry.level.restock_status != ORDERED {
+            return;
+        }
+        let before = entry.level.clone();
+        entry.restock_id = replaced.restock_id.clone();
+        entry.level.restock_status = replaced.status.clone();
+        entry.level.restock_reason = replaced.reason.clone();
+        let after = entry.level.clone();
+        self.changed(&before, &after);
+    }
+
+    /// Removes the fact `type_name` at `at` of `order_id` (called with the state locked).
+    fn drop_fact(inner: &mut Inner, order_id: &str, type_name: &str, at: &str) {
+        if let Some(facts) = inner.facts.get_mut(order_id) {
+            if let Some(i) = facts
+                .iter()
+                .rposition(|f| f.type_name == type_name && f.at == at)
+            {
+                facts.remove(i);
+            }
+            if facts.is_empty() {
+                inner.facts.remove(order_id);
+            }
+        }
     }
 
     /// Releases the reservation of `order_id` when it is `RESERVED`: the `stock.StockReleased` to publish, `None` when
@@ -278,6 +390,32 @@ impl Stock {
         Some(released)
     }
 
+    /// Takes back the release `released` when its `stock.StockReleased` could not be published: its fact goes, and while
+    /// the reservation is still `RELEASED` it is `RESERVED` again with its units.
+    pub fn unrelease(&self, released: &StockReleased) {
+        let mut inner = self.lock();
+        Self::drop_fact(
+            &mut inner,
+            &released.order_id,
+            "stock.StockReleased",
+            &released.at,
+        );
+        let Some(reservation) = inner
+            .reservations
+            .get_mut(&released.order_id)
+            .filter(|r| r.status == RELEASED)
+        else {
+            return;
+        };
+        reservation.status = RESERVED;
+        let entry = inner.touch(&released.sku);
+        let before = entry.level.clone();
+        entry.level.level -= released.quantity;
+        entry.level.reserved = entry.level.reserved.saturating_add(released.quantity);
+        let after = entry.level.clone();
+        self.changed(&before, &after);
+    }
+
     /// The reservation of `order_id`, when `RESERVED`, becomes `COMMITTED`: its units leave `reserved`.
     pub fn commit(&self, order_id: &str) {
         let mut inner = self.lock();
@@ -294,46 +432,88 @@ impl Stock {
         entry.level.reserved -= quantity;
     }
 
-    /// Adds `quantity` to the level of `sku`; a restock `ORDERED` becomes `DELIVERED`. The SKU after it.
-    pub fn restock(&self, sku: &str, quantity: i64) -> StockLevel {
+    /// Adds `quantity` to the level of `sku`; a restock `ORDERED` becomes `DELIVERED`.
+    pub fn restock(&self, sku: &str, quantity: i64) -> Restocked {
         let mut inner = self.lock();
         let entry = inner.touch(sku);
         let before = entry.level.clone();
         entry.level.level = entry.level.level.saturating_add(quantity);
-        if entry.level.restock_status == ORDERED {
+        let delivered = entry.level.restock_status == ORDERED;
+        if delivered {
             entry.level.restock_status = DELIVERED.to_string();
             entry.level.restock_reason = String::new();
         }
         let after = entry.level.clone();
         self.changed(&before, &after);
-        after
+        Restocked {
+            level: after,
+            delivered,
+        }
+    }
+
+    /// Takes back the restock `restocked` of `quantity` when its `stock.StockRestocked` could not be published: the
+    /// level goes down by `quantity`, and a restock it made `DELIVERED` is `ORDERED` again while it is still `DELIVERED`.
+    pub fn unrestock(&self, sku: &str, quantity: i64, restocked: &Restocked) {
+        let mut inner = self.lock();
+        let Some(entry) = inner.skus.get_mut(sku) else {
+            return;
+        };
+        let before = entry.level.clone();
+        entry.level.level = entry.level.level.saturating_sub(quantity);
+        if restocked.delivered && entry.level.restock_status == DELIVERED {
+            entry.level.restock_status = ORDERED.to_string();
+        }
+        let after = entry.level.clone();
+        self.changed(&before, &after);
     }
 
     /// The restock `restock_id` of `sku` failed with `reason` (contracts/messages.md, "Failing a restock"): only while
     /// it is the SKU's current restock and that is `ORDERED` does the SKU become `FAILED` with that reason. Whether the
-    /// saga publishes `stock.RestockFailed`: `true` also when this restock already failed the SKU (the saga's handler
-    /// run again), so a repeat publishes what the first run would have.
-    pub fn restock_failed(&self, sku: &str, restock_id: &str, reason: &str) -> bool {
+    /// saga publishes `stock.RestockFailed`: `true` also when this restock already failed the SKU with the same reason
+    /// (the saga's handler run again), so a repeat publishes what the first run would have. A failure with another
+    /// reason meets an outcome of the same saga that has not committed yet: [`RestockRace`], nothing changes.
+    pub fn restock_failed(
+        &self,
+        sku: &str,
+        restock_id: &str,
+        reason: &str,
+    ) -> Result<bool, RestockRace> {
         let mut inner = self.lock();
         let Some(entry) = inner.skus.get_mut(sku) else {
-            return false;
+            return Ok(false);
         };
         let current = !restock_id.is_empty() && entry.restock_id == restock_id;
         if !current {
-            return false;
+            return Ok(false);
         }
         if entry.level.restock_status == FAILED {
-            return true;
+            if entry.level.restock_reason == reason {
+                return Ok(true);
+            }
+            return Err(RestockRace(format!(
+                "restock {restock_id} of {sku} already failed with {}, not {reason}",
+                entry.level.restock_reason
+            )));
         }
         if entry.level.restock_status != ORDERED {
-            return false;
+            return Ok(false);
         }
         let before = entry.level.clone();
         entry.level.restock_status = FAILED.to_string();
         entry.level.restock_reason = reason.to_string();
         let after = entry.level.clone();
         self.changed(&before, &after);
-        true
+        Ok(true)
+    }
+
+    /// Whether the restock `restock_id` is the SKU's current one and has failed it: a delivery of that restock meets
+    /// an outcome of its saga that has not committed yet.
+    pub fn failed_by(&self, sku: &str, restock_id: &str) -> bool {
+        self.lock().skus.get(sku).is_some_and(|entry| {
+            !restock_id.is_empty()
+                && entry.restock_id == restock_id
+                && entry.level.restock_status == FAILED
+        })
     }
 
     /// The SKU as it is now, its initial level when never touched (a read does not touch it).
@@ -391,11 +571,18 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
             async move {
                 at_least_one(cmd.quantity)?;
                 let reserved = stock.reserve(&cmd.order_id, &cmd.sku, cmd.quantity)?;
-                if let Some(event) = &reserved.reserved {
-                    events.publish(event, Some(&event.order_id)).await?;
+                if let Some(event) = &reserved.reserved
+                    && let Err(e) = events.publish(event, Some(&event.order_id)).await
+                {
+                    stock.unreserve(&cmd.order_id, &reserved);
+                    return Err(e);
                 }
                 if let Some(low) = &reserved.low {
-                    events.publish(low, Some(&low.sku)).await?;
+                    if let Err(e) = events.publish(low, Some(&low.sku)).await {
+                        // The reservation's event is out: only the restock order is taken back.
+                        stock.unlow(&reserved);
+                        return Err(e);
+                    }
                     tracing::info!(
                         "{} is low ({}): restock {}",
                         low.sku,
@@ -411,7 +598,10 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
             async move {
                 let released = match stock.release(&cmd.order_id) {
                     Some(event) => {
-                        events.publish(&event, Some(&event.order_id)).await?;
+                        if let Err(e) = events.publish(&event, Some(&event.order_id)).await {
+                            stock.unrelease(&event);
+                            return Err(e);
+                        }
                         true
                     }
                     None => false,
@@ -426,15 +616,18 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
             let (stock, events) = (restocking.clone(), restock_events.clone());
             async move {
                 at_least_one(cmd.quantity)?;
-                let level = stock.restock(&cmd.sku, cmd.quantity);
+                let done = stock.restock(&cmd.sku, cmd.quantity);
                 let restocked = StockRestocked {
                     sku: cmd.sku.clone(),
                     quantity: cmd.quantity,
-                    level: level.level,
+                    level: done.level.level,
                     at: now(),
                 };
-                events.publish(&restocked, Some(&restocked.sku)).await?;
-                Ok(level)
+                if let Err(e) = events.publish(&restocked, Some(&restocked.sku)).await {
+                    stock.unrestock(&cmd.sku, cmd.quantity, &done);
+                    return Err(e);
+                }
+                Ok(done.level)
             }
         })
         .query::<GetStockLevel, _, _>(move |q, _ctx| {
@@ -762,13 +955,13 @@ mod tests {
     fn a_restock_adds_and_marks_delivered() {
         let stock = Stock::default();
         stock.reserve("o1", "mug", 85).unwrap();
-        let after = stock.restock("mug", 100);
+        let after = stock.restock("mug", 100).level;
         assert_eq!(
             (after.level, after.reserved, after.restock_status.as_str()),
             (115, 85, "DELIVERED")
         );
         // A restock of an SKU never ordered adds and leaves its status.
-        let fresh = stock.restock("cup", 5);
+        let fresh = stock.restock("cup", 5).level;
         assert_eq!((fresh.level, fresh.restock_status.as_str()), (105, "NONE"));
     }
 
@@ -838,20 +1031,125 @@ mod tests {
     fn a_failed_restock_counts_only_for_the_current_ordered_restock() {
         let stock = Stock::default();
         let low = stock.reserve("o1", "mug", 85).unwrap().low.unwrap();
-        assert!(!stock.restock_failed("mug", "another", "TIMEOUT"));
-        assert!(stock.restock_failed("mug", &low.restock_id, "TIMEOUT"));
+        assert_eq!(stock.restock_failed("mug", "another", "TIMEOUT"), Ok(false));
+        assert_eq!(
+            stock.restock_failed("mug", &low.restock_id, "TIMEOUT"),
+            Ok(true)
+        );
         let l = stock.level("mug");
         assert_eq!(
             (l.restock_status.as_str(), l.restock_reason.as_str()),
             ("FAILED", "TIMEOUT")
         );
         // The same failure again (a handler run again) still counts, and changes nothing.
-        assert!(stock.restock_failed("mug", &low.restock_id, "TIMEOUT"));
+        assert_eq!(
+            stock.restock_failed("mug", &low.restock_id, "TIMEOUT"),
+            Ok(true)
+        );
         // Restocked by hand: DELIVERED, and the late failure counts no more.
         let other = Stock::default();
         let low = other.reserve("o1", "mug", 85).unwrap().low.unwrap();
         other.restock("mug", 5);
-        assert!(!other.restock_failed("mug", &low.restock_id, "TIMEOUT"));
+        assert_eq!(
+            other.restock_failed("mug", &low.restock_id, "TIMEOUT"),
+            Ok(false)
+        );
         assert_eq!(other.level("mug").restock_status, "DELIVERED");
+    }
+
+    #[test]
+    fn two_outcomes_of_one_restock_race() {
+        let stock = Stock::default();
+        let low = stock.reserve("o1", "mug", 85).unwrap().low.unwrap();
+        assert!(!stock.failed_by("mug", &low.restock_id));
+        assert_eq!(
+            stock.restock_failed("mug", &low.restock_id, "TIMEOUT"),
+            Ok(true)
+        );
+        // Another reason meets the timeout's outcome before it committed: a race, nothing changes.
+        assert!(
+            stock
+                .restock_failed("mug", &low.restock_id, "UNKNOWN_OUTCOME")
+                .is_err()
+        );
+        assert_eq!(stock.level("mug").restock_reason, "TIMEOUT");
+        // A delivery of the same restock sees it failed by it.
+        assert!(stock.failed_by("mug", &low.restock_id));
+        assert!(!stock.failed_by("mug", "another"));
+    }
+
+    #[test]
+    fn a_reservation_whose_event_is_not_published_is_taken_back() {
+        let stock = Stock::default();
+        stock.reserve("o0", "mug", 1).unwrap();
+        let reserved = stock.reserve("o1", "mug", 84).unwrap();
+        assert!(reserved.low.is_some());
+        stock.unreserve("o1", &reserved);
+        // The reservation, its units, its fact and its restock order are gone.
+        assert_eq!(level(&stock, "mug"), (99, 1, "NONE".to_string()));
+        assert_eq!(stock.facts("o1"), ("UNKNOWN".to_string(), vec![]));
+        // Sent again, it reserves and asks for a restock again.
+        let again = stock.reserve("o1", "mug", 84).unwrap();
+        assert!(again.reserved.is_some() && again.low.is_some());
+        assert_eq!(level(&stock, "mug"), (15, 85, "ORDERED".to_string()));
+    }
+
+    #[test]
+    fn a_stock_low_that_is_not_published_takes_back_the_restock_order_alone() {
+        let stock = Stock::default();
+        let first = stock.reserve("o1", "mug", 85).unwrap();
+        stock
+            .restock_failed("mug", &first.low.as_ref().unwrap().restock_id, "TIMEOUT")
+            .unwrap();
+        let reserved = stock.reserve("o2", "mug", 1).unwrap();
+        let low = reserved.low.clone().expect("a new restock");
+        stock.unlow(&reserved);
+        // The reservation stays; the SKU's restock is again the failed one it replaced.
+        let l = stock.level("mug");
+        assert_eq!(
+            (
+                l.level,
+                l.restock_status.as_str(),
+                l.restock_reason.as_str()
+            ),
+            (14, "FAILED", "TIMEOUT")
+        );
+        assert_eq!(stock.facts("o2").0, "RESERVED");
+        // The next reservation asks for a restock again, with a new id.
+        let next = stock
+            .reserve("o3", "mug", 1)
+            .unwrap()
+            .low
+            .expect("asked again");
+        assert_ne!(next.restock_id, low.restock_id);
+    }
+
+    #[test]
+    fn a_release_or_a_restock_whose_event_is_not_published_is_taken_back() {
+        let stock = Stock::default();
+        stock.reserve("o1", "mug", 85).unwrap();
+        let released = stock.release("o1").unwrap();
+        stock.unrelease(&released);
+        assert_eq!(level(&stock, "mug"), (15, 85, "ORDERED".to_string()));
+        let types = |order: &str| {
+            stock
+                .facts(order)
+                .1
+                .into_iter()
+                .map(|f| f.type_name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stock.facts("o1").0, "RESERVED");
+        assert_eq!(types("o1"), ["stock.StockReserved"]);
+        assert!(stock.release("o1").is_some(), "released again");
+
+        let restocked = stock.restock("mug", 100);
+        assert_eq!(restocked.level.restock_status, "DELIVERED");
+        stock.unrestock("mug", 100, &restocked);
+        assert_eq!(level(&stock, "mug"), (100, 0, "ORDERED".to_string()));
+        // A restock that delivered nothing leaves the status alone when taken back.
+        let plain = stock.restock("cup", 5);
+        stock.unrestock("cup", 5, &plain);
+        assert_eq!(level(&stock, "cup"), (100, 0, "NONE".to_string()));
     }
 }

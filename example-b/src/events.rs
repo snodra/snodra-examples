@@ -3,9 +3,10 @@
 //! story. It keeps the last [`CAPACITY`] in memory, newest last, for `GET /events/seen?type=&contains=`
 //! (contracts/http.md).
 //!
-//! Each story event's handler records it, then applies example-b's reaction, if it has one (contracts/messages.md,
+//! Each story event's handler records it and applies example-b's reaction, if it has one (contracts/messages.md,
 //! "Plain event handlers"): `orders.OrderCancelled` releases the order's reservation exactly as `stock.ReleaseStock`
-//! does (publishing `stock.StockReleased`), `orders.OrderCompleted` commits it.
+//! does (publishing `stock.StockReleased`; a publish that fails takes the release back and fails the handling, so it
+//! is handled again, and the event is recorded only after the publish), `orders.OrderCompleted` commits it.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -119,14 +120,18 @@ pub fn register(
     let (releasing, committing) = (stock.clone(), stock.clone());
     builder
         .event::<OrderCancelled, _, _>(move |e, _ctx| {
-            cancelled_seen.add(&e);
             // Whichever comes first, this or stock.ReleaseStock, releases; the other finds nothing.
             let released = releasing.release(&e.order_id);
-            let events = events.clone();
+            let (events, stock, seen) = (events.clone(), releasing.clone(), cancelled_seen.clone());
             async move {
-                if let Some(released) = released {
-                    events.publish(&released, Some(&released.order_id)).await?;
+                if let Some(released) = released
+                    && let Err(err) = events.publish(&released, Some(&released.order_id)).await
+                {
+                    // Taken back, and the event is handled again: recorded once, after the publish.
+                    stock.unrelease(&released);
+                    return Err(err);
                 }
+                seen.add(&e);
                 Ok(())
             }
         })

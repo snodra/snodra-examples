@@ -14,6 +14,11 @@
 //! SKU was restocked by hand meanwhile, or that a newer restock replaced, ends publishing nothing. The handler only
 //! records ([`Stock`] is the instance's memory, not a sender).
 //!
+//! The library may run two handlings of one restock side by side (an event and a deadline) and keeps the one that
+//! commits first. A failure that finds the SKU already failed by this restock with another reason, or a delivery that
+//! finds it failed by this restock, met the other outcome before it committed: the handling fails ([`RestockRace`]),
+//! is attempted again, and then finds the saga ended. So the SKU's status and the events published always agree.
+//!
 //! Every command the saga sends belongs to no order and carries the SKU as routing key.
 
 use std::time::Duration;
@@ -25,7 +30,7 @@ use snodra_messaging::saga::{FailureReason, SagaContext};
 use snodra_messaging::{MessagingError, SagaDefinition, SnodraMessagingBuilder};
 
 use crate::partner::{self, Partner, RESTOCK_JOB_PREFIX};
-use crate::stock::{RESTOCK_QUANTITY, Stock};
+use crate::stock::{RESTOCK_QUANTITY, RestockRace, Stock};
 use crate::story_messages::{
     OrderFromSupplier, PollSupplier, Restock, RestockFailed, StockLow, SupplierDelivered,
 };
@@ -72,7 +77,7 @@ fn fail(
 ) -> Result<(), MessagingError> {
     let sku = s.sku.clone().unwrap_or_default();
     let restock_id = s.restock_id.clone().unwrap_or_default();
-    if stock.restock_failed(&sku, &restock_id, &reason) {
+    if stock.restock_failed(&sku, &restock_id, &reason)? {
         let failed = RestockFailed {
             job_id: s.job_id.clone().unwrap_or_default(),
             sku: sku.clone(),
@@ -92,7 +97,7 @@ pub fn restock_saga(
     stock: Stock,
 ) -> impl FnOnce(SagaDefinition<Restocking>) -> SagaDefinition<Restocking> {
     move |d| {
-        let (on_timeout, on_failure) = (stock.clone(), stock);
+        let (on_timeout, on_failure, on_delivery) = (stock.clone(), stock.clone(), stock);
         d.start_on::<StockLow>(
             "jobId",
             |e| Some(job_id_of(&e.restock_id)),
@@ -122,8 +127,17 @@ pub fn restock_saga(
         .on::<SupplierDelivered>(
             "jobId",
             |e| Some(e.job_id.clone()),
-            |s, e, ctx| {
+            move |s, e, ctx| {
                 let sku = s.sku.clone().unwrap_or_else(|| e.sku.clone());
+                let restock_id = s.restock_id.clone().unwrap_or_default();
+                if on_delivery.failed_by(&sku, &restock_id) {
+                    // The timeout or a failed command failed this restock and has not committed yet: this handling
+                    // fails, is attempted again and then finds the saga ended.
+                    return Err(RestockRace(format!(
+                        "restock {restock_id} of {sku} was delivered after it failed"
+                    ))
+                    .into());
+                }
                 ctx.send(
                     &Restock {
                         sku: sku.clone(),
