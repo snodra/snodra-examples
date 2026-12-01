@@ -14,8 +14,8 @@ import snodra
 from example_d.events import EventsSeen, register_events
 from example_d.partner import Partner, register_carrier
 from example_d.shipment_saga import SHIPMENT_SAGA, register_shipment_saga
-from example_d.shipments import CANCELLED, DELIVERED, Shipments, register_shipments
-from example_d.story_messages import CancelShipment, CreateShipment, ShipmentStatus
+from example_d.shipments import CANCELLED, DELIVERED, DISPATCHED, Shipments, register_shipments
+from example_d.story_messages import CancelShipment, CreateShipment, ShipmentCancelled, ShipmentStatus
 
 
 class FakeCarrier:
@@ -156,3 +156,50 @@ async def test_an_unknown_outcome_cancels_the_shipment(running: Running) -> None
         assert await running.store.sagas.sagas.find_live(SHIPMENT_SAGA, "shipmentId", "ship-3") == []
 
     await eventually(ended)
+
+
+class _Context:
+    """What the saga's ``failed`` handler uses of its :class:`snodra.SagaContext`: what it publishes, and the end."""
+
+    def __init__(self) -> None:
+        self.published: list[object] = []
+        self.ended = False
+
+    def publish(self, event: object, key: str | None = None) -> None:
+        self.published.append(event)
+
+    def end(self) -> None:
+        self.ended = True
+
+
+def _failed(command_type: str, reason: str) -> snodra.SagaCommandFailed:
+    return snodra.SagaCommandFailed(
+        saga_id="saga-1", command_type=command_type, idempotency_key="saga-1:4", reason=reason, message=""
+    )
+
+
+async def test_a_poll_that_fails_after_the_dispatch_changes_nothing() -> None:
+    """A poll recorded before the label was ready and given up after it (EXHAUSTED) meets a dispatched shipment: the
+    outcome is known, so it neither cancels the shipment nor ends the saga. Another command's failure still cancels."""
+    app = snodra.App(
+        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        store=snodra.MemoryStore(),
+        event_store=snodra.MemoryEventStore(),
+    )
+    shipments = Shipments()
+    saga_class = register_shipment_saga(app, shipments)
+    shipments.create(CreateShipment(shipment_id="ship-1", order_id="ord-1", customer="ada", sku="mug", quantity=1))
+    assert shipments.settle("ship-1", DISPATCHED) is not None
+    saga = saga_class()
+    saga.shipment_id, saga.order_id, saga.customer, saga.dispatched = "ship-1", "ord-1", "ada", True
+
+    ctx = _Context()
+    await saga.failed(_failed("shipping.PollCarrier", "EXHAUSTED"), ctx)
+    assert (ctx.published, ctx.ended) == ([], False)
+    assert shipments.get("ship-1").status == DISPATCHED
+
+    await saga.failed(_failed("shipping.MarkDelivered", "FAILED"), ctx)
+    assert [type(e) for e in ctx.published] == [ShipmentCancelled]
+    assert ctx.ended
+    shipment = shipments.get("ship-1")
+    assert (shipment.status, shipment.reason) == (CANCELLED, "FAILED")

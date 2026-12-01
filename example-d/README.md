@@ -56,15 +56,18 @@ The partner's errors are classified by the handlers, and the saga relay acts on 
 or a 429 are retryable (the relay sends the command again later, under the same key); a connection that broke after
 the job went out (a `crash-` job) is an unknown outcome, which the saga hears as `UNKNOWN_OUTCOME` and cancels the
 shipment with; another 4xx is a permanent failure (`FAILED`). A poll that fails is always retryable, and a job the
-partner does not know (404) is simply not done yet. Each call to the partner has a connection of its own, 3 seconds to
-connect and 5 to read.
+partner does not know (404) is simply not done yet. A poll sent before the label was ready and given up after the
+dispatch changes nothing: the shipment's outcome is known. Each call to the partner has a connection of its own, 3
+seconds to connect and 5 to read.
 
 The saga sets the outcome in this instance's memory before it records the event, so a command that follows the event
 never meets the old status. A shipment cancelled on request (`POST /shipments/{id}/cancel`) or delivered is never
 overwritten: the saga ends on the shipment's `shipping.ShipmentCancelled`, and an answer that still arrives publishes
 nothing. The library may run an event and a deadline of one saga side by side and keeps the one that commits first:
-an outcome that meets another outcome of the same saga, not yet committed, fails its handling, which is attempted
-again and then finds the saga ended.
+an outcome that meets another outcome of the same saga, not yet committed, fails its handling. The library attempts
+an event's handling twice in quick succession (a deadline's is left for its next claim) and by then finds the saga as
+the winner left it; an event's handling that loses both attempts is parked as a saga failure, and nothing is published
+for it.
 
 ## Dead letters go through the hub
 

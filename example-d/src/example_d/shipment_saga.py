@@ -10,7 +10,8 @@ handler publishes ``shipping.LabelReady`` once the job is done. Then:
   ``deliver`` in 3 seconds, which sends ``shipping.MarkDelivered``; ``shipping.ShipmentDelivered`` ends it;
 - ``label-timeout``: ``shipping.ShipmentCancelled{TIMEOUT}``; ends;
 - a command given up for good (``SagaCommandFailed``): ``ShipmentCancelled{the failure's name}`` (``UNKNOWN_OUTCOME``
-  for a ``crash-`` job); ends;
+  for a ``crash-`` job); ends. Once the shipment is dispatched, a failed ``shipping.PollCarrier`` (a poll sent before
+  the label was ready) changes nothing: the outcome is known;
 - ``shipping.ShipmentCancelled`` (a cancel on request, or its own): ends.
 
 The outcome is set in this instance's memory before the event is recorded (:meth:`Shipments.settle`), so a command
@@ -18,9 +19,10 @@ that follows the event never meets the old status. A shipment ``CANCELLED`` on r
 overwritten and the event is then not published; nor is it for a shipment this instance does not know (lost on
 restart). The library runs two handlings of one saga instance (an event and a deadline) side by side and keeps the
 one that commits first: an outcome that meets another outcome of the same saga not committed yet fails its handling
-(:class:`OutcomeRace`), which is attempted again and then finds the saga as the first one left it. A handler only
-records: no I/O. Every command and event of a shipment carries the order as routing key, except ``LabelReady`` (keyed by
-``shipmentId``).
+(:class:`OutcomeRace`). The library attempts an event's handling twice in quick succession (a deadline's is left for
+its next claim), and by then finds the saga as the first one left it; an event's handling that loses both attempts is
+parked as a saga failure, and nothing is published for it. A handler only records: no I/O. Every command and event
+of a shipment carries the order as routing key, except ``LabelReady`` (keyed by ``shipmentId``).
 """
 
 import logging
@@ -55,11 +57,14 @@ LABEL_TIMEOUT = "label-timeout"
 POLL_CARRIER = "poll-carrier"
 DELIVER = "deliver"
 REASON_TIMEOUT = "TIMEOUT"
+POLL_CARRIER_TYPE = "shipping.PollCarrier"
+"""The wire name of the poll command, as a ``SagaCommandFailed`` names it."""
 
 
-def register_shipment_saga(app: snodra.App, shipments: Shipments) -> None:
-    """Registers the saga on ``app``; its outcomes are set on ``shipments``. The class is defined here so that its
-    handlers reach this app's shipments: the library builds the saga's instances itself, with no arguments."""
+def register_shipment_saga(app: snodra.App, shipments: Shipments) -> type:
+    """Registers the saga on ``app`` and returns its class; its outcomes are set on ``shipments``. The class is defined
+    here so that its handlers reach this app's shipments: the library builds the saga's instances itself, with no
+    arguments."""
 
     @app.saga(SHIPMENT_SAGA)
     class Shipment:
@@ -92,7 +97,10 @@ def register_shipment_saga(app: snodra.App, shipments: Shipments) -> None:
             ctx.cancel_deadlines(POLL_CARRIER)
             at = shipments.settle(self.shipment_id, DISPATCHED)
             if at is None:
-                log.info("the label of shipment %s is ready, and the shipment is final: nothing is published", event)
+                log.info(
+                    "the label of shipment %s is ready, and the shipment is final: nothing is published",
+                    event.shipment_id,
+                )
                 ctx.end()
                 return
             self.dispatched = True
@@ -113,10 +121,17 @@ def register_shipment_saga(app: snodra.App, shipments: Shipments) -> None:
         async def timed_out(self, ctx: snodra.SagaContext) -> None:
             self._cancel(ctx, REASON_TIMEOUT)
 
-        @snodra.saga_command_failed(end=True)
+        @snodra.saga_command_failed()
         async def failed(self, notice: snodra.SagaCommandFailed, ctx: snodra.SagaContext) -> None:
+            if self.dispatched and notice.command_type == POLL_CARRIER_TYPE:
+                # A poll recorded before the label was ready, given up after it: the outcome is known already.
+                log.info(
+                    "shipment %s is dispatched: a failed poll (%s) changes nothing", self.shipment_id, notice.reason
+                )
+                return
             log.info("shipment %s: %s failed for good, %s", self.shipment_id, notice.command_type, notice.reason)
             self._cancel(ctx, notice.reason)
+            ctx.end()
 
         @snodra.saga_event("shipment_id", key=ASSOCIATION, end=True)
         async def cancelled(self, event: ShipmentCancelled) -> None:
@@ -134,3 +149,5 @@ def register_shipment_saga(app: snodra.App, shipments: Shipments) -> None:
                 ShipmentCancelled(shipment_id=self.shipment_id, order_id=self.order_id, reason=reason, at=at),
                 key=self.order_id,
             )
+
+    return Shipment

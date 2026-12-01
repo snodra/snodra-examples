@@ -59,8 +59,10 @@ _OUTCOME_EVENT = {DISPATCHED: _DISPATCHED_EVENT, CANCELLED: _CANCELLED_EVENT}
 
 class OutcomeRace(Exception):
     """A saga's outcome met a status that another outcome of the same saga set and has not committed yet (the label's
-    answer and the timeout, for example): the saga's handler fails, is attempted again, and then finds the saga as
-    the other handler left it."""
+    answer and the timeout, for example): the saga's handling fails. The library attempts an event's handling twice in
+    quick succession (a deadline's is left for its next claim); by then the other handling has usually committed and
+    the saga is found as it left it (ended, or dispatched). An event's handling that loses both attempts is parked as
+    a saga failure, and nothing is published for it."""
 
 
 class Emitter(Protocol):

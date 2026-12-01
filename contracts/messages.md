@@ -1461,8 +1461,13 @@ is `{jobId: shipmentId, name: customer}`. `example-d`: the partner is polled for
 | the deadline `deliver` | sends `shipping.MarkDelivered{shipmentId}` |
 | `shipping.ShipmentDelivered` | ends |
 | the deadline `label-timeout` | publishes `shipping.ShipmentCancelled{reason: TIMEOUT}`; ends |
-| `SagaCommandFailed` | publishes `shipping.ShipmentCancelled{reason: the failure's name}`; ends |
+| `SagaCommandFailed` | publishes `shipping.ShipmentCancelled{reason: the failure's name}`; ends; except a `shipping.PollCarrier` once the shipment is dispatched, which changes nothing (below) |
 | `shipping.ShipmentCancelled` | ends |
+
+Once a saga's outcome is known (`PaymentAuthorized` or `PaymentDeclined`, `ShipmentDispatched`, `SupplierDelivered`),
+a `SagaCommandFailed` of one of its poll commands changes nothing. The payment and restock sagas have ended by then;
+the shipment saga lives on to the delivery, and a `shipping.PollCarrier` sent before the label was ready and given up
+after the dispatch neither cancels the shipment nor ends the saga.
 
 **A saga that publishes an outcome sets the status in the instance's memory before it records the event**, so a
 command that follows the event never meets the old status: `payments.PaymentAuthorized` → `AUTHORIZED`;
