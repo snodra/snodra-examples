@@ -132,13 +132,16 @@ run with the default pace, within 10 minutes of `make up` returning:
   fulfilment saga's `stock.ReserveStock`, `payments.AuthorizePayment`, `payments.CapturePayment` and
   `shipping.CreateShipment` to the other three and its own `orders.ConfirmOrder` and `orders.CompleteOrder`; the
   partner sagas' commands to their own service (`examples.PrintPostcard`, `examples.PrintBanner`,
-  `examples.PollBannerJob`, `stock.OrderFromSupplier`, `stock.PollSupplier`, `stock.Restock`,
-  `payments.SubmitToGateway`, `payments.PollGateway`, `shipping.RequestLabel`, `shipping.PollCarrier`,
-  `shipping.MarkDelivered`; `examples.PollPrintJob` with `example-a`'s first `poll-` toy value);
+  `stock.OrderFromSupplier`, `stock.Restock`, `payments.SubmitToGateway`, `payments.PollGateway`,
+  `shipping.RequestLabel`, `shipping.PollCarrier`, `shipping.MarkDelivered`); and, from the first round whose value has
+  the prefix `poll-` (rounds 1, 5, 9 and so on), the polls of the sagas that poll only for such a value:
+  `examples.PollPrintJob` (`example-a`'s toy), `examples.PollBannerJob` (`example-b`'s toy) and `stock.PollSupplier`
+  (`example-b`'s SKU);
 - **with traffic once an order is cancelled:** `orders.CancelOrder` and `stock.ReleaseStock` from round 2 of
-  `example-a` (out of stock), `payments.RefundPayment` from its round 3 (declined); `stock.ReserveStock` also shows
-  errors, the out-of-stock reservations of rounds 2, 8, 14 and so on. These come once every six rounds, so they can
-  leave the 5-minute window for a while;
+  `example-a` (out of stock), `payments.RefundPayment` from its round 3 (declined). Orders are cancelled in the rounds
+  where `r % 6` is 2, 3 and 5 and refunded in 3 and 5, so these types come back several times in every six rounds and
+  stay in the hubs' 5-minute window. Only the errors of `stock.ReserveStock`, the out-of-stock reservations of rounds
+  2, 8, 14 and so on, come once every six rounds;
 - **without traffic, because no round sends them:** `shipping.CancelShipment` (it would go out for an order cancelled
   after its shipment was requested), the four list queries (`orders.ListOrders`, `stock.ListStock`,
   `payments.ListPayments`, `shipping.ListShipments`), the four watch queries (`orders.WatchOrder`,
@@ -147,8 +150,11 @@ run with the default pace, within 10 minutes of `make up` returning:
 
 With `make up EXAMPLES_THROUGH_HUB=false` the services keep their libraries' default: a command, or a point query not
 registered as shared, that a service sends to a type it handles itself is answered inside the service, without a hub,
-and the hubs count none of it, so the types that only their owner sends (the point queries, `orders.PlaceOrder`, the
-sagas' commands to their own service, the toys sent through `/toy/*`) show without traffic.
+and the hubs count none of it. So the types that only their owner sends (the four point queries, `orders.PlaceOrder`,
+and the sagas' commands to their own service: `orders.ConfirmOrder`, `orders.CompleteOrder`, `orders.CancelOrder`,
+`stock.Restock`, the partner sagas' submits and polls, `shipping.MarkDelivered`) show without traffic. The toy commands
+and queries, and `stock.ReserveStock`, `payments.AuthorizePayment` and `shipping.CreateShipment`, keep their traffic,
+since another service sends them too (the ring predecessor, the fulfilment saga); only their owner leaves the senders.
 
 What appeared when, on one run with the default pace, counted from `make up` returning:
 
@@ -247,7 +253,7 @@ The full description is in [contracts/http.md, GET /schedule](contracts/http.md#
 |---|---|
 | `make up` | Generates the dev-only secrets, builds the images, starts the sandbox with the schedule on, waits until it is healthy and prints the addresses. |
 | `make quiet` | The same, with the schedule off: the services send nothing on their own. |
-| `make scale SERVICE=<name> N=<n>` | Runs `n` instances of one example service, for example `make scale SERVICE=example-c N=2`. Each instance runs its own schedule. A fixed host port can belong to one container only, so under `make scale` Docker picks the host ports of all four example services: `make ps` shows them. `make up` or `make quiet` afterwards brings back one instance of each on the usual ports. `make scale` after `make quiet` brings the schedule back, unless you give it `EXAMPLES_SCHEDULE=off`. The postcard and banner outcomes (`GET /postcards/{jobId}`, `GET /banners/{jobId}`) are kept in memory by the instance that handled the event; with several instances, ask each. The order story's state (orders, stock, payments, shipments and their facts) is in memory and per instance too: an order's state may sit on another instance than the one you ask, so ask each instance, or ask them all at once with `GET /scatter/order-facts?orderId=<id>`. Every request goes through a hub: a command reaches the instance of its routing key, through either hub, but a point query (`GET /orders/{orderId}`, `/stock/{sku}`, `/payments/{paymentId}`, `/shipments/{shipmentId}`, `/toy/query`) reaches any instance, so it may answer 404, an initial level or a count of 0 from an instance that does not hold the record, and a round's `story.query` may then fail. |
+| `make scale SERVICE=<name> N=<n>` | Runs `n` instances of one example service, for example `make scale SERVICE=example-c N=2`. Each instance runs its own schedule. A fixed host port can belong to one container only, so under `make scale` Docker picks the host ports of all four example services: `make ps` shows them. `make up` or `make quiet` afterwards brings back one instance of each on the usual ports. `make scale` after `make quiet` brings the schedule back, unless you give it `EXAMPLES_SCHEDULE=off`. The postcard and banner outcomes (`GET /postcards/{jobId}`, `GET /banners/{jobId}`) are kept in memory by the instance that handled the event; with several instances, ask each. The order story's state (orders, stock, payments, shipments and their facts) is in memory and per instance too: an order's state may sit on another instance than the one you ask, so ask each instance, or ask them all at once with `GET /scatter/order-facts?orderId=<id>`. Every request goes through a hub (`make scale` keeps the sandbox's `EXAMPLES_THROUGH_HUB`): a command with a routing key (the story's) reaches the instance of its key, through either hub; a command without one (`/toy/command`, `/ring/command`) reaches whichever instance the hub picks among those that can take it, as an unkeyed request; and a point query (`GET /orders/{orderId}`, `/stock/{sku}`, `/payments/{paymentId}`, `/shipments/{shipmentId}`, `/toy/query`) reaches any instance, so it may answer 404, an initial level or a count of 0 from an instance that does not hold the record, and a round's `story.query` may then fail. |
 | `make down` | Removes the sandbox's containers, volumes and networks, and nothing else. |
 | `make test` | Runs the tests under `make quiet`, then runs `make up` again if the schedule was on. |
 | `make test-all` | The same, with the disruptive tests too (they scale and recreate containers). |
@@ -265,7 +271,7 @@ Each service owns one toy and sends its neighbour's toy through a hub, in a ring
 `example-c` → `example-d` → `example-a`. All four serve the five shared queries. Every service is connected to both
 hubs, and every request between services goes through one of them. In the sandbox a request a service sends to a type
 it handles itself goes through a hub too: `infra/compose.yaml` turns on, for each service, its library's setting to send
-every command and query through a hub (`EXAMPLES_THROUGH_HUB`, on by default), so the hubs count every request and the
+every command and query through a hub (`EXAMPLES_THROUGH_HUB`, `true` by default), so the hubs count every request and the
 dashboards show the traffic of every type that is sent. With the libraries' default, off, a command, or a point query
 not registered as shared, that a service sends to a type it handles itself is answered inside the service by its own
 handler, without a hub; a shared, streaming or subscription query goes through a hub even then. Every service publishes its events to
@@ -446,7 +452,8 @@ In the sandbox the sagas' commands to their own service (`orders.ConfirmOrder`, 
 `orders.CancelOrder`, and the partner sagas' commands) go through a hub too, so the same relay rules apply to them:
 while no hub answers for the service (both hubs stopped, or the service reconnecting after a restart), they are retried
 on the relay's backoff and what the saga records after them waits behind them, instead of being answered at once inside
-the service.
+the service. Being requests through a hub, they are also subject to the hub's request timeout, which an in-process
+answer is not.
 
 ### One round of the schedule
 

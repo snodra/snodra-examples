@@ -1388,11 +1388,11 @@ orderId, status, facts}`:
 ## The story's sagas
 
 Each service runs one saga of the story. "Send" is a saga command, with the library's idempotency key, through a hub to
-its owner. In the sandbox a command to the saga's own service goes through a hub too, as every command does there (with
-the library's default it is answered inside the service by its own handler), so the relay's rules below, its retries
-while no hub or no owner answers included, apply to it as to the others; a command that fails for good comes back to the
-saga as the library's local `SagaCommandFailed` notice, whose `reason` is the failure's name ([The story:
-values](#the-story-values)). "End" ends the saga: what arrives for it later is ignored.
+its owner when the owner is another service. In the sandbox a command to the saga's own service goes through a hub too,
+as every command does there (with the library's default it is answered inside the service by its own handler), so the
+relay's rules below, its retries while no hub or no owner answers included, apply to it as to the others; a command that
+fails for good comes back to the saga as the library's local `SagaCommandFailed` notice, whose `reason` is the failure's
+name ([The story: values](#the-story-values)). "End" ends the saga: what arrives for it later is ignored.
 
 **orders.Fulfilment** (`example-a`), started by `orders.OrderPlaced`, associated by `orderId`. Its state is the
 order's fields and five flags: *payment requested*, *shipment requested*, *captured*, *delivered*, *cancelling*. Every
