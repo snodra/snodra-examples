@@ -139,10 +139,15 @@ def json_object(body: bytes, what: str) -> dict[str, Any]:
     return value
 
 
+# 2**63: the first integer beyond a 64-bit signed one.
+_BEYOND_INT64 = 2**63
+
+
 class BodyFields:
     """The fields of a request body that is a JSON object. Each field has the JSON type its endpoint names: a string
-    given as a number, boolean, object, array or ``null``, and a number given as a string, a boolean or with a fraction
-    (``2.0``, ``1e2``), are a 400; nothing is converted (contracts/http.md)."""
+    given as a number, boolean, object, array or ``null`` is a 400. An integer is any JSON number with an integral
+    value (``3``, ``3.0``, ``3e0``, as JSON Schema's ``integer``); a number with a fractional part, a string, a boolean
+    and ``null`` are a 400. Nothing is converted from one JSON type into another (contracts/http.md)."""
 
     def __init__(self, body: bytes, what: str) -> None:
         self._fields = json_object(body, what)
@@ -161,11 +166,15 @@ class BodyFields:
         return value
 
     def integer(self, name: str, minimum: int) -> int:
-        """``name``, a JSON integer of at least ``minimum`` (``true`` is no integer, although Python's ``bool`` is an
-        ``int``)."""
+        """``name``, a JSON number with an integral value (``3.0`` is 3) of at least ``minimum``, and within a 64-bit
+        signed integer (``true`` is no integer, although Python's ``bool`` is an ``int``)."""
         value = self._fields.get(name)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
         if isinstance(value, bool) or not isinstance(value, int):
             raise ApiError.bad_request(f"{name} must be a JSON integer")
+        if not -_BEYOND_INT64 <= value < _BEYOND_INT64:
+            raise ApiError.bad_request(f"{name} is too large")
         if value < minimum:
             raise ApiError.bad_request(f"{name} must be at least {minimum}")
         return value

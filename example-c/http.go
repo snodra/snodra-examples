@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -307,19 +308,46 @@ func (f bodyFields) text(name string) (string, error) {
 	return value, nil
 }
 
-// integer is the field name as a JSON integer of at least minimum; missing, null, a string, a number with a fraction
-// or an exponent, or another JSON type is a 400.
+// integer is the field name as a JSON integer of at least minimum: any JSON number with an integral value (3, 3.0,
+// 3e0, as JSON Schema's integer). Missing, null, a string, a boolean or another JSON type, a number with a fractional
+// part and one beyond int64 are a 400.
 func (f bodyFields) integer(name string, minimum int64) (int64, error) {
 	raw, ok := f[name]
 	if !ok {
 		return 0, badRequest("%s is required", name)
 	}
-	var value int64
-	if isNull(raw) || json.Unmarshal(raw, &value) != nil {
-		return 0, badRequest("%s must be a JSON integer", name)
+	value, err := integral(raw)
+	if err != nil {
+		return 0, badRequest("%s %s", name, err)
 	}
 	if value < minimum {
 		return 0, badRequest("%s must be at least %d", name, minimum)
 	}
 	return value, nil
+}
+
+// beyondInt64 is 2^63, the first integral float64 beyond int64.
+const beyondInt64 = 1 << 63
+
+// integral is raw, a JSON number, as an int64 when its value is integral: 3, 3.0 and 3e0 are 3. A JSON string holding
+// a number is no number here (json.Number would take it).
+func integral(raw json.RawMessage) (int64, error) {
+	literal := string(bytes.TrimSpace(raw))
+	var number json.Number
+	if literal == "" || literal[0] == '"' || json.Unmarshal([]byte(literal), &number) != nil {
+		return 0, errors.New("must be a JSON integer")
+	}
+	if n, err := strconv.ParseInt(literal, 10, 64); err == nil {
+		return n, nil
+	}
+	f, err := strconv.ParseFloat(literal, 64)
+	switch {
+	case err != nil && !errors.Is(err, strconv.ErrRange):
+		return 0, errors.New("must be a JSON integer")
+	case math.IsInf(f, 0) || (f == math.Trunc(f) && (f >= beyondInt64 || f < -beyondInt64)):
+		return 0, errors.New("is too large")
+	case f != math.Trunc(f):
+		return 0, errors.New("must be a JSON integer")
+	}
+	return int64(f), nil
 }

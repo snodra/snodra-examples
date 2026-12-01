@@ -4,6 +4,8 @@ anything."""
 
 import pytest
 
+from conftest import unique
+
 pytestmark = pytest.mark.parity
 
 # (what is sent, the method, the path, the query, the JSON body, the status, the `error` code)
@@ -35,3 +37,23 @@ def test_error_answer(service, method, path, params, body, status, code):
     answer = response.json()
     assert answer["error"] == code, answer
     assert isinstance(answer["message"], str), answer
+
+
+# The integer field of each service's own create endpoint (contracts/http.md, head of the page): a number with a
+# fractional part is refused; tests/story/test_domain.py sends 3.0 to the same field, which is accepted.
+FRACTIONS = {
+    "example-a": ("/orders", {"customer": "ada", "sku": "sku-{u}", "quantity": 3.5}),
+    "example-b": ("/stock/{u}/restock", {"quantity": 3.5}),
+    "example-c": ("/payments", {"orderId": "ord-{u}", "customer": "ada", "amount": 3.5}),
+    "example-d": ("/shipments", {"orderId": "ord-{u}", "customer": "ada", "sku": "widget", "quantity": 3.5}),
+}
+
+
+def test_an_integer_with_a_fractional_part_is_refused(service):
+    name, client = service
+    u = unique("frac")
+    path, body = FRACTIONS[name]
+    body = {k: v.replace("{u}", u) if isinstance(v, str) else v for k, v in body.items()}
+    response = client.post(path.replace("{u}", u), json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == "BAD_REQUEST", response.text

@@ -171,6 +171,23 @@ def test_a_repeated_command_changes_nothing(domain, hub):
     _assert_count(hub, d, key, 1)
 
 
+# The integer field of each domain's create (contracts/http.md, head of the page).
+INTEGER_FIELD = {"example-a": "quantity", "example-b": "quantity", "example-c": "amount", "example-d": "quantity"}
+
+
+def test_an_integer_field_takes_an_integral_number(domain):
+    d, client = domain
+    field = INTEGER_FIELD[d.service]
+    refused = create(client, d.service, unique("frac"), **{field: 3.5})
+    assert (refused.status_code, refused.json()["error"]) == (400, "BAD_REQUEST"), refused.text
+    ident = unique("whole")
+    response = create(client, d.service, ident, **{field: 3.0})
+    assert response.status_code == d.created, response.text
+    body = get(client, d.service, ident).json()
+    value = body["level"] if d.service == "example-b" else body[field]  # a restock of 3 adds to the initial 100
+    assert type(value) is int and value == (103 if d.service == "example-b" else 3), body
+
+
 # (service, what is sent, method, path, JSON body, status, `error`); `{u}` is a value of this run
 ERRORS = [
     ("example-a", "order without fields", "POST", "/orders", {}, 400, "BAD_REQUEST"),
@@ -185,6 +202,8 @@ ERRORS = [
      "HANDLER_ERROR"),
     ("example-b", "restock with a string as quantity", "POST", "/stock/{u}/restock", {"quantity": "5"}, 400,
      "BAD_REQUEST"),
+    ("example-b", "reserve of a quantity with a fractional part", "POST", "/stock/{u}/reserve",
+     {"orderId": "{u}", "quantity": 3.5}, 400, "BAD_REQUEST"),
     ("example-b", "release without orderId", "POST", "/stock/{u}/release", {}, 400, "BAD_REQUEST"),
     ("example-c", "payment without fields", "POST", "/payments", {}, 400, "BAD_REQUEST"),
     ("example-c", "payment of amount 0", "POST", "/payments", {"orderId": "{u}", "customer": "a-{u}", "amount": 0}, 400,

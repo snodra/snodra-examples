@@ -4,8 +4,9 @@ import tools.jackson.databind.JsonNode
 
 /*
  * Reading a JSON body field with the JSON type its endpoint names (contracts/http.md, head of the page): a string field
- * given as a number, boolean, object, array or null, and a number field given as a string or with a fraction, is a 400
- * `BAD_REQUEST`. Nothing is converted from one type into another.
+ * given as a number, boolean, object, array or null is a 400 `BAD_REQUEST`. An integer field takes any JSON number
+ * with an integral value (`3`, `3.0`, `3e0`, as JSON Schema's `integer`) and refuses a number with a fractional part,
+ * a string, a boolean and null with a 400. Nothing is converted from one JSON type into another.
  */
 
 /** The string field [name] of [body]; blank is refused unless [blankAllowed]. */
@@ -17,11 +18,12 @@ fun textField(body: JsonNode, name: String, blankAllowed: Boolean = false): Stri
     return text
 }
 
-/** The integer field [name] of [body], at least [min]. */
+/** The integer field [name] of [body]: a JSON number with an integral value (`3.0` is 3), at least [min]. */
 fun intField(body: JsonNode, name: String, min: Long): Long {
     val value = body.get(name)
-    requireRequest(value != null && value.isIntegralNumber && value.canConvertToLong()) { "$name must be a JSON integer" }
-    val number = value!!.asLong()
+    requireRequest(value != null && value.isNumber && value.canConvertToExactIntegral()) { "$name must be a JSON integer" }
+    requireRequest(value!!.canConvertToLong()) { "$name is too large" }
+    val number = value.asLong()
     requireRequest(number >= min) { "$name must be at least $min" }
     return number
 }

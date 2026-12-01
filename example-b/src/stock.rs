@@ -727,8 +727,9 @@ fn sku_of(sku: &str) -> Result<String, ApiError> {
     Ok(sku.to_string())
 }
 
-/// A request body of the endpoint's fields, each of the JSON type the endpoint names (a string given as a number, a
-/// number given as a string or with a fraction, a missing field: 400).
+/// A request body of the endpoint's fields, each of the JSON type the endpoint names (a string given as a number, an
+/// integer given as a string or with a fractional part, a missing field: 400; an integer may be written `3.0` or
+/// `3e0`, [`crate::http::integer`]).
 fn body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     serde_json::from_slice(body).map_err(|e| ApiError::bad_request(format!("the body: {e}")))
 }
@@ -751,6 +752,7 @@ fn positive(name: &str, value: i64) -> Result<i64, ApiError> {
 #[serde(rename_all = "camelCase")]
 struct ReserveBody {
     order_id: String,
+    #[serde(deserialize_with = "crate::http::integer")]
     quantity: i64,
 }
 
@@ -762,6 +764,7 @@ struct ReleaseBody {
 
 #[derive(Deserialize)]
 struct RestockBody {
+    #[serde(deserialize_with = "crate::http::integer")]
     quantity: i64,
 }
 
@@ -929,7 +932,9 @@ pub async fn call_watch(
 
 #[cfg(test)]
 mod tests {
-    use super::Stock;
+    use axum::http::StatusCode;
+
+    use super::{ReserveBody, RestockBody, Stock, body};
 
     fn level(stock: &Stock, sku: &str) -> (i64, i64, String) {
         let l = stock.level(sku);
@@ -1149,6 +1154,38 @@ mod tests {
         // The delivery's handling run again marks again; then its stock.Restock delivers the SKU.
         assert_eq!(stock.delivering("mug", &low.restock_id), Ok(()));
         assert_eq!(stock.restock("mug", 100).level.restock_status, "DELIVERED");
+    }
+
+    #[test]
+    fn a_body_integer_is_any_number_with_an_integral_value() {
+        for (raw, quantity) in [
+            (r#"{"orderId": "o1", "quantity": 3}"#, 3),
+            (r#"{"orderId": "o1", "quantity": 3.0}"#, 3),
+            (r#"{"orderId": "o1", "quantity": 3e0}"#, 3),
+            (r#"{"orderId": "o1", "quantity": 0.3E2}"#, 30),
+        ] {
+            let request: ReserveBody = body(raw.as_bytes()).unwrap();
+            assert_eq!(request.quantity, quantity, "{raw}");
+        }
+        let restock: RestockBody = body(br#"{"quantity": 100.0}"#).unwrap();
+        assert_eq!(restock.quantity, 100);
+        for raw in [
+            r#"{"orderId": "o1", "quantity": 3.5}"#,
+            r#"{"orderId": "o1", "quantity": 0.35e1}"#,
+            r#"{"orderId": "o1", "quantity": "3"}"#,
+            r#"{"orderId": "o1", "quantity": true}"#,
+            r#"{"orderId": "o1", "quantity": null}"#,
+            r#"{"orderId": "o1"}"#,
+            r#"{"orderId": "o1", "quantity": 1e30}"#,
+            r#"{"orderId": "o1", "quantity": 9223372036854775808}"#,
+        ] {
+            let refused = body::<ReserveBody>(raw.as_bytes()).map(|r| r.quantity);
+            assert!(
+                matches!(&refused, Err(e) if e.status == StatusCode::BAD_REQUEST),
+                "{raw}: {refused:?}"
+            );
+        }
+        assert!(body::<RestockBody>(br#"{"quantity": 2.5}"#).is_err());
     }
 
     #[test]

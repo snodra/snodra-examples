@@ -304,7 +304,8 @@ func TestTheAuthorizeHandlerPublishesPaymentRequestedOnce(t *testing.T) {
 	}
 }
 
-// POST /payments: every field keeps its JSON type (contracts/http.md); paymentId is pay-<orderId> when left out.
+// POST /payments: every field keeps its JSON type (contracts/http.md), an integer being any JSON number with an
+// integral value; paymentId is pay-<orderId> when left out.
 func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 	got, err := paymentRequest([]byte(`{"orderId":"ord-1","customer":"ada","amount":20}`))
 	if err != nil || got != (AuthorizePayment{PaymentID: "pay-ord-1", OrderID: "ord-1", Customer: "ada", Amount: 20}) {
@@ -313,6 +314,18 @@ func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 	got, err = paymentRequest([]byte(`{"orderId":"ord-1","customer":"ada","amount":20,"paymentId":"p-1"}`))
 	if err != nil || got.PaymentID != "p-1" {
 		t.Fatalf("%+v, %v", got, err)
+	}
+	// An integer is any JSON number with an integral value.
+	for body, amount := range map[string]int64{
+		`{"orderId":"ord-1","customer":"ada","amount":3.0}`:   3,
+		`{"orderId":"ord-1","customer":"ada","amount":3e0}`:   3,
+		`{"orderId":"ord-1","customer":"ada","amount":2e1}`:   20,
+		`{"orderId":"ord-1","customer":"ada","amount":0.3E2}`: 30,
+	} {
+		got, err := paymentRequest([]byte(body))
+		if err != nil || got.Amount != amount {
+			t.Errorf("%s: %+v, %v; want amount %d", body, got, err, amount)
+		}
 	}
 	for _, body := range []string{
 		``, `[]`, `{}`, `null`,
@@ -323,7 +336,13 @@ func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 		`{"orderId":"ord-1","customer":"ada","amount":-3}`,
 		`{"orderId":"ord-1","customer":"ada","amount":"20"}`,
 		`{"orderId":"ord-1","customer":"ada","amount":20.5}`,
-		`{"orderId":"ord-1","customer":"ada","amount":2e1}`,
+		`{"orderId":"ord-1","customer":"ada","amount":3.5}`,
+		`{"orderId":"ord-1","customer":"ada","amount":0.35e1}`,
+		`{"orderId":"ord-1","customer":"ada","amount":true}`,
+		`{"orderId":"ord-1","customer":"ada","amount":1e30}`,
+		`{"orderId":"ord-1","customer":"ada","amount":9223372036854775808}`,
+		`{"orderId":"ord-1","customer":"ada","amount":1e400}`,
+		`{"orderId":"ord-1","customer":"ada","amount":0.0}`,
 		`{"orderId":"ord-1","customer":"ada","amount":null}`,
 		`{"orderId":1,"customer":"ada","amount":20}`,
 		`{"orderId":"ord-1","customer":true,"amount":20}`,

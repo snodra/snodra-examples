@@ -226,6 +226,25 @@ impl Params {
     }
 }
 
+/// A request body's integer field (contracts/http.md, head of the page), for `#[serde(deserialize_with = "integer")]`:
+/// any JSON number with an integral value (`3`, `3.0`, `3e0`, as JSON Schema's `integer`). A number with a fractional
+/// part, one beyond `i64`, a string, a boolean and `null` are refused (the body is then a 400).
+pub fn integer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    use serde::Deserialize;
+    use serde::de::Error;
+    /// 2^63: the first integral `f64` beyond `i64`.
+    const BEYOND: f64 = 9_223_372_036_854_775_808.0;
+    let number = serde_json::Number::deserialize(deserializer)?;
+    if let Some(n) = number.as_i64() {
+        return Ok(n);
+    }
+    match number.as_f64() {
+        Some(f) if f.fract() == 0.0 && (-BEYOND..BEYOND).contains(&f) => Ok(f as i64),
+        Some(f) if f.fract() == 0.0 => Err(D::Error::custom(format!("{number} is too large"))),
+        _ => Err(D::Error::custom(format!("{number} is not an integer"))),
+    }
+}
+
 /// `value` converted to `T`, or a 400 saying `name` is too large.
 pub fn fits<T: TryFrom<i64>>(name: &str, value: i64) -> Result<T, ApiError> {
     T::try_from(value).map_err(|_| ApiError::bad_request(format!("{name} is too large")))

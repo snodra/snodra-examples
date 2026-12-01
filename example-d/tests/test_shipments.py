@@ -409,9 +409,12 @@ def test_undo_restores_only_the_status_it_set() -> None:
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 0}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": -1}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": "2"}',
-        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2.0}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2.5}',
-        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 1e2}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 3.5}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 0.35e1}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 0.0}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 1e30}',
+        b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 9223372036854775808}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": true}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": null}',
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2, "shipmentId": ""}',
@@ -430,3 +433,14 @@ def test_a_shipment_body() -> None:
     assert shipment_request(
         b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": 2, "shipmentId": "ship-own"}'
     ) == command(shipment_id="ship-own")
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    [b"2.0", b"2e0", b"0.2E1"],
+)
+def test_a_shipment_body_integer_is_any_number_with_an_integral_value(quantity: bytes) -> None:
+    body = b'{"orderId": "ord-1", "customer": "ada", "sku": "mug", "quantity": ' + quantity + b"}"
+    request = shipment_request(body)
+    assert request == command()
+    assert type(request.quantity) is int
