@@ -64,8 +64,10 @@ partner does not know (404) is simply not done yet.
 The saga sets the outcome in this instance's memory before it records the event, so a command that follows the event
 never meets the old status. A payment refunded meanwhile is never overwritten: the saga ends and publishes nothing.
 Two outcomes of one saga can race (the gateway's answer at the 30-second deadline, say): the handling that finds the
-other outcome already set fails and is attempted again, and by then the saga has ended, so a payment's status, its
-facts and its events always agree.
+other outcome already set fails. The library attempts an event's handling twice in quick succession (a deadline's is
+left for its next claim) and by then finds the saga as the winner left it; an event's handling that loses both
+attempts is parked as a saga failure, and nothing is published for it. So a payment's status, its facts and its
+events always agree.
 
 ## Dead letters go through the hub
 

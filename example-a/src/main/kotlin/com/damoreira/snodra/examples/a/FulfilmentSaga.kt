@@ -19,9 +19,10 @@ import java.time.Duration
  * It starts on [OrderPlaced] and is associated by `orderId`, which every event of the order carries; every command it sends
  * carries `orderId` as routing key. Reserve the stock, then ask for the payment within [PAYMENT_DEADLINE]; an authorized
  * payment creates the shipment, a created shipment captures the payment and a captured payment confirms the order. The
- * captured payment and the delivered shipment come in either order: whichever comes second sends `orders.CompleteOrder` and
- * ends the saga, so a capture that fails after the delivery still finds the saga and cancels the order. A declined payment, the deadline, a cancelled shipment or a command that failed for good
- * ([SagaCommandFailed], `detail` `<commandType>: <REASON>` with the reason the library gives) sends `orders.CancelOrder`; the
+ * captured payment and the delivered shipment come in either order: whichever comes second sends `orders.CompleteOrder`
+ * and ends the saga, so a capture that fails after the delivery still finds the saga and cancels the order. A declined
+ * payment, the deadline, a cancelled shipment or a command that failed for good ([SagaCommandFailed], `detail`
+ * `<commandType>: <REASON>` with the reason the library gives) sends `orders.CancelOrder`; the
  * resulting [OrderCancelled], whoever asked for it, undoes in reverse what was done (the shipment, the payment, always the
  * stock) and ends the saga. Once cancelling, nothing sends `orders.CancelOrder` again.
  *

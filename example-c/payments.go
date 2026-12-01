@@ -189,8 +189,10 @@ var outcomeEvent = map[string]string{
 }
 
 // errOutcomeTaken is settle's answer when the payment already holds another outcome of its saga: another handling of
-// the same saga set it and has not committed yet. The handling that meets it fails and is attempted again, and then
-// finds the saga as the winner left it (ended).
+// the same saga set it and has not committed yet. The handling that meets it fails. The library attempts an event's
+// handling twice in quick succession (a deadline's is left for its next claim), and by then finds the saga as the
+// winner left it (ended); an event's handling that loses both attempts is parked as a saga failure, and nothing is
+// published for it.
 var errOutcomeTaken = errors.New("the payment already holds another outcome of its saga")
 
 // settle sets the payment saga's outcome, AUTHORIZED or DECLINED with its reason, before the saga records the event

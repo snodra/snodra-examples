@@ -1498,8 +1498,10 @@ command that follows the event never meets the old status: `payments.PaymentAuth
 or `REFUNDED`, or a shipment that is `CANCELLED` or `DELIVERED`, is never overwritten by a saga's outcome, and the
 event is then not published. Two outcomes of one payment, shipment or restock saga can race (an event's handling
 beside a deadline's, which the library runs side by side and keeps the one that commits first): an outcome that finds
-another outcome of the same saga already set in memory, not committed yet, fails its handling, which is attempted
-again and then finds the saga as the first one left it. So a status, its fact and its event always agree.
+another outcome of the same saga already set in memory, not committed yet, fails its handling. The library attempts
+an event's handling twice in quick succession and a deadline's is left for its next claim, and by then the saga is
+found as the first one left it; an event's handling that loses both attempts is parked as a saga failure, and nothing
+is sent or published for it. So a status, its fact and its event always agree.
 
 ## Plain event handlers
 

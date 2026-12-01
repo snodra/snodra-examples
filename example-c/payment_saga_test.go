@@ -209,7 +209,7 @@ func TestARefundEndsTheSagaAndNothingIsPublishedLater(t *testing.T) {
 }
 
 // Two outcomes of one saga race: the timeout's decline is set in memory first (its transaction not committed yet),
-// then the gateway's answer meets it. The answer's handling fails, so it is attempted again, and nothing changes.
+// then the gateway's answer meets it. The answer's handling fails, and nothing changes.
 func TestAnAnswerThatMeetsTheTimeoutsOutcomeFails(t *testing.T) {
 	payments := newPayments()
 	payments.authorize(authorizeOf("pay-1", "ord-1", "ada"))

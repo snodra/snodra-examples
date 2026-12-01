@@ -18,9 +18,11 @@ package main
 // The outcome is set in this instance's memory before the event is recorded (Payments.settle), so a command that
 // follows the event never meets the old status; a REFUNDED payment is never overwritten, and the event is then not
 // published. Two outcomes of one saga may race (an answer at the timeout, or with a failed command): the handling
-// that meets the other's outcome in memory fails (errOutcomeTaken) and is attempted again, and by then the saga has
-// ended, so the payment's status, its fact and its event always agree. A handler only records: no I/O, no lock held for long. Every
-// command and event of a payment carries the order as routing key, except GatewayAnswered (keyed by paymentId).
+// that meets the other's outcome in memory fails (errOutcomeTaken). The library attempts an event's handling twice in
+// quick succession (a deadline's is left for its next claim), and by then finds the saga as the first one left it; an
+// event's handling that loses both attempts is parked as a saga failure, and nothing is published for it. So the
+// payment's status, its fact and its event always agree. A handler only records: no I/O, no lock held for long.
+// Every command and event of a payment carries the order as routing key, except GatewayAnswered (keyed by paymentId).
 
 import (
 	"context"
