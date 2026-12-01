@@ -118,7 +118,9 @@ def test_out_of_stock_cancels_and_releases_nothing(hub):
     assert at("example-d", f"/shipments/ship-{order}").status_code == 404
     # The saga still sends stock.ReleaseStock, which finds no reservation and publishes nothing.
     time.sleep(5)
-    assert "stock.StockReleased" not in events_of(hub, "stock.*", order)
+    types = events_of(hub, "*", order)
+    assert "orders.OrderCancelled" in types, types  # the search finds this order's events
+    assert "stock.StockReleased" not in types, types
     assert at("example-a", f"/orders/{order}").json()["stockReleased"] is False
 
 
@@ -156,8 +158,11 @@ def test_payment_deadline_cancels_and_nothing_reopens_it(hub):
     eventually(lambda: _level(sku, 100))
     time.sleep(max(0.0, 40 - (time.monotonic() - started)))  # past the payment saga's own 30 s
     assert at("example-c", f"/payments/pay-{order}").json()["status"] == "REFUNDED"
-    assert "payments.PaymentDeclined" not in events_of(hub, "payments.*", order)
-    assert at("example-a", f"/orders/{order}").json()["reason"] == "PAYMENT_TIMEOUT"
+    types = events_of(hub, "payments.*", order)
+    assert "payments.PaymentRefunded" in types, types  # the search finds this order's payment events
+    assert "payments.PaymentDeclined" not in types, types
+    final = at("example-a", f"/orders/{order}").json()
+    assert (final["status"], final["reason"]) == ("CANCELLED", "PAYMENT_TIMEOUT"), final
 
 
 def test_late_refusal_compensates_everything():
