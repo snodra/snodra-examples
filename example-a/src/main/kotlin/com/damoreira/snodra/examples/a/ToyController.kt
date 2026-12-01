@@ -13,8 +13,9 @@ import tools.jackson.databind.JsonNode
 /**
  * The ring and the toy (contracts/http.md): `/ring/command` and `/ring/query` send the neighbour's toy through the hub
  * ([RingCaller]); `/toy/command` and `/toy/query` send
- * this service's own ([ToyCaller]), which the library answers in-process (its default for a command or a not-shared query
- * this instance handles), so the count is this instance's.
+ * this service's own ([ToyCaller]), which the library answers in-process by default (a command or a not-shared query
+ * this instance handles), and through a hub when it sends everything through one, as in the sandbox
+ * (`EXAMPLES_THROUGH_HUB`); with one instance the count is this instance's.
  */
 @RestController
 class ToyController(private val ring: RingCaller, private val toy: ToyCaller) {

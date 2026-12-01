@@ -88,8 +88,9 @@ class OrdersController(private val caller: OrderCaller) {
 }
 
 /**
- * Sends the orders' own commands and queries. A command or a point query carries the order id as its routing key (this
- * instance handles them, so the library answers them in-process); a stream or a subscription has no routing key.
+ * Sends the orders' own commands and queries. A command or a point query carries the order id as its routing key; this
+ * instance handles them, so the library answers them in-process by default, and through a hub when it sends everything
+ * through one, as in the sandbox (`EXAMPLES_THROUGH_HUB`). A stream or a subscription has no routing key.
  */
 @Component
 class OrderCaller(private val commands: CommandBus, private val queries: QueryBus) {

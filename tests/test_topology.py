@@ -1,6 +1,6 @@
 """What the hubs' Types page and traffic graph show of the ring: each service sends its neighbour's toy command and
 query through the hub, so every toy command and query type has its owner and, as a sender, its owner's predecessor in
-the ring.
+the ring (and the owner itself once its own toy is sent: in the sandbox that goes through a hub too).
 
 A service spreads its requests over the hubs it is connected to, so one request is counted by the one hub that routed
 it: owners are checked on each hub, senders and requests over both (the Types page and the graph are per hub)."""

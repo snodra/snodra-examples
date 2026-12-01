@@ -189,8 +189,11 @@ def test_an_order_cancelled_on_request():
 
 @pytest.mark.platform
 def test_the_story_is_on_the_hubs(hub, hub2):
+    # In the sandbox every command goes through a hub, the saga's own orders.* commands and POST /orders's
+    # orders.PlaceOrder too, so example-a is a sender of each.
     order_ended(place(unique("ada")), "COMPLETED")
-    steps = STEPS | {"orders.ConfirmOrder": "example-a"}
+    steps = STEPS | {"orders.PlaceOrder": "example-a", "orders.ConfirmOrder": "example-a",
+                     "orders.CompleteOrder": "example-a"}
 
     def on_the_hubs() -> None:
         problems = []
@@ -205,7 +208,7 @@ def test_the_story_is_on_the_hubs(hub, hub2):
                 if entry["owners"] != [owner]:
                     problems.append(f"{base_url}: {type_} owners {entry['owners']}; expected [{owner!r}]")
                 senders.update(entry["senders"])
-            if type_ in STEPS and "example-a" not in senders:
+            if "example-a" not in senders:
                 problems.append(f"{type_}: senders {sorted(senders)} lack example-a")
         assert not problems, "\n".join(problems)
 

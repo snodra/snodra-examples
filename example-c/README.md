@@ -28,16 +28,22 @@ sandbox.
   `examples.CountFlips` to it by wire name. While no `example-d` runs they answer the hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a payment to authorize and its query, the toy, the ring, the shared queries and the order facts, a counter
-  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared
-  queries, the order facts and the subscription cross a hub; the payment, its query, the toy and the payment saga's
-  commands, sent to `example-c` itself, are answered inside it (their events still reach the Events page).
+  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. In the sandbox every
+  command and query crosses a hub, those to `example-c` itself too: the payment, its query, the toy and the payment
+  saga's commands as well as the ring, the shared queries, the order facts and the subscription (`infra/compose.yaml`
+  sets the library's `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` from `EXAMPLES_THROUGH_HUB`). With the library's default,
+  off, a command, or a query that is not shared, of a type `example-c` handles is answered inside it, without a hub.
   `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the roll counts, the counters, the events seen, the audit lists, the payments and the order
 facts) except what the library keeps in its PostgreSQL database `example_c` (the outbox, the processed events, the dead
 letters, the processor control, the sagas, their deadlines and the external calls); the store applies its schema at
 startup. The payments are per instance: with several instances of `example-c`, a payment may sit on another instance
-than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
+than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`. In the sandbox the
+payments commands, which carry the order id (or the payment id) as routing key, reach the same instance for one key
+through either hub; `GET /payments/{paymentId}`, and the `payments.GetPayment` that `…/capture` and `…/refund` ask
+first, is a query the hub sends to any instance, so under `make scale` it may answer 404 for a payment another
+instance holds.
 
 A payments command whose event cannot be published takes its change back and fails with the library's retryable
 marker (`snodra.Retryable`): the fulfilment saga's relay sends it again, and a caller over HTTP gets a 502
@@ -146,6 +152,7 @@ go run .
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_SQL_URL` | `postgres://examples:examples@localhost:5432/example_c` | PostgreSQL, the message store |
+| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `Send` and `Query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-d` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |

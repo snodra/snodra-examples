@@ -2,8 +2,9 @@ package main
 
 // The ring and the toy (contracts/http.md, "The ring and the toy"): POST /ring/command and GET /ring/query send the
 // neighbour's toy through the hub; POST /toy/command and GET /toy/query send this service's own (examples.RollDice,
-// examples.CountRolls), which the library answers in-process (its default for a command, or a query not registered
-// as shared, that this instance handles), so the reply is this instance's.
+// examples.CountRolls), which the library answers in-process by default (a command, or a query not registered as
+// shared, that this instance handles), and through a hub when it sends everything through one, as in the sandbox
+// (SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB); with one instance the reply is this instance's.
 //
 // The neighbour's types are not this service's: they are sent by wire name (wireMessage), with a payload of one field
 // and the reply kept as the raw JSON the neighbour wrote. A sender declares nothing to the hub, so these types have no

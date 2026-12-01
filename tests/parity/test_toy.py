@@ -1,5 +1,5 @@
-"""POST /toy/command and GET /toy/query (contracts/http.md, "The ring and the toy"): the service's own toy, answered
-in-process."""
+"""POST /toy/command and GET /toy/query (contracts/http.md, "The ring and the toy"): the service's own toy, sent to
+itself (through a hub in the sandbox)."""
 
 import pytest
 

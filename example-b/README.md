@@ -31,17 +31,22 @@ like the other example services, connected to both hubs of the sandbox.
   `examples.CountRolls` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a reservation of 85 of a fresh SKU, which starts a restock, and the SKU's level, the toy, the ring, the shared
-  queries and the order facts, a counter subscription, an audit note), so an undriven sandbox shows traffic on the
-  hubs' dashboards. The ring, the shared queries, the order facts and the subscription cross a hub; the reservation,
-  the level, the toy and the restock saga's commands, sent to `example-b` itself, are answered inside it (their events
-  still reach the Events page). `GET /schedule` shows its last round
+  queries and the order facts, a counter subscription, an audit note), so an undriven sandbox shows traffic on the hubs'
+  dashboards. In the sandbox every command and query crosses a hub, those to `example-b` itself too: the reservation,
+  the level, the toy and the restock saga's commands as well as the ring, the shared queries, the order facts and the
+  subscription (`infra/compose.yaml` sets the library's `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` from
+  `EXAMPLES_THROUGH_HUB`). With the library's default, off, a command, or a point query not registered as shared, of a
+  type `example-b` handles is answered inside it, without a hub. `GET /schedule` shows its last round
   ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the counters, the events seen, the audit lists, the banner outcomes, the stock and its
 reservations) except what the library keeps in its PostgreSQL database `example_b` (the outbox, the processed events,
 the dead letters, the processor control, the external calls, the sagas); the store applies its schema at startup.
 The stock is per instance: with several instances of `example-b`, an SKU's level and an order's reservation may sit on
-another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
+another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`. In the
+sandbox the stock commands, which carry the order id (or the SKU) as routing key, reach the same instance for one key
+through either hub; `GET /stock/{sku}` sends `stock.GetStockLevel`, a query the hub sends to any instance, so under
+`make scale` it may answer another instance's level.
 
 A stock command whose event cannot be published takes its change back and fails with the library's retryable marker
 (`MessagingError::RetryableExternal`): the fulfilment saga's relay sends it again, and a caller over HTTP gets a 502
@@ -107,6 +112,7 @@ cargo run
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `DATABASE_URL` | `postgres://examples:examples@localhost:5432/example_b` | PostgreSQL, the message store |
+| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a point query not registered as shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-c` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |

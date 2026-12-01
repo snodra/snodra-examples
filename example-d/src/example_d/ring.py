@@ -1,7 +1,8 @@
 """The ring and the toy (contracts/http.md, "The ring and the toy"): ``POST /ring/command`` and ``GET /ring/query`` send
 the neighbour's toy through the hub; ``POST /toy/command`` and ``GET /toy/query`` send this service's own
-(``examples.FlipCoin``, ``examples.CountFlips``), which the library answers in-process (its default for a command, or a
-query not registered as shared, that this instance handles), so the reply is this instance's.
+(``examples.FlipCoin``, ``examples.CountFlips``), which the library answers in-process by default (a command, or a
+query not registered as shared, that this instance handles), and through a hub when it sends everything through one, as
+in the sandbox (``SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB``); with one instance the reply is this instance's.
 
 The other services' types are not this service's: they are sent by wire name, each a ``snodra.RawJson`` message of its
 own whose payload is one field, and the reply is read as ``RawJson``, the JSON the neighbour wrote. A sender declares

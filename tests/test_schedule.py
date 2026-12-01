@@ -33,9 +33,19 @@ STEPS = [
     "audit.note",
 ]
 
-# Story types whose requests the rounds send across a hub: example-a's fulfilment saga sends the first three to their
-# owners, and every `facts.scatter` is a gather (contracts/http.md, "GET /schedule").
+# Story types the rounds send across a hub from another service: example-a's fulfilment saga sends the first three to
+# their owners, and every `facts.scatter` is a gather (contracts/http.md, "GET /schedule").
 STORY_TYPES = ["stock.ReserveStock", "payments.AuthorizePayment", "shipping.CreateShipment", "examples.OrderFacts"]
+
+# What each service's round sends to its own types: its story command and point query, and its toy command and query.
+# In the sandbox every command and query goes through a hub, a service's own types' too (EXAMPLES_THROUGH_HUB), so the
+# hubs count them, with the owner among the senders.
+OWN_TYPES = {
+    "example-a": ["orders.PlaceOrder", "orders.GetOrder"],
+    "example-b": ["stock.ReserveStock", "stock.GetStockLevel"],
+    "example-c": ["payments.AuthorizePayment", "payments.GetPayment"],
+    "example-d": ["shipping.CreateShipment", "shipping.GetShipment"],
+}
 
 FAST = {"EXAMPLES_SCHEDULE": "on", "EXAMPLES_SCHEDULE_MIN": "2s", "EXAMPLES_SCHEDULE_MAX": "3s"}
 DEFAULTS = dict.fromkeys(FAST)  # unset: compose.yaml's defaults
@@ -156,6 +166,22 @@ class TestScheduleOn:
         # As test_schedule_traffic_reaches_the_hub: the story's commands cross the hub from example-a's fulfilment
         # saga, and every order-facts gather crosses it.
         _grows(hub, hub2, STORY_TYPES)
+
+    def test_schedule_own_types_cross_the_hub(self, fast_schedule, hub, hub2):
+        # A service's requests to its own types go through a hub too: their counts grow, and the owner is a sender.
+        own = {name: OWN_TYPES[name] + [TOYS[name].command, TOYS[name].query] for name in SERVICES}
+        _grows(hub, hub2, [t for types in own.values() for t in types])
+
+        def sent_by_their_owner() -> None:
+            senders: dict[str, set[str]] = {}
+            for h in (hub, hub2):
+                for entry in h.types():
+                    senders.setdefault(entry["type"], set()).update(entry["senders"])
+            lacking = {t: sorted(senders.get(t, ())) for name, types in own.items() for t in types
+                       if name not in senders.get(t, ())}
+            assert not lacking, f"types whose owner is not among the senders: {lacking}"
+
+        eventually(sent_by_their_owner, timeout=30, interval=1)
 
     def test_schedule_parks_a_dead_letter(self, fast_schedule):
         before = fast_schedule

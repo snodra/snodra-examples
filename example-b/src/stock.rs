@@ -9,7 +9,8 @@
 //!   update each time an SKU's level or restock status changes, emitted while the state is locked, so in order).
 //! - **HTTP**: `POST /stock/{sku}/reserve|release|restock`, `GET /stock/{sku}`, `GET /stock`, `GET /stock/{sku}/watch`,
 //!   each through a `call_…` function the built-in schedule can call too. Every command goes through the library's
-//!   sender, which answers it in-process (this instance handles it).
+//!   sender, which answers it in-process by default (this instance handles it), and through a hub when it sends
+//!   everything through one, as in the sandbox (`SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB`).
 //!
 //! The facts of `examples.OrderFacts` (`facts.rs`) are the story events this instance published for an order, kept
 //! here as they are made.

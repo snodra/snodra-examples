@@ -37,8 +37,9 @@ class Coin:
 
 
 def register_coin(app: snodra.App, coin: Coin) -> None:
-    """Registers the toy's command and query handlers. Neither is shared, so this instance answers its own requests
-    in-process (``/toy/*``) and its neighbour's through the hub."""
+    """Registers the toy's command and query handlers. Neither is shared, so with the library's default this instance
+    answers its own requests in-process (``/toy/*``; through a hub in the sandbox) and its neighbour's through the
+    hub."""
 
     @app.command_handler
     async def flip_coin(command: FlipCoin) -> Flip:

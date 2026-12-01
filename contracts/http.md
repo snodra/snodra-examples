@@ -139,9 +139,10 @@ Sends the neighbour's toy query through the hub. Answer of `example-a`:
 
 ### POST /toy/command
 
-Sends the service's own toy command to itself. It is answered **in-process**: the library hands it to the instance's
-own handler without the hub (the library's default for a command it handles). The handler publishes the toy's event
-as always. Request:
+Sends the service's own toy command to itself. **In the sandbox it goes through a hub** like every command and query
+(`infra/compose.yaml` turns on each library's setting to send everything through a hub, `EXAMPLES_THROUGH_HUB`), so the
+hubs count it. With the library's default it is answered **in-process**: the library hands it to the instance's own
+handler without a hub. The handler publishes the toy's event either way. Request:
 
 ```json
 {"value": "Ada"}
@@ -155,10 +156,10 @@ Answer of `example-c`:
 
 ### GET /toy/query?value=Ada
 
-Sends the service's own toy query to itself, answered in-process like the command (a point query not registered as
-shared; a shared, streaming or subscription query goes through a hub even to its own service), so the count is this
-instance's.
-Answer of `example-c`:
+Sends the service's own toy query to itself, like the command: through a hub in the sandbox, in-process with the
+library's default (a point query not registered as shared; a shared, streaming or subscription query goes through a hub
+even to its own service). With one instance the count is that instance's; with several (`make scale`) the hub sends the
+query to any instance, which answers its own count, as it does for `/ring/query`. Answer of `example-c`:
 
 ```json
 {"target": "example-c", "type": "examples.CountRolls", "reply": {"player": "Ada", "count": 1}}
@@ -528,8 +529,12 @@ stock, `example-c` the payments, `example-d` the shipments, and all four serve `
 prefixes of `sku` and `customer` decide is in [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix), the
 values (stock, price, deadlines) in [messages.md, The story: values](messages.md#the-story-values).
 
-- **The story's state is per instance and in memory**: lost on restart; with several instances of a service, an
-  order's state may sit on another instance than the one an endpoint reaches. No test runs the story on more than one
+- **The story's state is per instance and in memory**: lost on restart; with several instances of a service, an order's
+  state may sit on another instance than the one an endpoint reaches. In the sandbox every command and query goes
+  through a hub, the service's own included: a command carries a routing key (below), so the commands of one key reach
+  the same instance through either hub, while a point query is sent to any instance (the hub ignores a query's key), so
+  with several instances `GET` of a record, and the `payments.GetPayment` of `…/capture` and `…/refund`, may answer 404
+  (or, for an SKU, the initial level) from an instance that does not hold it. No test runs the story on more than one
   instance of a service.
 - **`example-c`: the partner is polled for every job.**
 - **`example-d`: the partner is polled for every job.**
@@ -896,10 +901,13 @@ No round makes a `crash-` value, and the only `silent-` one is `example-a`'s cus
 sixth outcome, a failing `audit` handler, is `audit.note`'s `fail-<v>` of `r % 6 == 0`.
 
 A step is ok when the call succeeds as the endpoint would answer 200 (or 202): an order that the story cancels later
-(out of stock, declined, the deadline) is an ok `story.command`. Each round logs one line,
-`schedule round=<r> outcome=<ok|failed> failed=<the failed steps, comma-separated>` (nothing after `failed=` when
-none failed). The service stops its schedule before it stops its hub connections: a round in flight when the service
-stops is dropped, neither recorded nor logged.
+(out of stock, declined, the deadline) is an ok `story.command`. In the sandbox `story.command` and `story.query` both
+go through a hub. With one instance of a service both reach it; with several (`make scale`) the command reaches the
+instance of its routing key and the query any instance, so a `story.query` of `example-a`, `example-c` or `example-d`
+may fail with 404 `NOT_FOUND`, and one of `example-b` may answer another instance's level, when the hub sends it
+elsewhere. Each round logs one line, `schedule round=<r> outcome=<ok|failed> failed=<the failed steps, comma-separated>`
+(nothing after `failed=` when none failed). The service stops its schedule before it stops its hub connections: a round
+in flight when the service stops is dropped, neither recorded nor logged.
 
 `GET /schedule` answers the settings (`min` and `max` as given), the number of rounds run since the service started,
 and the last round, `null` before the first. `at` is when the round started (UTC, milliseconds); `outcome` is `ok`

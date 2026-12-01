@@ -30,12 +30,14 @@ like the other example services, connected to both hubs of the sandbox.
   `examples.Reverse` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (an order and its query, the toy, the ring, the shared queries and the order facts, a counter subscription, an audit
-  note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared queries, the order facts,
-  the subscription and the fulfilment saga's commands to the other three services cross a hub; the order, its query
-  and the toy, sent to `example-a` itself, are answered inside it (their events still reach the Events page). Its
-  orders walk the story's outcomes by the round's number, six rounds to a turn (completed twice, out of stock,
-  declined, a slow partner, the payment deadline); `GET /schedule` shows its last round
-  ([contracts/http.md](../contracts/http.md#get-schedule)).
+  note), so an undriven sandbox shows traffic on the hubs' dashboards. In the sandbox every command and query crosses a
+  hub, those to `example-a` itself too: the order, its query, the toy and the fulfilment saga's own `orders.*` commands
+  as well as the ring, the shared queries, the order facts, the subscription and the saga's commands to the other three
+  services (`infra/compose.yaml` turns on the library's `snodra.messaging.hub.always-route-through-hub` with
+  `EXAMPLES_THROUGH_HUB`). With the library's default, off, a command, or a point query not declared shared, of a type
+  `example-a` handles is answered inside it, without a hub. Its orders walk the story's outcomes by the round's number,
+  six rounds to a turn (completed twice, out of stock, declined, a slow partner, the payment deadline); `GET /schedule`
+  shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
@@ -43,7 +45,10 @@ letters, the sagas). An orders command whose event cannot be published takes its
 library's retryable marker (`RetryableExternalException`): a caller that sends it again (over HTTP, where it is a 502
 `HANDLER_ERROR`) publishes then, and the fulfilment saga's relay sends it again. The orders are per instance: with
 several instances of `example-a`, an order may sit on another instance than the one you ask, so ask each, or all of
-them with `GET /scatter/order-facts?orderId=<id>`.
+them with `GET /scatter/order-facts?orderId=<id>`. In the sandbox the orders commands, which carry the order id as
+routing key, all reach the same instance of an order through either hub; `GET /orders/{orderId}` sends
+`orders.GetOrder`, a query the hub sends to any instance, so under `make scale` it may answer 404 for an order another
+instance holds.
 
 When the owner of a step is not running (`example-b`, `example-c` or `example-d` stopped), the order is held, not
 failed at once: the saga's relay keeps retrying the command, and the commands the saga records after it wait behind it.
@@ -114,6 +119,7 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 | `SNODRA_SERVER_ADDRESS` | `static://localhost:7002,static://localhost:7012` | the hubs |
 | `SNODRA_KAFKA_BOOTSTRAP` | `localhost:9092` | Kafka, the event store |
 | `SNODRA_MONGODB_URI` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, a replica set |
+| `SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's `snodra.messaging.hub.always-route-through-hub`: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a point query not declared shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-b` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |

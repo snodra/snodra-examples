@@ -529,9 +529,11 @@ reads "done". The shared query `examples.OrderFacts` asks every instance what it
 [http.md, The story](http.md#the-story).
 
 **The story's state is per instance and in memory**, like the counts: orders, stock levels, reservations, payments,
-shipments and the facts of `examples.OrderFacts` are lost on restart. The sagas send every command of an order with
-the order's `orderId` as routing key; the restock saga's commands, which belong to no order, carry the `sku`. With several instances of a service, an order's state may sit on another
-instance than the one a query or a command reaches; no test runs the story on more than one instance of a service.
+shipments and the facts of `examples.OrderFacts` are lost on restart. The sagas send every command of an order with the
+order's `orderId` as routing key; the restock saga's commands, which belong to no order, carry the `sku`. With several
+instances of a service, an order's state may sit on another instance than the one a query or a command reaches: a
+command of a routing key reaches the same instance through either hub, a point query any instance (the hub ignores a
+query's key); no test runs the story on more than one instance of a service.
 
 ## The story: values
 
@@ -1385,10 +1387,12 @@ orderId, status, facts}`:
 
 ## The story's sagas
 
-Each service runs one saga of the story. "Send" is a saga command, with the library's idempotency key, through the
-hub to another service (a command of the saga's own service is answered inside it by its own handler); a command
-that fails for good comes back to the saga as the library's local `SagaCommandFailed` notice, whose `reason` is the
-failure's name ([The story: values](#the-story-values)). "End" ends the saga: what arrives for it later is ignored.
+Each service runs one saga of the story. "Send" is a saga command, with the library's idempotency key, through a hub to
+its owner. In the sandbox a command to the saga's own service goes through a hub too, as every command does there (with
+the library's default it is answered inside the service by its own handler), so the relay's rules below, its retries
+while no hub or no owner answers included, apply to it as to the others; a command that fails for good comes back to the
+saga as the library's local `SagaCommandFailed` notice, whose `reason` is the failure's name ([The story:
+values](#the-story-values)). "End" ends the saga: what arrives for it later is ignored.
 
 **orders.Fulfilment** (`example-a`), started by `orders.OrderPlaced`, associated by `orderId`. Its state is the
 order's fields and five flags: *payment requested*, *shipment requested*, *captured*, *delivered*, *cancelling*. Every

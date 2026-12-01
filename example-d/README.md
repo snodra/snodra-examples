@@ -30,16 +30,21 @@ PyPI, pinned in `uv.lock`.
   hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a shipment to create and its query, the toy, the ring, the shared queries and the order facts, a counter
-  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared
-  queries, the order facts and the subscription cross a hub; the shipment, its query, the toy and the shipment saga's
-  commands, sent to `example-d` itself, are answered inside it (their events still reach the Events page).
+  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. In the sandbox every
+  command and query crosses a hub, those to `example-d` itself too: the shipment, its query, the toy and the shipment
+  saga's commands as well as the ring, the shared queries, the order facts and the subscription (`infra/compose.yaml`
+  sets the library's `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` from `EXAMPLES_THROUGH_HUB`). With the library's default,
+  off, a command, or a query that is not shared, of a type `example-d` handles is answered inside it, without a hub.
   `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the flip counts, the counters, the events seen, the audit lists, the shipments and the order
 facts) except what the library keeps in its MongoDB database `example-d` (the outbox, the processed events, the dead
 letters, the processor control, the sagas, their deadlines and the external calls); the store prepares its collections
 and indexes at startup. The shipments are per instance: with several instances of `example-d`, a shipment may sit on
-another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
+another instance than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`. In the
+sandbox the shipping commands, which carry the order id (or the shipment id) as routing key, reach the same instance
+for one key through either hub; `GET /shipments/{shipmentId}` sends `shipping.GetShipment`, a query the hub sends to
+any instance, so under `make scale` it may answer 404 for a shipment another instance holds.
 
 ## The carrier is polled
 
@@ -154,6 +159,7 @@ uv run python -m example_d
 | `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store (a replica set) |
 | `SNODRA_STORE_MONGO_DATABASE` | `example-d` | the service's database |
+| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `send` and `query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour, one of the other three services |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |

@@ -342,8 +342,8 @@ def _known(reply: ShipmentStatus | Shipment) -> Any:
 
 
 def story_routes(app: snodra.App) -> APIRouter:
-    """``/shipments/**``; every request goes through the library (in-process to this instance's handlers, or through
-    the hub)."""
+    """``/shipments/**``; every request goes through the library (in-process to this instance's handlers by default,
+    or through a hub: always in the sandbox, and for the streaming and subscription queries)."""
     router = APIRouter()
 
     @router.post("/shipments")
