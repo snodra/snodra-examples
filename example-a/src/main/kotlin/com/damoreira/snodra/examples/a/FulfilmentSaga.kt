@@ -8,6 +8,7 @@ import com.damoreira.snodra.messaging.saga.Saga
 import com.damoreira.snodra.messaging.saga.SagaCommandFailed
 import com.damoreira.snodra.messaging.saga.SagaCommands
 import com.damoreira.snodra.messaging.saga.SagaEventHandler
+import com.damoreira.snodra.messaging.saga.SagaLifecycle
 import com.damoreira.snodra.messaging.saga.StartSaga
 import java.time.Duration
 
@@ -17,8 +18,9 @@ import java.time.Duration
  *
  * It starts on [OrderPlaced] and is associated by `orderId`, which every event of the order carries; every command it sends
  * carries `orderId` as routing key. Reserve the stock, then ask for the payment within [PAYMENT_DEADLINE]; an authorized
- * payment creates the shipment, a created shipment captures the payment, a captured payment confirms the order and a
- * delivered shipment completes it. A declined payment, the deadline, a cancelled shipment or a command that failed for good
+ * payment creates the shipment, a created shipment captures the payment and a captured payment confirms the order. The
+ * captured payment and the delivered shipment come in either order: whichever comes second sends `orders.CompleteOrder` and
+ * ends the saga, so a capture that fails after the delivery still finds the saga and cancels the order. A declined payment, the deadline, a cancelled shipment or a command that failed for good
  * ([SagaCommandFailed], `detail` `<commandType>: <REASON>` with the reason the library gives) sends `orders.CancelOrder`; the
  * resulting [OrderCancelled], whoever asked for it, undoes in reverse what was done (the shipment, the payment, always the
  * stock) and ends the saga. Once cancelling, nothing sends `orders.CancelOrder` again.
@@ -39,6 +41,8 @@ class FulfilmentSaga {
     var amount: Long = 0
     var paymentRequested = false
     var shipmentRequested = false
+    var captured = false
+    var delivered = false
     var cancelling = false
 
     @StartSaga
@@ -70,11 +74,17 @@ class FulfilmentSaga {
     fun on(e: ShipmentCreated, commands: SagaCommands) = send(commands, CapturePayment(paymentId()))
 
     @SagaEventHandler(associationProperty = "orderId")
-    fun on(e: PaymentCaptured, commands: SagaCommands) = send(commands, ConfirmOrder(orderId))
+    fun on(e: PaymentCaptured, saga: SagaLifecycle, commands: SagaCommands) {
+        captured = true
+        send(commands, ConfirmOrder(orderId))
+        if (delivered) complete(saga, commands)
+    }
 
-    @EndSaga
     @SagaEventHandler(associationProperty = "orderId")
-    fun on(e: ShipmentDelivered, commands: SagaCommands) = send(commands, CompleteOrder(orderId))
+    fun on(e: ShipmentDelivered, saga: SagaLifecycle, commands: SagaCommands) {
+        delivered = true
+        if (captured) complete(saga, commands)
+    }
 
     @SagaEventHandler(associationProperty = "orderId")
     fun on(e: PaymentDeclined, commands: SagaCommands) = cancel(commands, PAYMENT_DECLINED, e.reason)
@@ -100,6 +110,12 @@ class FulfilmentSaga {
         if (shipmentRequested) send(commands, CancelShipment(shipmentId()))
         if (paymentRequested) send(commands, RefundPayment(paymentId()))
         send(commands, ReleaseStock(orderId))
+    }
+
+    /** Both the capture and the delivery are in: the order is complete and the saga ends. */
+    private fun complete(saga: SagaLifecycle, commands: SagaCommands) {
+        send(commands, CompleteOrder(orderId))
+        saga.end()
     }
 
     private fun cancel(commands: SagaCommands, reason: String, detail: String) {

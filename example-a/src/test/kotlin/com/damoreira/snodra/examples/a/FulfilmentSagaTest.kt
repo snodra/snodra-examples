@@ -17,6 +17,7 @@ class FulfilmentSagaTest {
     private val authorized = PaymentAuthorized("pay-o1", "o1", 20, at)
     private val created = ShipmentCreated("ship-o1", "o1", "ada", at)
     private val captured = PaymentCaptured("pay-o1", "o1", 20, at)
+    private val delivered = ShipmentDelivered("ship-o1", "o1", at)
 
     @Test
     fun `an order reserves stock and gets 20 seconds to be paid`() {
@@ -61,12 +62,40 @@ class FulfilmentSagaTest {
     }
 
     @Test
-    fun `a delivered shipment completes the order and ends the saga`() {
+    fun `a shipment delivered after the capture completes the order and ends the saga`() {
         saga().givenEvents(placed, reserved, authorized, created, captured)
-            .whenEvent(ShipmentDelivered("ship-o1", "o1", at))
+            .whenEvent(delivered)
             .expectDispatchedCommands(CompleteOrder("o1"))
             .expectSagaEnded()
             .expectNoScheduledDeadlines()
+    }
+
+    @Test
+    fun `a capture after the delivery confirms and completes the order and ends the saga`() {
+        saga().givenEvents(placed, reserved, authorized, created)
+            .whenEvent(delivered)
+            .expectDispatchedCommands()
+            .expectActiveSagas(1)
+            .whenEvent(captured)
+            .expectDispatchedCommands(ConfirmOrder("o1"), CompleteOrder("o1"))
+            .expectSagaEnded()
+            .expectNoScheduledDeadlines()
+    }
+
+    @Test
+    fun `a capture that fails after the delivery cancels the order`() {
+        saga().givenEvents(placed, reserved, authorized, created, delivered)
+            .whenCommandFailed(CapturePayment("pay-o1"), Reason.EXHAUSTED)
+            .expectDispatchedCommands(CancelOrder("o1", "STEP_FAILED", "payments.CapturePayment: EXHAUSTED"))
+            .expectActiveSagas(1)
+            .whenEvent(OrderCancelled("o1", "STEP_FAILED", "payments.CapturePayment: EXHAUSTED", at))
+            .expectDispatchedCommands(
+                CancelOrder("o1", "STEP_FAILED", "payments.CapturePayment: EXHAUSTED"),
+                CancelShipment("ship-o1"),
+                RefundPayment("pay-o1"),
+                ReleaseStock("o1"),
+            )
+            .expectSagaEnded()
     }
 
     @Test

@@ -1377,8 +1377,8 @@ that fails for good comes back to the saga as the library's local `SagaCommandFa
 failure's name ([The story: values](#the-story-values)). "End" ends the saga: what arrives for it later is ignored.
 
 **orders.Fulfilment** (`example-a`), started by `orders.OrderPlaced`, associated by `orderId`. Its state is the
-order's fields and three flags: *payment requested*, *shipment requested*, *cancelling*. Every command it sends carries
-`orderId` as routing key.
+order's fields and five flags: *payment requested*, *shipment requested*, *captured*, *delivered*, *cancelling*. Every
+command it sends carries `orderId` as routing key.
 
 | On | It does |
 |---|---|
@@ -1386,15 +1386,17 @@ order's fields and three flags: *payment requested*, *shipment requested*, *canc
 | `stock.StockReserved` | sends `payments.AuthorizePayment{paymentId: pay-<orderId>, orderId, customer, amount}`; flags *payment requested* |
 | `payments.PaymentAuthorized` | cancels `payment-deadline`; sends `shipping.CreateShipment{shipmentId: ship-<orderId>, orderId, customer, sku, quantity}`; flags *shipment requested* |
 | `shipping.ShipmentCreated` | sends `payments.CapturePayment{paymentId: pay-<orderId>}` |
-| `payments.PaymentCaptured` | sends `orders.ConfirmOrder{orderId}` |
-| `shipping.ShipmentDelivered` | sends `orders.CompleteOrder{orderId}`; ends |
+| `payments.PaymentCaptured` | flags *captured*; sends `orders.ConfirmOrder{orderId}`; when *delivered*, also sends `orders.CompleteOrder{orderId}` and ends |
+| `shipping.ShipmentDelivered` | flags *delivered*; when *captured*, sends `orders.CompleteOrder{orderId}` and ends |
 | `payments.PaymentDeclined` | sends `orders.CancelOrder{orderId, reason: PAYMENT_DECLINED, detail: the event's reason}` |
 | the deadline `payment-deadline` | sends `orders.CancelOrder{orderId, reason: PAYMENT_TIMEOUT, detail: ""}` |
 | `shipping.ShipmentCancelled` | sends `orders.CancelOrder{orderId, reason: SHIPMENT_CANCELLED, detail: the event's reason}` |
 | `SagaCommandFailed` of a command that is not `orders.*` | sends `orders.CancelOrder{orderId, reason, detail}`: `reason` `OUT_OF_STOCK` when the command is `stock.ReserveStock` and the failure `FAILED`, else `STEP_FAILED`; `detail` `<commandType>: <REASON>` (`stock.ReserveStock: FAILED`) |
 | `orders.OrderCancelled` | flags *cancelling*; sends, in this order, `shipping.CancelShipment{shipmentId: ship-<orderId>}` when a shipment was requested, `payments.RefundPayment{paymentId: pay-<orderId>}` when a payment was requested, `stock.ReleaseStock{orderId}` always; ends |
 
-Once *cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFailed` of an `orders.*` command changes
+The captured payment and the delivered shipment may come in either order; the saga ends on the second of them only,
+so a `payments.CapturePayment` that fails after the delivery still finds the saga and cancels the order. Once
+*cancelling*, nothing sends `orders.CancelOrder` again. A `SagaCommandFailed` of an `orders.*` command changes
 nothing.
 
 When the owner of a step is not running, its command is not a failed command at once: the saga's relay retries it, and
@@ -1406,10 +1408,13 @@ through (the owner is back) or was given up after the attempts of the relay's se
   `orders.CancelOrder` is recorded while it is held and sent right after it, so the order ends `CANCELLED` with
   `PAYMENT_TIMEOUT` and `""`, whether the owner came back or the relay gave up (a held step that goes through, or is
   given up, before the deadline is as any other: the story goes on, or the order ends `STEP_FAILED` with
-  `<commandType>: EXHAUSTED`);
+  `<commandType>: EXHAUSTED`). A held `payments.AuthorizePayment` whose owner comes back goes through before the
+  deadline's cancel, so `example-c` records the payment and then refunds it (`payments.RefundPayment` of the
+  compensation);
 - a command held after `payments.PaymentAuthorized` (`shipping.CreateShipment`, `payments.CapturePayment`): when its
   owner comes back before the relay gives up, the story goes on; otherwise the order ends `CANCELLED` with
-  `STEP_FAILED` and `<commandType>: EXHAUSTED`.
+  `STEP_FAILED` and `<commandType>: EXHAUSTED`. A held `payments.CapturePayment` keeps the saga live even when the
+  shipment is delivered meanwhile: the saga ends on the capture, or cancels on its failure.
 
 **stock.Restocking** (`example-b`), started by `stock.StockLow`, associated by `jobId` = `restock-<restockId>` only:
 every `stock.StockLow` starts a new instance, whatever other restock of the SKU is still live. The partner job is
