@@ -320,7 +320,7 @@ async def test_a_blank_create_is_an_invalid_request(app: snodra.App) -> None:
     assert e.value.code == snodra.ErrorCode.INVALID_REQUEST
 
 
-async def test_a_failed_publish_takes_the_change_back(
+async def test_a_failed_publish_takes_the_change_back_and_fails_retryably(
     started: snodra.App, store: snodra.MemoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, outbox, shipments = started, Outbox(store), Shipments()
@@ -334,8 +334,11 @@ async def test_a_failed_publish_takes_the_change_back(
         raise snodra.MessageStoreFailed("the outbox is down")
 
     monkeypatch.setattr(store.outbox, "append", refused)
-    with pytest.raises(snodra.HubError):
+    with pytest.raises(snodra.HubError) as failure:
         await app.send(command(), ShipmentStatus)
+    # The retryable marker: a saga's relay sends the command again; a caller gets HANDLER_ERROR.
+    assert failure.value.code == snodra.ErrorCode.HANDLER_ERROR
+    assert snodra.is_retryable(failure.value)
     assert shipments.get("ship-ord-1").status == UNKNOWN
     assert shipments.facts("ord-1") == (UNKNOWN, [])
     assert shipments.list("") == []
@@ -348,8 +351,9 @@ async def test_a_failed_publish_takes_the_change_back(
 
     monkeypatch.setattr(store.outbox, "append", refused)
     for refused_command in (CancelShipment(shipment_id="ship-ord-1"), MarkDelivered(shipment_id="ship-ord-1")):
-        with pytest.raises(snodra.HubError):
+        with pytest.raises(snodra.HubError) as failure:
             await app.send(refused_command, ShipmentStatus)
+        assert snodra.is_retryable(failure.value)
         assert (shipments.get("ship-ord-1").status, shipments.get("ship-ord-1").reason) == (DISPATCHED, "")
         assert [f.type for f in shipments.facts("ord-1")[1]] == [
             "shipping.ShipmentCreated",

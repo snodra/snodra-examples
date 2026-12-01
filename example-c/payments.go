@@ -5,7 +5,9 @@ package main
 // and their HTTP endpoints.
 //
 // A command changes the state under the lock, then publishes outside it (the outbox is a database write): when the
-// publish fails, the change is taken back, so the command fails as a whole and a repeat finds the state it found.
+// publish fails, the change is taken back, so the command fails as a whole and a repeat finds the state it found. It
+// fails with the library's retryable marker (snodra.Retryable): a saga's relay sends it again; an HTTP caller gets
+// the handler error.
 // Every status change is emitted to the WatchPayment subscriptions, under the lock (an emit never waits for a hub
 // stream), so they see the changes in order; a change of a flag alone emits nothing.
 
@@ -324,7 +326,7 @@ func registerPayments(app *snodra.App, p *Payments) error {
 			}
 			if err := snodra.Publish(ctx, app, *event, snodra.Key(event.OrderID)); err != nil {
 				p.undo(cmd.PaymentID, event.MessageType(), event.At)
-				return PaymentStatus{}, err
+				return PaymentStatus{}, snodra.Retryable(err)
 			}
 			return reply, nil
 		}),
@@ -335,7 +337,7 @@ func registerPayments(app *snodra.App, p *Payments) error {
 			}
 			if err := snodra.Publish(ctx, app, *event, snodra.Key(event.OrderID)); err != nil {
 				p.undo(cmd.PaymentID, event.MessageType(), event.At)
-				return PaymentStatus{}, err
+				return PaymentStatus{}, snodra.Retryable(err)
 			}
 			return reply, nil
 		}),
@@ -380,7 +382,7 @@ func (p *Payments) handleAuthorize(ctx context.Context, app *snodra.App, cmd Aut
 		Amount: cmd.Amount, At: now()}
 	if err := snodra.Publish(ctx, app, requested, snodra.Key(cmd.OrderID)); err != nil {
 		p.forget(cmd.PaymentID)
-		return PaymentStatus{}, err
+		return PaymentStatus{}, snodra.Retryable(err)
 	}
 	return reply, nil
 }

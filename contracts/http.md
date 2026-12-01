@@ -532,7 +532,9 @@ values (stock, price, deadlines) in [messages.md, The story: values](messages.md
   optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`) may be left out; given, it is a string
   that is not blank.
 - **Commands answer the handler's reply**, as received. A command the handler refuses (out of stock, a refused
-  capture) is a 502 `HANDLER_ERROR`; any other failed request answers as in [Errors](#errors).
+  capture) is a 502 `HANDLER_ERROR`, and so is a command whose event cannot be published (its change taken back,
+  [messages.md, A failed publish](messages.md#the-story-values)): sent again, it publishes then. Any other failed
+  request answers as in [Errors](#errors).
 - **Routing keys.** An endpoint sends its command with the order's `orderId` as routing key when the request names it
   or the endpoint learned it (`…/capture` and `…/refund` ask `payments.GetPayment` first); otherwise with the id it has
   (`sku` for a restock, `shipmentId` for a shipment's cancel or delivery).

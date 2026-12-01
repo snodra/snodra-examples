@@ -4,9 +4,10 @@ HTTP endpoints.
 
 A command changes the state and then publishes its event (the outbox is a database write); when the publish fails, the
 change is taken back (the fact always, the status only while it is still the one the command set), so the command
-fails as a whole and a repeat publishes again. Every status change is emitted to the ``WatchShipment`` subscriptions,
-creation included; a change of a flag alone emits nothing. Everything here runs on the event loop without awaiting
-between reading and writing the state, so no lock is needed.
+fails as a whole and a repeat publishes again. It fails with the library's retryable marker (:class:`snodra.Retryable`):
+a saga's relay sends it again; an HTTP caller gets the handler error. Every status change is emitted to the
+``WatchShipment`` subscriptions, creation included; a change of a flag alone emits nothing. Everything here runs on the
+event loop without awaiting between reading and writing the state, so no lock is needed.
 """
 
 import logging
@@ -244,6 +245,11 @@ class Shipments:
         return [replace(s) for s in self._shipments.values() if s.shipment_id.startswith(prefix)]
 
 
+def _retryable(event: ShipmentCreated | ShipmentCancelled | ShipmentDelivered, cause: Exception) -> snodra.Retryable:
+    """The failure of a command whose ``event`` could not be published, its change taken back: retryable."""
+    return snodra.Retryable(f"{type(event).__name__} of {event.shipment_id} could not be published: {cause}")
+
+
 def register_shipments(app: snodra.App, shipments: Shipments) -> None:
     """Registers the shipments' handlers: the three commands, the point query, the streaming query and the
     subscription query."""
@@ -256,9 +262,9 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         if event is not None:
             try:
                 await app.publish(event, key=event.order_id)
-            except Exception:
+            except Exception as e:
                 shipments.forget(event)
-                raise
+                raise _retryable(event, e) from e
         return reply
 
     @app.command_handler
@@ -268,9 +274,9 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         if event is not None:
             try:
                 await app.publish(event, key=event.order_id)
-            except Exception:
+            except Exception as e:
                 shipments.undo(event, before.status, before.reason)
-                raise
+                raise _retryable(event, e) from e
         return reply
 
     @app.command_handler
@@ -280,9 +286,9 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         if event is not None:
             try:
                 await app.publish(event, key=event.order_id)
-            except Exception:
+            except Exception as e:
                 shipments.undo(event, before.status, before.reason)
-                raise
+                raise _retryable(event, e) from e
         return reply
 
     @app.query_handler

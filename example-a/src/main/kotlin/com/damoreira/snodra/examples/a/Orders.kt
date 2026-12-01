@@ -4,8 +4,10 @@ import com.damoreira.snodra.messaging.EventBus
 import com.damoreira.snodra.messaging.QueryUpdateEmitter
 import com.damoreira.snodra.messaging.api.Event
 import com.damoreira.snodra.messaging.emit
+import com.damoreira.snodra.messaging.external.RetryableExternalException
 import com.damoreira.snodra.messaging.handler.CommandHandler
 import com.damoreira.snodra.messaging.handler.QueryHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import org.springframework.stereotype.Component
@@ -19,8 +21,9 @@ import java.time.Instant
  * A command changes the state under the lock and publishes outside it: the outbox append is a database write, not part of
  * any transaction with this memory. When the publish fails the change is taken back (the fact recorded for the event always
  * goes; the status is restored only while it is still the one the command set), so the command fails as a whole: a caller
- * that sends it again (an HTTP client) finds the state it found and publishes then; for the fulfilment saga, which sent it,
- * it is a failed command (`FAILED`). Every status change is emitted under the lock to the [WatchOrder] subscriptions, so they see the
+ * that sends it again finds the state it found and publishes then. It fails with the library's retryable marker
+ * ([RetryableExternalException]): the fulfilment saga's relay, which sent it, sends it again; an HTTP caller gets the
+ * handler error. Every status change is emitted under the lock to the [WatchOrder] subscriptions, so they see the
  * changes in order; a change of a flag alone emits nothing.
  */
 @Component
@@ -133,13 +136,19 @@ class Orders(private val events: EventBus, private val emitter: QueryUpdateEmitt
         return OrderStatus(orderId, after.status)
     }
 
-    /** Publishes [event] keyed by [orderId]; when that fails, runs [undo] under the lock and fails. */
+    /**
+     * Publishes [event] keyed by [orderId]; when that fails, runs [undo] under the lock and fails with the retryable marker,
+     * so a saga's relay sends the command again.
+     */
     private suspend fun publishOrUndo(event: Event, orderId: String, undo: () -> Unit) {
         try {
             events.publish(event, key = orderId)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
             synchronized(lock) { undo() }
             throw e
+        } catch (e: Exception) {
+            synchronized(lock) { undo() }
+            throw RetryableExternalException("${event::class.simpleName} of $orderId could not be published: ${e.message}", e)
         }
     }
 

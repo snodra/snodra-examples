@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	snodra "github.com/snodra/snodra-messaging-go"
@@ -338,5 +339,78 @@ func TestAPaymentBodyKeepsItsJSONTypes(t *testing.T) {
 		if !errors.As(err, &api) || api.Code != "BAD_REQUEST" {
 			t.Errorf("%s: %v, want BAD_REQUEST", body, err)
 		}
+	}
+}
+
+// failingStore is the in-memory message store whose outbox refuses every append while fail is set.
+type failingStore struct {
+	*snodra.MemoryMessageStore
+	fail atomic.Bool
+}
+
+func (s *failingStore) Outbox() snodra.OutboxStore {
+	return failingOutbox{OutboxStore: s.MemoryMessageStore.Outbox(), fail: &s.fail}
+}
+
+type failingOutbox struct {
+	snodra.OutboxStore
+	fail *atomic.Bool
+}
+
+func (o failingOutbox) Append(ctx context.Context, entry snodra.OutboxEntry) error {
+	if o.fail.Load() {
+		return errors.New("the outbox is down")
+	}
+	return o.OutboxStore.Append(ctx, entry)
+}
+
+// A command whose event cannot be published takes its change back and fails with the retryable marker, which a
+// saga's relay sends again; a caller gets HANDLER_ERROR.
+func TestACommandWhoseEventCannotBePublishedFailsRetryably(t *testing.T) {
+	store := &failingStore{MemoryMessageStore: snodra.NewMemoryMessageStore()}
+	app, err := snodra.New(snodra.Service("example-c"), snodra.Hubs("localhost:7000"), snodra.WithStore(store),
+		snodra.WithEventStore(snodra.NewMemoryEventStore()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := newPayments()
+	if err := registerPayments(app, payments); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	retryable := func(what string, err error) {
+		t.Helper()
+		var hub *snodra.Error
+		if !snodra.IsRetryable(err) || !errors.As(err, &hub) || hub.Code != snodra.CodeHandlerError {
+			t.Fatalf("%s: %v, want a retryable HANDLER_ERROR", what, err)
+		}
+	}
+
+	store.fail.Store(true)
+	_, err = snodra.Send[PaymentStatus](ctx, app, authorizeOf("pay-1", "ord-1", "ada"))
+	retryable("authorize", err)
+	if got := payments.get("pay-1").Status; got != "UNKNOWN" {
+		t.Fatalf("after a failed authorize: %s", got)
+	}
+	store.fail.Store(false)
+	if reply, err := snodra.Send[PaymentStatus](ctx, app, authorizeOf("pay-1", "ord-1", "ada")); err != nil ||
+		reply.Status != "PENDING" {
+		t.Fatalf("authorize again: %+v, %v", reply, err)
+	}
+
+	payments.settle("pay-1", "AUTHORIZED", "")
+	store.fail.Store(true)
+	_, err = snodra.Send[PaymentStatus](ctx, app, CapturePayment{PaymentID: "pay-1"})
+	retryable("capture", err)
+	_, err = snodra.Send[PaymentStatus](ctx, app, RefundPayment{PaymentID: "pay-1"})
+	retryable("refund", err)
+	status, facts := payments.facts("ord-1")
+	if status != "AUTHORIZED" || len(facts) != 1 || facts[0].Type != "payments.PaymentAuthorized" {
+		t.Fatalf("after a failed capture and refund: %s %+v", status, facts)
+	}
+	store.fail.Store(false)
+	if reply, err := snodra.Send[PaymentStatus](ctx, app, CapturePayment{PaymentID: "pay-1"}); err != nil ||
+		reply.Status != "CAPTURED" {
+		t.Fatalf("capture again: %+v, %v", reply, err)
 	}
 }

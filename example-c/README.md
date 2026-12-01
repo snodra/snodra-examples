@@ -37,6 +37,10 @@ letters, the processor control, the sagas, their deadlines and the external call
 startup. The payments are per instance: with several instances of `example-c`, a payment may sit on another instance
 than the one you ask, so ask each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
 
+A payments command whose event cannot be published takes its change back and fails with the library's retryable
+marker (`snodra.Retryable`): the fulfilment saga's relay sends it again, and a caller over HTTP gets a 502
+`HANDLER_ERROR` and may send it again.
+
 ## The gateway is polled
 
 The payment saga starts on `payments.PaymentRequested`, which `payments.AuthorizePayment` publishes. It sends

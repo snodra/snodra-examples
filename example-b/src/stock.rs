@@ -16,9 +16,10 @@
 //!
 //! A command changes the state under the lock and publishes outside it (the outbox is a database write). When the
 //! publish fails, the change is taken back ([`Stock::unreserve`], [`Stock::unlow`], [`Stock::unrelease`],
-//! [`Stock::unrestock`]: the fact always, the rest only while it is still what the command made) and the command
-//! fails, so a repeat finds the state it found. When only `stock.StockLow` fails, the restock order alone is taken
-//! back: the reservation's event is already out.
+//! [`Stock::unrestock`]: the fact always, the rest only while it is still what the command made) and the command fails
+//! with the library's retryable marker (`MessagingError::RetryableExternal`): a saga's relay sends it again, and a
+//! caller over HTTP gets the handler error. When only `stock.StockLow` fails, the restock order alone is taken back:
+//! the reservation's event is already out.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -164,6 +165,11 @@ impl From<RestockRace> for MessagingError {
             details: Vec::new(),
         }
     }
+}
+
+/// The failure of a command whose event `type_name` could not be published, its change taken back: retryable.
+fn not_published(type_name: &str, e: &MessagingError) -> MessagingError {
+    MessagingError::RetryableExternal(format!("{type_name} could not be published: {e}"))
 }
 
 /// A reservation refused: `quantity` is above the SKU's `level`.
@@ -575,13 +581,13 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                     && let Err(e) = events.publish(event, Some(&event.order_id)).await
                 {
                     stock.unreserve(&cmd.order_id, &reserved);
-                    return Err(e);
+                    return Err(not_published("stock.StockReserved", &e));
                 }
                 if let Some(low) = &reserved.low {
                     if let Err(e) = events.publish(low, Some(&low.sku)).await {
                         // The reservation's event is out: only the restock order is taken back.
                         stock.unlow(&reserved);
-                        return Err(e);
+                        return Err(not_published("stock.StockLow", &e));
                     }
                     tracing::info!(
                         "{} is low ({}): restock {}",
@@ -600,7 +606,7 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                     Some(event) => {
                         if let Err(e) = events.publish(&event, Some(&event.order_id)).await {
                             stock.unrelease(&event);
-                            return Err(e);
+                            return Err(not_published("stock.StockReleased", &e));
                         }
                         true
                     }
@@ -625,7 +631,7 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                 };
                 if let Err(e) = events.publish(&restocked, Some(&restocked.sku)).await {
                     stock.unrestock(&cmd.sku, cmd.quantity, &done);
-                    return Err(e);
+                    return Err(not_published("stock.StockRestocked", &e));
                 }
                 Ok(done.level)
             }
@@ -1151,5 +1157,210 @@ mod tests {
         let plain = stock.restock("cup", 5);
         stock.unrestock("cup", 5, &plain);
         assert_eq!(level(&stock, "cup"), (100, 0, "NONE".to_string()));
+    }
+}
+
+/// The handlers on an application on the in-memory stores whose outbox refuses every append while told to: a command
+/// whose event cannot be published takes its change back and fails with the retryable marker.
+#[cfg(test)]
+mod publish_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use futures::future::BoxFuture;
+    use snodra_messaging::config::Config;
+    use snodra_messaging::saga::Clock;
+    use snodra_messaging::store::memory::MemoryStore;
+    use snodra_messaging::store::{
+        AppendListener, DeadLetterStore, ExternalCallStore, MessageStore, OutboxEntry, OutboxStore,
+        ProcessedEventStore, ProcessorControlStore, SagaStores, StoreError, Tx, TxProvider,
+    };
+    use snodra_messaging::testing::InMemoryStores;
+    use snodra_messaging::{MessagingError, SendOptions, SnodraMessaging};
+
+    use super::{Stock, register};
+    use crate::story_messages::{ReleaseStock, ReserveStock, Restock};
+
+    /// The in-memory message store, with an outbox that refuses every append while `down` is set.
+    #[derive(Clone)]
+    struct FlakyStore {
+        inner: MemoryStore,
+        down: Arc<AtomicBool>,
+    }
+
+    struct FlakyOutbox {
+        inner: Arc<dyn OutboxStore>,
+        down: Arc<AtomicBool>,
+    }
+
+    impl FlakyOutbox {
+        fn refused(&self) -> Option<StoreError> {
+            self.down
+                .load(Ordering::SeqCst)
+                .then(|| StoreError::Failed(MessagingError::Storage("the outbox is down".into())))
+        }
+    }
+
+    impl OutboxStore for FlakyOutbox {
+        fn append<'a>(
+            &'a self,
+            tx: &'a mut Tx,
+            entry: OutboxEntry,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            match self.refused() {
+                Some(e) => Box::pin(async move { Err(e) }),
+                None => self.inner.append(tx, entry),
+            }
+        }
+        fn append_now(&self, entry: OutboxEntry) -> BoxFuture<'_, Result<(), StoreError>> {
+            match self.refused() {
+                Some(e) => Box::pin(async move { Err(e) }),
+                None => self.inner.append_now(entry),
+            }
+        }
+        fn claim<'a>(
+            &'a self,
+            owner: &'a str,
+            lease: Duration,
+            limit: usize,
+        ) -> BoxFuture<'a, Result<Vec<OutboxEntry>, StoreError>> {
+            self.inner.claim(owner, lease, limit)
+        }
+        fn mark_sent<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.mark_sent(ids)
+        }
+        fn mark_attempt_failed<'a>(
+            &'a self,
+            id: &'a str,
+            error: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.mark_attempt_failed(id, error)
+        }
+        fn mark_failed<'a>(
+            &'a self,
+            id: &'a str,
+            error: &'a str,
+        ) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.mark_failed(id, error)
+        }
+        fn purge(&self, sent_before_ms: i64) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.inner.purge(sent_before_ms)
+        }
+        fn pending(&self) -> BoxFuture<'_, Result<u64, StoreError>> {
+            self.inner.pending()
+        }
+        fn on_append(&self, wake: Arc<dyn Fn() + Send + Sync>) -> AppendListener {
+            self.inner.on_append(wake)
+        }
+        fn oldest_pending(&self) -> BoxFuture<'_, Result<Option<i64>, StoreError>> {
+            self.inner.oldest_pending()
+        }
+    }
+
+    impl MessageStore for FlakyStore {
+        fn name(&self) -> &'static str {
+            "memory"
+        }
+        fn init_schema<'a>(&'a self, config: &'a Config) -> BoxFuture<'a, Result<(), StoreError>> {
+            self.inner.init_schema(config)
+        }
+        fn use_clock(&self, clock: Clock) {
+            self.inner.use_clock(clock)
+        }
+        fn tx(&self) -> Arc<dyn TxProvider> {
+            self.inner.tx()
+        }
+        fn outbox(&self) -> Arc<dyn OutboxStore> {
+            Arc::new(FlakyOutbox {
+                inner: self.inner.outbox(),
+                down: Arc::clone(&self.down),
+            })
+        }
+        fn processed_events(&self) -> Arc<dyn ProcessedEventStore> {
+            self.inner.processed_events()
+        }
+        fn dead_letters(&self) -> Arc<dyn DeadLetterStore> {
+            self.inner.dead_letters()
+        }
+        fn processor_control(&self) -> Arc<dyn ProcessorControlStore> {
+            self.inner.processor_control()
+        }
+        fn external_calls(&self) -> Arc<dyn ExternalCallStore> {
+            self.inner.external_calls()
+        }
+        fn sagas(&self) -> SagaStores {
+            self.inner.sagas()
+        }
+    }
+
+    /// Whether `e` is the handler's failure with the retryable marker, as a caller (and a saga's relay) reads it.
+    fn retryable(e: &MessagingError) -> bool {
+        matches!(e, MessagingError::RemoteHandler { details, .. } if details == br#"{"snodra":"retryable"}"#)
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_event_cannot_be_published_fails_retryably() {
+        let stores = InMemoryStores::new();
+        let flaky = FlakyStore {
+            inner: MemoryStore::new(),
+            down: Arc::default(),
+        };
+        let stock = Stock::default();
+        // The flaky store first: the event bus binds the first store's outbox it is given.
+        let builder = SnodraMessaging::builder(stores.config("example-b"))
+            .await
+            .unwrap()
+            .store(Arc::new(flaky.clone()))
+            .event_store(Arc::new(stores.event_store().clone()));
+        let app = register(builder, &stock).start().await.unwrap();
+        let send = SendOptions::default;
+
+        flaky.down.store(true, Ordering::SeqCst);
+        let reserve = ReserveStock {
+            order_id: "o1".into(),
+            sku: "mug".into(),
+            quantity: 85,
+        };
+        let e = app
+            .commands()
+            .send_command(&reserve, send())
+            .await
+            .unwrap_err();
+        assert!(retryable(&e), "{e:?}");
+        assert_eq!(stock.facts("o1").0, "UNKNOWN");
+        assert_eq!(stock.level("mug").level, 100);
+
+        flaky.down.store(false, Ordering::SeqCst);
+        app.commands().send_command(&reserve, send()).await.unwrap();
+        assert_eq!(stock.level("mug").restock_status, "ORDERED");
+
+        flaky.down.store(true, Ordering::SeqCst);
+        let release = ReleaseStock {
+            order_id: "o1".into(),
+        };
+        let e = app
+            .commands()
+            .send_command(&release, send())
+            .await
+            .unwrap_err();
+        assert!(retryable(&e), "{e:?}");
+        assert_eq!(stock.facts("o1").0, "RESERVED");
+        let restock = Restock {
+            sku: "mug".into(),
+            quantity: 100,
+        };
+        let e = app
+            .commands()
+            .send_command(&restock, send())
+            .await
+            .unwrap_err();
+        assert!(retryable(&e), "{e:?}");
+        let level = stock.level("mug");
+        assert_eq!(
+            (level.level, level.restock_status.as_str()),
+            (15, "ORDERED")
+        );
+        app.shutdown().await;
     }
 }

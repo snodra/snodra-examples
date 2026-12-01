@@ -3,6 +3,7 @@ package com.damoreira.snodra.examples.a
 import com.damoreira.snodra.messaging.EventBus
 import com.damoreira.snodra.messaging.SubscriptionOptions
 import com.damoreira.snodra.messaging.api.Event
+import com.damoreira.snodra.messaging.external.RetryableExternalException
 import com.damoreira.snodra.messaging.test.InMemoryBuses
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -146,18 +147,19 @@ class OrdersTest {
     }
 
     @Test
-    fun `a command whose event cannot be published takes its change back, so a retry publishes again`() = runBlocking {
+    fun `a command whose event cannot be published takes its change back and fails retryably, so a retry publishes again`() = runBlocking {
         val failing = FlakyEvents(buses)
         val flaky = Orders(failing, buses.emitter)
 
         failing.failNext = true
-        assertFailsWith<IllegalStateException> { flaky.place(PlaceOrder("o1", "ada", "widget", 1)) }
+        val failure = assertFailsWith<RetryableExternalException> { flaky.place(PlaceOrder("o1", "ada", "widget", 1)) }
+        assertIs<IllegalStateException>(failure.cause)
         assertEquals(Order.unknown("o1"), flaky.of("o1"))
         assertEquals("UNKNOWN" to emptyList(), flaky.facts("o1"))
         assertEquals(OrderStatus("o1", "PLACED"), flaky.place(PlaceOrder("o1", "ada", "widget", 1)))
 
         failing.failNext = true
-        assertFailsWith<IllegalStateException> { flaky.cancel(CancelOrder("o1", "REQUESTED", "")) }
+        assertFailsWith<RetryableExternalException> { flaky.cancel(CancelOrder("o1", "REQUESTED", "")) }
         val order = flaky.of("o1")
         assertEquals(Triple("PLACED", "", ""), Triple(order.status, order.reason, order.detail))
         assertEquals(listOf("orders.OrderPlaced"), flaky.facts("o1").second.map { it.type })

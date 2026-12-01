@@ -36,10 +36,11 @@ like the other example services, connected to both hubs of the sandbox.
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
-letters, the sagas). An orders command whose event cannot be published takes its change back and fails: a caller that
-sends it again (over HTTP) publishes then, and for the fulfilment saga it is a failed command. The orders are per
-instance: with several instances of `example-a`, an order may sit on another instance than the one you ask, so ask
-each, or all of them with `GET /scatter/order-facts?orderId=<id>`.
+letters, the sagas). An orders command whose event cannot be published takes its change back and fails with the
+library's retryable marker (`RetryableExternalException`): a caller that sends it again (over HTTP, where it is a 502
+`HANDLER_ERROR`) publishes then, and the fulfilment saga's relay sends it again. The orders are per instance: with
+several instances of `example-a`, an order may sit on another instance than the one you ask, so ask each, or all of
+them with `GET /scatter/order-facts?orderId=<id>`.
 
 When the owner of a step is not running (`example-b`, `example-c` or `example-d` stopped), the order is held, not
 failed at once: the saga's relay keeps retrying the command, and the commands the saga records after it wait behind it.

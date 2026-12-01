@@ -554,6 +554,16 @@ HTTP side makes them so when the request has none). `example-b` makes each `rest
 repeated with an id already known changes nothing and publishes nothing; its section says what it answers.
 `stock.Restock` has no id: a repeat adds again ([stock.Restock](#stockrestock)).
 
+**A failed publish.** A command whose event cannot be published takes its change back and answers the retryable
+failure: a saga's relay sends it again. "Takes back" means the fact of the event goes, and the status or quantity the
+command changed is restored while it is still the one the command set; the retryable failure is the library's
+retryable marker, which a caller sees as `HANDLER_ERROR` ([http.md](http.md#the-story): a 502). When only the
+`stock.StockLow` of a `stock.ReserveStock` cannot be published, the restock order alone is taken back (the
+reservation's `stock.StockReserved` is out) and the command still answers the retryable failure; a repeat answers the
+reservation's first reply, and the next reservation that leaves the level low asks for a restock again. Likewise
+`example-b`'s handler of `orders.OrderCancelled` takes its release back when `stock.StockReleased` cannot be published,
+and fails, so the event is handled again.
+
 **Fields.** Every field of the story's types is a string, except:
 
 - integers: `quantity`, `amount`, `level`, `reserved`, `attempt`;

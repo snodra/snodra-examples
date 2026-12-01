@@ -69,6 +69,10 @@ an event's handling twice in quick succession (a deadline's is left for its next
 the winner left it; an event's handling that loses both attempts is parked as a saga failure, and nothing is published
 for it.
 
+A shipments command whose event cannot be published takes its change back and fails with the library's retryable
+marker (`snodra.Retryable`): the saga's relay that sent it (the fulfilment saga's, or the shipment saga's for
+`shipping.MarkDelivered`) sends it again, and a caller over HTTP gets a 502 `HANDLER_ERROR` and may send it again.
+
 ## Dead letters go through the hub
 
 The Python library parks the letters in the message store and works them only through the hub's processor control: it
