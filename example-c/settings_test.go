@@ -67,9 +67,21 @@ func TestANeighbourOutsideTheRingOrAPortThatIsNoneIsRefused(t *testing.T) {
 		{"EXAMPLES_NEIGHBOUR": "example-z"},
 		{"SERVER_PORT": "eighty"},
 		{"SERVER_PORT": "70000"},
+		{"SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB": "on"},
 	} {
 		if _, err := settingsOf(vars); err == nil {
 			t.Errorf("%v accepted", vars)
+		}
+	}
+}
+
+// ThroughHub reads SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB as the library does: off when unset or blank.
+func TestThroughHubIsTheLibrarysFlag(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "0": false, "No": false,
+		"true": true, "TRUE": true, "1": true, "yes": true} {
+		s, err := settingsOf(map[string]string{"SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB": value})
+		if err != nil || s.ThroughHub != want {
+			t.Errorf("%q: %v, %v; want %v", value, s.ThroughHub, err, want)
 		}
 	}
 }

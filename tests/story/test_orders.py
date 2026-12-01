@@ -7,7 +7,7 @@ import time
 import httpx
 import pytest
 
-from conftest import DEFAULT_URLS, SERVICES, eventually, unique
+from conftest import DEFAULT_URLS, SERVICES, eventually, through_hub, unique
 from sandbox import compose
 from storykit import at, at_post, events_of, order_ended, place
 
@@ -189,11 +189,13 @@ def test_an_order_cancelled_on_request():
 
 @pytest.mark.platform
 def test_the_story_is_on_the_hubs(hub, hub2):
-    # In the sandbox every command goes through a hub, the saga's own orders.* commands and POST /orders's
-    # orders.PlaceOrder too, so example-a is a sender of each.
+    # Through a hub (the sandbox's default) every command crosses one, the saga's own orders.* commands and POST
+    # /orders's orders.PlaceOrder too, so example-a is a sender of each. With EXAMPLES_THROUGH_HUB=false those are
+    # answered inside example-a: only their owner is checked, and example-a as the sender of the four steps.
     order_ended(place(unique("ada")), "COMPLETED")
-    steps = STEPS | {"orders.PlaceOrder": "example-a", "orders.ConfirmOrder": "example-a",
-                     "orders.CompleteOrder": "example-a"}
+    own = {"orders.PlaceOrder": "example-a", "orders.ConfirmOrder": "example-a", "orders.CompleteOrder": "example-a"}
+    sent = STEPS | own if through_hub() else STEPS
+    steps = STEPS | own
 
     def on_the_hubs() -> None:
         problems = []
@@ -208,7 +210,7 @@ def test_the_story_is_on_the_hubs(hub, hub2):
                 if entry["owners"] != [owner]:
                     problems.append(f"{base_url}: {type_} owners {entry['owners']}; expected [{owner!r}]")
                 senders.update(entry["senders"])
-            if "example-a" not in senders:
+            if type_ in sent and "example-a" not in senders:
                 problems.append(f"{type_}: senders {sorted(senders)} lack example-a")
         assert not problems, "\n".join(problems)
 

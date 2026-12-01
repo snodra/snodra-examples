@@ -14,6 +14,8 @@ package main
 // | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 // | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 // | PARTNER_URL | http://localhost:8095 | where fake-partner, the payment gateway, is (contracts/partner.md) |
+// | SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB | false | the library's own (snodra.FromEnv): every command and query
+// through a hub, its own types' too; read here as well, for GET /info's throughHub |
 
 import (
 	"fmt"
@@ -33,6 +35,8 @@ type Settings struct {
 	HubTokenFile string
 	OTLPEndpoint string
 	PartnerURL   string
+	// ThroughHub is the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB, read as the library reads it.
+	ThroughHub bool
 }
 
 // settingsFromEnv reads the process environment.
@@ -57,6 +61,15 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 		return Settings{}, fmt.Errorf("EXAMPLES_NEIGHBOUR: %q is not one of example-a, example-b, example-c, example-d",
 			neighbour)
 	}
+	// The library's flag values (true, 1, yes; false, 0, no; case-insensitive); the library refuses any other.
+	var throughHub bool
+	switch v := strings.ToLower(value("SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB", "false")); v {
+	case "true", "1", "yes":
+		throughHub = true
+	case "false", "0", "no":
+	default:
+		return Settings{}, fmt.Errorf("SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB: %q is not true or false", v)
+	}
 	var hubs []string
 	for _, url := range strings.Split(value("HUB_HTTP_URL", "http://localhost:7001"), ",") {
 		if url = strings.TrimRight(strings.TrimSpace(url), "/"); url != "" {
@@ -73,5 +86,6 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 		HubTokenFile: value("HUB_WRITE_TOKEN_FILE", ""),
 		OTLPEndpoint: value("SNODRA_OTLP_ENDPOINT", ""),
 		PartnerURL:   strings.TrimRight(value("PARTNER_URL", "http://localhost:8095"), "/"),
+		ThroughHub:   throughHub,
 	}, nil
 }

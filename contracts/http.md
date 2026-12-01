@@ -69,7 +69,8 @@ What the service is and how it stands with the hub.
 
 ```json
 {"service": "example-a", "language": "kotlin", "library": "com.damoreira.snodra:snodra-messaging",
- "libraryVersion": "0.10.1", "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null}
+ "libraryVersion": "0.10.1", "instance": "1a2b3c4d5e6f", "neighbour": "example-b", "rejection": null,
+ "throughHub": true}
 ```
 
 | Field | Value |
@@ -81,6 +82,7 @@ What the service is and how it stands with the hub.
 | `instance` | this instance's host name (`HOSTNAME`, `local` when there is none) |
 | `neighbour` | the next service in the ring |
 | `rejection` | the message of the hub's last refusal of this service's `Register` since it started, or `null` |
+| `throughHub` | whether the service's library sends every command and query through a hub, those of its own types too (its setting as the library read it: `true` in the sandbox, from `EXAMPLES_THROUGH_HUB`), or answers a command, or a point query not registered as shared, of its own type in-process (`false`, the library's default) |
 
 | Service | `language` | `library` |
 |---|---|---|

@@ -29,6 +29,8 @@ use crate::{audit, banner, events, facts, partner, ring, schedule, shared, stock
 pub struct AppState {
     pub settings: Arc<Settings>,
     pub app: Arc<SnodraMessaging>,
+    /// The library's `hub_always_route_through_hub` (`SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB`), as its `Config` read it.
+    pub through_hub: bool,
     pub counters: Arc<Counters>,
     pub seen: EventsSeen,
     pub audit: Audit,
@@ -64,6 +66,7 @@ pub struct Info {
     pub instance: String,
     pub neighbour: String,
     pub rejection: Option<String>,
+    pub through_hub: bool,
 }
 
 /// The library's version as the build resolved it: the one it announces to the hub (`snodra-messaging-rs/<version>`).
@@ -77,7 +80,8 @@ pub fn library_version() -> String {
 }
 
 /// `GET /info`: `rejection` is the message of the newest refusal of this instance's `Register` by any hub since it
-/// started (the library keeps it after the hub accepts again), or `null`.
+/// started (the library keeps it after the hub accepts again), or `null`; `throughHub` whether the library sends
+/// every command and query through a hub.
 async fn info(state: axum::extract::State<AppState>) -> Json<Info> {
     let rejection = state
         .app
@@ -91,6 +95,7 @@ async fn info(state: axum::extract::State<AppState>) -> Json<Info> {
         instance: state.settings.instance.clone(),
         neighbour: state.settings.neighbour.clone(),
         rejection,
+        through_hub: state.through_hub,
     })
 }
 

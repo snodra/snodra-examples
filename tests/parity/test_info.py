@@ -29,3 +29,4 @@ def test_info(service):
     assert isinstance(info["instance"], str) and info["instance"], info
     assert info["neighbour"] == NEIGHBOUR[name]
     assert info["rejection"] is None, info["rejection"]
+    assert isinstance(info["throughHub"], bool), info

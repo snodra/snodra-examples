@@ -56,11 +56,18 @@ quiet: secrets
 	$(COMPOSE) $(QUIET) up -d --build --wait
 	@$(MAKE) --no-print-directory addresses
 
-# The usage is checked before anything else runs (the secrets included).
+# The through-hub mode the running sandbox was started with, for the targets that keep it (scale, test, test-all):
+# EXAMPLES_THROUGH_HUB when it is given; otherwise false when example-a's container has its library's setting false,
+# and true when it has it true or no sandbox runs.
+define through-hub-mode
+$${EXAMPLES_THROUGH_HUB:-$$($(COMPOSE) ps -q example-a 2>/dev/null | head -n 1 | xargs docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -qx 'SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB=false' && echo false || echo true)}
+endef
+
+# The usage is checked before anything else runs (the secrets included). The sandbox keeps its through-hub mode.
 scale:
 	@[ -n "$(SERVICE)" ] && [ -n "$(N)" ] || { echo "usage: make scale SERVICE=<name> N=<n>" >&2; exit 2; }
 	@$(MAKE) --no-print-directory secrets
-	$(COMPOSE) $(SCALE) up -d --build --wait --scale $(SERVICE)=$(N)
+	EXAMPLES_THROUGH_HUB=$(through-hub-mode) $(COMPOSE) $(SCALE) up -d --build --wait --scale $(SERVICE)=$(N)
 	@$(MAKE) --no-print-directory addresses
 
 down:
@@ -73,10 +80,13 @@ addresses:
 	@echo "Grafana     http://localhost:$(GRAFANA_PORT)/   (folder Snodra)"
 
 # The tests run under `quiet`. The schedule is on unless example-a says it is off (GET /schedule); a service that
-# does not answer counts as on, so `make up` restores it afterwards. The exit status is pytest's.
+# does not answer counts as on, so `make up` restores it afterwards. The sandbox's through-hub mode is kept: `quiet`,
+# the tests (and the make calls they run) and the final `up` all get it. The exit status is pytest's.
 define run-tests
 	@on=1; \
 	if curl -sf -m 3 "$(EXAMPLE_A_URL)/schedule" 2>/dev/null | grep -Eq '"enabled" *: *false'; then on=0; fi; \
+	export EXAMPLES_THROUGH_HUB=$(through-hub-mode); \
+	echo "EXAMPLES_THROUGH_HUB=$$EXAMPLES_THROUGH_HUB"; \
 	$(MAKE) --no-print-directory quiet || exit $$?; \
 	(cd tests && uv run pytest -m "$(1)"); status=$$?; \
 	if [ $$on -eq 1 ]; then $(MAKE) --no-print-directory up || [ $$status -ne 0 ] || status=1; fi; \

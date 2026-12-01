@@ -5,6 +5,11 @@ Environment:
   EXAMPLES_SERVICES                 the services that run, comma-separated (default all four)
   HUB_URL, HUB2_URL                 the hubs' HTTP base URLs (default http://localhost:7001 and 7011)
   GRAFANA_URL                       Grafana's base URL (default http://localhost:<GRAFANA_PORT>, GRAFANA_PORT 3000)
+  EXAMPLES_THROUGH_HUB              the services' through-hub mode for the sandbox commands the tests run (make up,
+                                    make quiet, make scale); unset: the mode the running services report in GET /info
+
+Some assertions hold only while every command and query goes through a hub (`through_hub()`, from GET /info's
+`throughHub`); with EXAMPLES_THROUGH_HUB=false they are relaxed or skipped, each where it is made.
 """
 
 import os
@@ -53,9 +58,25 @@ def _services() -> dict[str, str]:
 SERVICES = _services()
 
 
+def through_hub() -> bool:
+    """Whether every running service sends every command and query through a hub, its own types' too (`throughHub` of
+    `GET /info`); a service that does not answer counts as through a hub, the sandbox's default."""
+    modes = []
+    for url in SERVICES.values():
+        try:
+            response = httpx.get(f"{url}/info", timeout=5.0)
+            modes.append(response.json().get("throughHub", True) if response.status_code == 200 else True)
+        except (httpx.HTTPError, ValueError):
+            modes.append(True)
+    return all(modes)
+
+
 def pytest_configure(config):
     for name, description in MARKERS.items():
         config.addinivalue_line("markers", f"{name}: {description}")
+    # The make and compose calls of the tests keep the mode the sandbox runs in (make test passes it already).
+    if not os.environ.get("EXAMPLES_THROUGH_HUB", "").strip():
+        os.environ["EXAMPLES_THROUGH_HUB"] = "true" if through_hub() else "false"
 
 
 def eventually(fn, timeout: float = 20.0, interval: float = 0.25):

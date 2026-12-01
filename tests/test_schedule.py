@@ -13,7 +13,7 @@ import time
 import httpx
 import pytest
 
-from conftest import SERVICES, eventually, unique
+from conftest import SERVICES, eventually, through_hub, unique
 from sandbox import compose, make
 from toys import TOYS
 
@@ -169,6 +169,8 @@ class TestScheduleOn:
 
     def test_schedule_own_types_cross_the_hub(self, fast_schedule, hub, hub2):
         # A service's requests to its own types go through a hub too: their counts grow, and the owner is a sender.
+        if not through_hub():
+            pytest.skip("EXAMPLES_THROUGH_HUB=false: a service's own commands and point queries are answered in-process")
         own = {name: OWN_TYPES[name] + [TOYS[name].command, TOYS[name].query] for name in SERVICES}
         _grows(hub, hub2, [t for types in own.values() for t in types])
 

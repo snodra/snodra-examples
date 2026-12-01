@@ -64,13 +64,15 @@ type Info struct {
 	Instance       string  `json:"instance"`
 	Neighbour      string  `json:"neighbour"`
 	Rejection      *string `json:"rejection"`
+	ThroughHub     bool    `json:"throughHub"`
 }
 
 // libraryModule is the library's module path, its published name.
 const libraryModule = "github.com/snodra/snodra-messaging-go"
 
 // info is GET /info: rejection is the message of the newest refusal of this instance's Register by any hub since it
-// started (the library keeps it after a hub accepts again), or null.
+// started (the library keeps it after a hub accepts again), or null; throughHub whether the library sends every command
+// and query through a hub (SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB).
 func (s *server) info(*http.Request) (int, any, error) {
 	var rejection *string
 	if r, ok := s.app.Rejection(); ok {
@@ -89,6 +91,7 @@ func (s *server) info(*http.Request) (int, any, error) {
 		Instance:       s.settings.Instance,
 		Neighbour:      s.settings.Neighbour,
 		Rejection:      rejection,
+		ThroughHub:     s.settings.ThroughHub,
 	}, nil
 }
 

@@ -838,7 +838,7 @@ make passes them on to compose.
 | `EXAMPLE_A_URL` … `EXAMPLE_D_URL` | `http://localhost:$(EXAMPLE_A_PORT)` … | the example services, as the tests reach them |
 | `SERVICE`, `N` | none | the service and the number of instances of `make scale`; `SERVICE` also selects the logs of `make logs` |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule of the four example services (compose passes them on) |
-| `EXAMPLES_THROUGH_HUB` | `true` | `true` or `false`: whether the four example services send every command and query through a hub, those of their own types too (compose sets each library's setting from it, below); `false` brings back the libraries' default, where a command, or a point query not registered as shared, to a service's own type is answered in-process and the hubs do not count it |
+| `EXAMPLES_THROUGH_HUB` | `true` | `true` or `false`, nothing else: `on` and `off` are not accepted (on them `example-b` and `example-c` stop at startup). Whether the four example services send every command and query through a hub, those of their own types too (compose sets each library's setting from it, below); `false` brings back the libraries' default, where a command, or a point query not registered as shared, to a service's own type is answered in-process and the hubs do not count it. `make up` and `make quiet` use the value given to them, `true` when none is; `make scale`, `make test` and `make test-all` keep the value the running sandbox was started with (read from `example-a`'s container), unless one is given. `GET /info` of each service answers it as `throughHub` |
 
 ### The example services
 
@@ -941,6 +941,12 @@ sagas are under `sagas` (`tests/sagas/test_story_sagas.py`). To run only the sto
 make quiet
 cd tests && uv run pytest -m "story and not disruptive"
 ```
+
+The suite runs in either through-hub mode. `make test` and `make test-all` keep the mode the sandbox runs in, and a
+direct pytest run reads it from the services' `GET /info` (`throughHub`) unless `EXAMPLES_THROUGH_HUB` is set; with
+`false`, the assertions that need every request through a hub are relaxed (`test_the_story_is_on_the_hubs` checks
+`example-a` as a sender of the fulfilment saga's four commands to the other services only) or skipped
+(`test_schedule_own_types_cross_the_hub`).
 
 With other host ports than the defaults, export the URLs the suite reads (`EXAMPLE_A_URL` … `EXAMPLE_D_URL`,
 `HUB_URL`, `HUB2_URL`, `GRAFANA_URL`) before you run pytest yourself; `make test` passes them on.

@@ -43,9 +43,10 @@ LIBRARY = "snodra-messaging"
 """The library's PyPI distribution, its published name."""
 
 
-def info(settings: Settings, app: snodra.App) -> dict[str, Any]:
+def info(settings: Settings, app: snodra.App, through_hub: bool) -> dict[str, Any]:
     """``GET /info``: ``rejection`` is the message of the newest refusal of this instance's ``Register`` by any hub
-    since it started (the library keeps it after a hub accepts again), or ``None``."""
+    since it started (the library keeps it after a hub accepts again), or ``None``; ``throughHub`` is the library's
+    ``always_route_through_hub`` (``SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB``)."""
     rejection = app.rejection
     return {
         "service": settings.service,
@@ -55,6 +56,7 @@ def info(settings: Settings, app: snodra.App) -> dict[str, Any]:
         "instance": settings.instance,
         "neighbour": settings.neighbour,
         "rejection": None if rejection is None else (rejection.message or rejection.code),
+        "throughHub": through_hub,
     }
 
 
@@ -75,8 +77,9 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     store = MongoStore(MongoConfig(url=settings.mongo_uri, database=settings.mongo_database))
     # The event store: Kafka.
     events = KafkaEventStore(KafkaConfig.from_env())
+    library = snodra.Settings.from_env(service=settings.service)
     app = snodra.App(
-        snodra.Settings.from_env(service=settings.service),
+        library,
         store=store,
         event_store=events,
         telemetry=telemetry,
@@ -99,7 +102,7 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     schedule = Schedule(schedule_settings, app, RingCaller(app, settings.service, settings.neighbour), shared)
 
     http = build_http(
-        lambda: info(settings, app),
+        lambda: info(settings, app, library.always_route_through_hub),
         [
             schedule_routes(schedule),
             ring_routes(app, settings.service, settings.neighbour),

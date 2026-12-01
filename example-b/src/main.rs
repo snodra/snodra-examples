@@ -66,6 +66,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let config = Config::from_env()?;
     let settings = Arc::new(Settings::from_env(&config.service_name)?);
+    // GET /info reports it: every command and query through a hub, the service's own types' too.
+    let through_hub = config.hub_always_route_through_hub;
     // Before the builder: the library records on the global meter provider as it is then.
     let otlp_endpoint = std::env::var("SNODRA_OTLP_ENDPOINT")
         .ok()
@@ -115,6 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let state = AppState {
         settings: Arc::clone(&settings),
         app: Arc::clone(&app),
+        through_hub,
         counters,
         seen,
         audit,
