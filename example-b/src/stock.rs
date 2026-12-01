@@ -67,8 +67,9 @@ const UNKNOWN: &str = "UNKNOWN";
 struct Sku {
     level: StockLevel,
     restock_id: String,
-    /// The restock whose supplier's delivery the restock saga has handled (`""` until one is): set before that
-    /// handling commits, so a failure of the same restock handled beside it never sets `FAILED` ([`Stock::delivering`]).
+    /// The current restock once the restock saga has handled its supplier's delivery (`""` until one is; an older
+    /// restock's delivery sets nothing): set before that handling commits, so a failure of the same restock handled
+    /// beside it never sets `FAILED` ([`Stock::delivering`]).
     delivered_id: String,
 }
 
@@ -540,8 +541,9 @@ impl Stock {
 
     /// The restock saga handles the supplier's delivery of `restock_id`: a [`RestockRace`] when that restock is the
     /// SKU's current one and has already failed it (a failure handled beside the delivery, not committed yet);
-    /// otherwise the delivery is marked, so a failure of the same restock handled afterwards fails too
-    /// ([`Stock::restock_failed`]). The mark is set before the delivery's handling commits. When that handling is
+    /// otherwise, when that restock is the SKU's current one, the delivery is marked, so a failure of the same restock
+    /// handled afterwards fails too ([`Stock::restock_failed`]). The delivery of an older restock marks nothing, so it
+    /// never replaces the current restock's mark. The mark is set before the delivery's handling commits. When that handling is
     /// attempted again (it lost a version conflict), it marks again, which changes nothing. When it is never written at
     /// all (it fails for another reason, a store failure, and is parked), the mark stays: the restock's timeout then
     /// keeps failing on it, the SKU stays `ORDERED` with no `stock.RestockFailed` until the parked delivery is retried,
@@ -554,7 +556,10 @@ impl Stock {
         if restock_id.is_empty() {
             return Ok(());
         }
-        if entry.restock_id == restock_id && entry.level.restock_status == FAILED {
+        if entry.restock_id != restock_id {
+            return Ok(());
+        }
+        if entry.level.restock_status == FAILED {
             return Err(RestockRace(format!(
                 "restock {restock_id} of {sku} was delivered after it failed"
             )));
@@ -1139,6 +1144,26 @@ mod tests {
         // The delivery's handling run again marks again; then its stock.Restock delivers the SKU.
         assert_eq!(stock.delivering("mug", &low.restock_id), Ok(()));
         assert_eq!(stock.restock("mug", 100).level.restock_status, "DELIVERED");
+    }
+
+    #[test]
+    fn an_older_restocks_delivery_does_not_replace_the_current_restocks_mark() {
+        let stock = Stock::default();
+        let older = stock.reserve("o1", "mug", 85).unwrap().low.unwrap();
+        // Restocked by hand, then low again: a newer restock is the SKU's current one.
+        stock.restock("mug", 5);
+        let current = stock.reserve("o2", "mug", 5).unwrap().low.unwrap();
+        assert_ne!(older.restock_id, current.restock_id);
+        assert_eq!(stock.delivering("mug", &current.restock_id), Ok(()));
+        // The older restock's supplier delivers too: it marks nothing.
+        assert_eq!(stock.delivering("mug", &older.restock_id), Ok(()));
+        // The current restock's delivery is still marked: its failure handled beside it is still a race.
+        assert!(
+            stock
+                .restock_failed("mug", &current.restock_id, "TIMEOUT")
+                .is_err()
+        );
+        assert_eq!(stock.level("mug").restock_status, "ORDERED");
     }
 
     #[test]

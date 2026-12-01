@@ -1453,7 +1453,8 @@ published. Otherwise the saga ends and publishes nothing. So:
 - a `stock.SupplierDelivered` always sends `stock.Restock`, which adds `RESTOCK_QUANTITY` whatever the SKU's state, and
   turns `restockStatus` into `DELIVERED` only when it is `ORDERED` (whichever restock made it `ORDERED`);
 - two outcomes of one restock can race (below). `example-b` marks a restock's delivery in its memory when the saga
-  handles `stock.SupplierDelivered`, before that handling commits. A failure that finds the SKU already `FAILED` by
+  handles `stock.SupplierDelivered`, before that handling commits, as long as that restock is still the SKU's current
+  one (the delivery of an older restock marks nothing, so it never replaces the current restock's mark). A failure that finds the SKU already `FAILED` by
   this restock with another `reason`, a failure that finds this restock's delivery marked, and a
   `stock.SupplierDelivered` that finds the SKU `FAILED` by this restock fail their handling. So, whichever of the two
   handlers runs first, the restock ends one way only: delivered (`stock.Restock` sent, the SKU never `FAILED` by this
