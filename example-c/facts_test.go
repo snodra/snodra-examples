@@ -20,7 +20,7 @@ func TestOrderFactsAnswerWhatThisInstanceKnows(t *testing.T) {
 	}
 
 	payments.authorize(AuthorizePayment{PaymentID: "pay-ord-1", OrderID: "ord-1", Customer: "ada", Amount: 20})
-	at, _ := payments.settle("pay-ord-1", "AUTHORIZED", "")
+	at, _, _ := payments.settle("pay-ord-1", "AUTHORIZED", "")
 	got, _ = answer(context.Background(), OrderFacts{OrderID: "ord-1"})
 	if got.Status != "AUTHORIZED" || !reflect.DeepEqual(got.Facts, []Fact{{Type: "payments.PaymentAuthorized", At: at}}) {
 		t.Errorf("%+v", got)

@@ -1468,9 +1468,12 @@ is `{jobId: shipmentId, name: customer}`. `example-d`: the partner is polled for
 command that follows the event never meets the old status: `payments.PaymentAuthorized` → `AUTHORIZED`;
 `payments.PaymentDeclined` → `DECLINED` with its `reason`; `shipping.ShipmentDispatched` → `DISPATCHED`;
 `shipping.ShipmentCancelled` → `CANCELLED` with its `reason`; `stock.RestockFailed` → `restockStatus` `FAILED` and
-`restockReason` its `reason` (only under the condition of *Failing a restock* above). A payment that is
-`REFUNDED`, or a shipment that is `CANCELLED` or `DELIVERED`, is never overwritten by a saga's outcome, and the event
-is then not published.
+`restockReason` its `reason` (only under the condition of *Failing a restock* above). A payment that is `DECLINED`
+or `REFUNDED`, or a shipment that is `CANCELLED` or `DELIVERED`, is never overwritten by a saga's outcome, and the
+event is then not published. Two outcomes of one payment or shipment saga can race (an event's handling beside a
+deadline's, which the library runs side by side and keeps the one that commits first): an outcome that finds another
+outcome of the same saga already set in memory, not committed yet, fails its handling, which is attempted again and
+then finds the saga as the first one left it. So a status, its fact and its event always agree.
 
 ## Plain event handlers
 

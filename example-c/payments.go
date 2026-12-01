@@ -158,16 +158,19 @@ var statusAfter = map[string]string{
 }
 
 // undo takes back the change of the payment id that the event typ (at at) was to publish, when it could not be
-// published: the fact goes, and the status is again the one its last remaining fact gave it (PENDING with none).
-// Nothing happens when the payment has moved on since.
+// published: the fact always goes (the event was never published), and, while the status is still the one the event
+// gave, the status is again the one its last remaining fact gave it (PENDING with none).
 func (p *Payments) undo(id, typ, at string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	payment, ok := p.payments[id]
-	if !ok || payment.Status != statusAfter[typ] {
+	if !ok {
 		return
 	}
 	p.removeFactLocked(payment, typ, at)
+	if payment.Status != statusAfter[typ] {
+		return
+	}
 	payment.Status = statusPending
 	for _, f := range p.history[payment.OrderID] {
 		if f.paymentID == id {
@@ -183,37 +186,52 @@ var outcomeEvent = map[string]string{
 	statusDeclined:   PaymentDeclined{}.MessageType(),
 }
 
+// errOutcomeTaken is settle's answer when the payment already holds another outcome of its saga: another handling of
+// the same saga set it and has not committed yet. The handling that meets it fails and is attempted again, and then
+// finds the saga as the winner left it (ended).
+var errOutcomeTaken = errors.New("the payment already holds another outcome of its saga")
+
 // settle sets the payment saga's outcome, AUTHORIZED or DECLINED with its reason, before the saga records the event
-// (contracts/messages.md, "The story's sagas"), and returns the event's `at`. ok is false, and nothing changes, when
-// the event must not be published: the payment is unknown on this instance (lost on restart), or it is no longer
-// PENDING (a REFUNDED payment is never overwritten). The same outcome set again (the saga's handler run again after
-// its transaction rolled back) is ok, with the `at` it was set with.
-func (p *Payments) settle(id, status, reason string) (at string, ok bool) {
+// (contracts/messages.md, "The story's sagas"), and returns the event's `at`:
+//
+//   - the same outcome set again (the saga's handler run again after its transaction rolled back): ok, with the `at`
+//     it was set with;
+//   - a PENDING payment: the outcome is set, ok;
+//   - an unknown payment (lost on restart) or a REFUNDED one (never overwritten): ok is false, nothing changes, and the
+//     event must not be published;
+//   - any other status (another outcome of the saga, set by a handling that has not committed yet): errOutcomeTaken,
+//     nothing changes.
+func (p *Payments) settle(id, status, reason string) (at string, ok bool, err error) {
 	typ, isOutcome := outcomeEvent[status]
 	if !isOutcome {
-		return "", false
+		return "", false, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	payment, known := p.payments[id]
 	if !known {
-		return "", false
+		return "", false, nil
 	}
 	if payment.Status == status && payment.Reason == reason {
 		for _, f := range slices.Backward(p.history[payment.OrderID]) {
 			if f.paymentID == id && f.Type == typ {
-				return f.At, true
+				return f.At, true, nil
 			}
 		}
 	}
-	if payment.Status != statusPending {
-		return "", false
+	switch payment.Status {
+	case statusPending:
+	case statusRefunded:
+		return "", false, nil
+	default:
+		return "", false, fmt.Errorf("payment %s is %s %s, not %s %s: %w", id, payment.Status, payment.Reason, status,
+			reason, errOutcomeTaken)
 	}
 	payment.Status, payment.Reason = status, reason
 	at = now()
 	p.addFactLocked(payment, typ, at)
 	p.emitLocked(*payment)
-	return at, true
+	return at, true, nil
 }
 
 // get is the payment id, written with status UNKNOWN when this instance does not know it.

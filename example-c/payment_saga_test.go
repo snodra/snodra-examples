@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,11 +190,12 @@ func TestARefundEndsTheSagaAndNothingIsPublishedLater(t *testing.T) {
 	if err != nil || refunded.Status != "REFUNDED" {
 		t.Fatalf("refund: %+v, %v", refunded, err)
 	}
-	gateway.done.Store(true)
-	waitFor(t, 15*time.Second, "the saga ended", func() bool {
+	// The gateway stays silent and the timeout is 30 s away: only payments.PaymentRefunded can end the saga now.
+	waitFor(t, 5*time.Second, "the saga ended by the refund", func() bool {
 		live, err := store.Sagas().Sagas.FindLive(context.Background(), paymentSaga, "paymentId", id)
 		return err == nil && len(live) == 0
 	})
+	gateway.done.Store(true)
 	time.Sleep(3 * time.Second) // a poll already on its way finds DONE: its GatewayAnswered meets no saga
 	if n := len(published(events, "payments.PaymentAuthorized")); n != 0 {
 		t.Errorf("%d PaymentAuthorized after the refund", n)
@@ -203,6 +205,45 @@ func TestARefundEndsTheSagaAndNothingIsPublishedLater(t *testing.T) {
 	}
 	if got := payments.get(id).Status; got != "REFUNDED" {
 		t.Errorf("status %s", got)
+	}
+}
+
+// Two outcomes of one saga race: the timeout's decline is set in memory first (its transaction not committed yet),
+// then the gateway's answer meets it. The answer's handling fails, so it is attempted again, and nothing changes.
+func TestAnAnswerThatMeetsTheTimeoutsOutcomeFails(t *testing.T) {
+	payments := newPayments()
+	payments.authorize(authorizeOf("pay-1", "ord-1", "ada"))
+	h := paymentSagaHandlers{payments: payments}
+	state := &PaymentSagaState{PaymentID: "pay-1", OrderID: "ord-1", Customer: "ada", Amount: 20}
+	if _, ok, err := payments.settle("pay-1", statusDeclined, reasonTimeout); !ok || err != nil {
+		t.Fatalf("the timeout's outcome: %t, %v", ok, err)
+	}
+	err := h.answered(context.Background(), nil, state, GatewayAnswered{PaymentID: "pay-1", Customer: "ada"})
+	if !errors.Is(err, errOutcomeTaken) {
+		t.Fatalf("the answer: %v, want errOutcomeTaken", err)
+	}
+	status, facts := payments.facts("ord-1")
+	if got := payments.get("pay-1"); status != "DECLINED" || got.Reason != reasonTimeout || len(facts) != 1 ||
+		facts[0].Type != "payments.PaymentDeclined" {
+		t.Errorf("%+v %+v", got, facts)
+	}
+}
+
+// The mirror: the answer's authorization is set first, then the timeout meets it.
+func TestATimeoutThatMeetsTheAnswersOutcomeFails(t *testing.T) {
+	payments := newPayments()
+	payments.authorize(authorizeOf("pay-1", "ord-1", "ada"))
+	h := paymentSagaHandlers{payments: payments}
+	state := &PaymentSagaState{PaymentID: "pay-1", OrderID: "ord-1", Customer: "ada", Amount: 20}
+	if _, ok, err := payments.settle("pay-1", statusAuthorized, ""); !ok || err != nil {
+		t.Fatalf("the answer's outcome: %t, %v", ok, err)
+	}
+	if err := h.timedOut(context.Background(), nil, state, nil); !errors.Is(err, errOutcomeTaken) {
+		t.Fatalf("the timeout: %v, want errOutcomeTaken", err)
+	}
+	status, facts := payments.facts("ord-1")
+	if status != "AUTHORIZED" || len(facts) != 1 || facts[0].Type != "payments.PaymentAuthorized" {
+		t.Errorf("%s %+v", status, facts)
 	}
 }
 

@@ -69,7 +69,7 @@ func TestCaptureNeedsAnAuthorizedPayment(t *testing.T) {
 	if _, _, err := p.capture("pay-1"); err == nil {
 		t.Error("a PENDING payment was captured")
 	}
-	if _, ok := p.settle("pay-1", "AUTHORIZED", ""); !ok {
+	if _, ok, err := p.settle("pay-1", "AUTHORIZED", ""); !ok || err != nil {
 		t.Fatal("not authorized")
 	}
 	reply, event, err := p.capture("pay-1")
@@ -127,40 +127,60 @@ func TestAFinalStatusIsNotOverwritten(t *testing.T) {
 	p := newPayments()
 	p.authorize(authorizeOf("pay-1", "ord-1", "ada"))
 	p.refund("pay-1")
-	if _, ok := p.settle("pay-1", "DECLINED", "TIMEOUT"); ok {
-		t.Fatal("a REFUNDED payment was declined")
+	if _, ok, err := p.settle("pay-1", "DECLINED", "TIMEOUT"); ok || err != nil {
+		t.Fatalf("a REFUNDED payment was declined: %t, %v", ok, err)
 	}
-	if _, ok := p.settle("pay-1", "AUTHORIZED", ""); ok {
-		t.Fatal("a REFUNDED payment was authorized")
+	if _, ok, err := p.settle("pay-1", "AUTHORIZED", ""); ok || err != nil {
+		t.Fatalf("a REFUNDED payment was authorized: %t, %v", ok, err)
 	}
 	if got := p.get("pay-1"); got.Status != "REFUNDED" || got.Reason != "" {
 		t.Errorf("%+v", got)
 	}
-	if _, ok := p.settle("pay-unknown", "AUTHORIZED", ""); ok {
-		t.Error("an unknown payment was settled")
+	if _, ok, err := p.settle("pay-unknown", "AUTHORIZED", ""); ok || err != nil {
+		t.Errorf("an unknown payment was settled: %t, %v", ok, err)
 	}
 }
 
 func TestASettleRunAgainGivesTheSameOutcome(t *testing.T) {
 	p := newPayments()
 	p.authorize(authorizeOf("pay-1", "ord-1", "ada"))
-	at, ok := p.settle("pay-1", "DECLINED", "TIMEOUT")
-	if !ok || at == "" {
-		t.Fatalf("%q, %t", at, ok)
+	at, ok, err := p.settle("pay-1", "DECLINED", "TIMEOUT")
+	if !ok || at == "" || err != nil {
+		t.Fatalf("%q, %t, %v", at, ok, err)
 	}
 	// The saga's handler run again (its transaction rolled back): the same outcome, the same `at`, one fact.
-	again, ok := p.settle("pay-1", "DECLINED", "TIMEOUT")
-	if !ok || again != at {
-		t.Fatalf("again: %q, %t", again, ok)
+	again, ok, err := p.settle("pay-1", "DECLINED", "TIMEOUT")
+	if !ok || again != at || err != nil {
+		t.Fatalf("again: %q, %t, %v", again, ok, err)
 	}
 	if _, facts := p.facts("ord-1"); len(facts) != 1 {
 		t.Errorf("facts %+v", facts)
 	}
-	if _, ok := p.settle("pay-1", "DECLINED", "UNKNOWN_OUTCOME"); ok {
-		t.Error("another reason overwrote a DECLINED payment")
+	// A DECLINED payment is not overwritten either: another reason is another outcome of the saga.
+	if _, ok, err := p.settle("pay-1", "DECLINED", "UNKNOWN_OUTCOME"); ok || !errors.Is(err, errOutcomeTaken) {
+		t.Errorf("another reason on a DECLINED payment: %t, %v", ok, err)
 	}
 	if got := p.get("pay-1"); got.Status != "DECLINED" || got.Reason != "TIMEOUT" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// A failed publish is taken back: the fact always goes, the status only while it is still the event's.
+func TestUndoAlwaysRemovesTheFact(t *testing.T) {
+	p := newPayments()
+	p.authorize(authorizeOf("pay-1", "ord-1", "ada"))
+	p.settle("pay-1", "AUTHORIZED", "")
+	_, captured, _ := p.capture("pay-1")
+	p.undo("pay-1", captured.MessageType(), captured.At)
+	if got := p.get("pay-1").Status; got != "AUTHORIZED" {
+		t.Errorf("status after the undo of the capture: %s", got)
+	}
+	_, captured, _ = p.capture("pay-1")
+	_, refunded := p.refund("pay-1") // the payment moved on before the capture's publish failed
+	p.undo("pay-1", captured.MessageType(), captured.At)
+	status, facts := p.facts("ord-1")
+	if status != "REFUNDED" || len(facts) != 2 || facts[1] != (Fact{Type: refunded.MessageType(), At: refunded.At}) {
+		t.Errorf("after the undo of a capture the payment moved on from: %s %+v", status, facts)
 	}
 }
 
@@ -197,7 +217,7 @@ func TestFactsOfAnOrder(t *testing.T) {
 	if status, facts = p.facts("ord-1"); status != "PENDING" || len(facts) != 0 {
 		t.Fatalf("pending: %s %+v (PaymentRequested is no fact: it is example-c's own)", status, facts)
 	}
-	authorizedAt, _ := p.settle("pay-1", "AUTHORIZED", "")
+	authorizedAt, _, _ := p.settle("pay-1", "AUTHORIZED", "")
 	_, captured, _ := p.capture("pay-1")
 	_, refunded := p.refund("pay-1")
 	status, facts = p.facts("ord-1")
