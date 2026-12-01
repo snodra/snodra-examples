@@ -15,9 +15,12 @@
 //! records ([`Stock`] is the instance's memory, not a sender).
 //!
 //! The library may run two handlings of one restock side by side (an event and a deadline) and keeps the one that
-//! commits first. A failure that finds the SKU already failed by this restock with another reason, or a delivery that
-//! finds it failed by this restock, met the other outcome before it committed: the handling fails ([`RestockRace`]),
-//! is attempted again, and then finds the saga ended. So the SKU's status and the events published always agree.
+//! commits first. A failure that finds the SKU already failed by this restock with another reason, or finds this
+//! restock's delivery already handled, and a delivery that finds the SKU failed by this restock, met the other outcome
+//! before it committed: the handling fails (`RestockRace`). The library attempts an event's handling twice in quick
+//! succession (a deadline's is left for its next claim), and by then finds the saga as the first one left it; an event's
+//! handling that loses both attempts is parked as a saga failure, and nothing is sent or published for it. So a
+//! delivered restock never leaves the SKU `FAILED`, and a `FAILED` SKU's reason is that of the event published.
 //!
 //! Every command the saga sends belongs to no order and carries the SKU as routing key.
 
@@ -30,7 +33,7 @@ use snodra_messaging::saga::{FailureReason, SagaContext};
 use snodra_messaging::{MessagingError, SagaDefinition, SnodraMessagingBuilder};
 
 use crate::partner::{self, Partner, RESTOCK_JOB_PREFIX};
-use crate::stock::{RESTOCK_QUANTITY, RestockRace, Stock};
+use crate::stock::{RESTOCK_QUANTITY, Stock};
 use crate::story_messages::{
     OrderFromSupplier, PollSupplier, Restock, RestockFailed, StockLow, SupplierDelivered,
 };
@@ -130,14 +133,9 @@ pub fn restock_saga(
             move |s, e, ctx| {
                 let sku = s.sku.clone().unwrap_or_else(|| e.sku.clone());
                 let restock_id = s.restock_id.clone().unwrap_or_default();
-                if on_delivery.failed_by(&sku, &restock_id) {
-                    // The timeout or a failed command failed this restock and has not committed yet: this handling
-                    // fails, is attempted again and then finds the saga ended.
-                    return Err(RestockRace(format!(
-                        "restock {restock_id} of {sku} was delivered after it failed"
-                    ))
-                    .into());
-                }
+                // Marks the delivery before this handling commits, so a failure of this restock handled beside it
+                // fails; fails itself when such a failure was handled first (`Stock::delivering`).
+                on_delivery.delivering(&sku, &restock_id)?;
                 ctx.send(
                     &Restock {
                         sku: sku.clone(),

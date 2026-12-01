@@ -1450,10 +1450,14 @@ published. Otherwise the saga ends and publishes nothing. So:
   with nothing published; the newer saga runs on its own and alone decides the SKU's `restockStatus`;
 - a `stock.SupplierDelivered` always sends `stock.Restock`, which adds `RESTOCK_QUANTITY` whatever the SKU's state, and
   turns `restockStatus` into `DELIVERED` only when it is `ORDERED` (whichever restock made it `ORDERED`);
-- two outcomes of one restock can race (below): a failure that finds the SKU already `FAILED` by this restock with
-  another `reason`, or a `stock.SupplierDelivered` that finds it `FAILED` by this restock, fails its handling, which is
-  attempted again and then finds the saga ended. So a delivered restock never leaves the SKU `FAILED`, and the
-  `restockReason` is the `reason` of the `stock.RestockFailed` published.
+- two outcomes of one restock can race (below). `example-b` marks a restock's delivery in its memory when the saga
+  handles `stock.SupplierDelivered`, before that handling commits. A failure that finds the SKU already `FAILED` by
+  this restock with another `reason`, a failure that finds this restock's delivery marked, and a
+  `stock.SupplierDelivered` that finds the SKU `FAILED` by this restock fail their handling. So, whichever of the two
+  handlers runs first, the restock ends one way only: delivered (`stock.Restock` sent, the SKU never `FAILED` by this
+  restock) or failed (`FAILED` with the `reason` of the `stock.RestockFailed` published, no `stock.Restock`). A
+  delivery whose handling is never written (a store failure) keeps its mark: the restock stays `ORDERED`, its
+  failures fail, until the parked delivery is retried.
 
 **payments.Payment** (`example-c`), started by `payments.PaymentRequested`, associated by `paymentId`. The partner job
 is `{jobId: paymentId, name: customer}`. `example-c`: the partner is polled for every job (no reply target is sent).
