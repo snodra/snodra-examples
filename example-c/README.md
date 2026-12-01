@@ -28,8 +28,10 @@ sandbox.
   `examples.CountFlips` to it by wire name. While no `example-d` runs they answer the hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a payment to authorize and its query, the toy, the ring, the shared queries and the order facts, a counter
-  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards; `GET /schedule` shows its
-  last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared
+  queries, the order facts and the subscription cross a hub; the payment, its query, the toy and the payment saga's
+  commands, sent to `example-c` itself, are answered inside it (their events still reach the Events page).
+  `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the roll counts, the counters, the events seen, the audit lists, the payments and the order
 facts) except what the library keeps in its PostgreSQL database `example_c` (the outbox, the processed events, the dead

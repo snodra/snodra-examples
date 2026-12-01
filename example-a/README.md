@@ -30,9 +30,12 @@ like the other example services, connected to both hubs of the sandbox.
   `examples.Reverse` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (an order and its query, the toy, the ring, the shared queries and the order facts, a counter subscription, an audit
-  note), so an undriven sandbox shows traffic on the hubs' dashboards; its orders walk the story's outcomes by the
-  round's number, six rounds to a turn (completed twice, out of stock, declined, a slow partner, the payment deadline); `GET /schedule` shows its last
-  round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared queries, the order facts,
+  the subscription and the fulfilment saga's commands to the other three services cross a hub; the order, its query
+  and the toy, sent to `example-a` itself, are answered inside it (their events still reach the Events page). Its
+  orders walk the story's outcomes by the round's number, six rounds to a turn (completed twice, out of stock,
+  declined, a slow partner, the payment deadline); `GET /schedule` shows its last round
+  ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead

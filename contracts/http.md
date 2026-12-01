@@ -151,7 +151,9 @@ Answer of `example-c`:
 
 ### GET /toy/query?value=Ada
 
-Sends the service's own toy query to itself, answered in-process like the command, so the count is this instance's.
+Sends the service's own toy query to itself, answered in-process like the command (a point query not registered as
+shared; a shared, streaming or subscription query goes through a hub even to its own service), so the count is this
+instance's.
 Answer of `example-c`:
 
 ```json

@@ -30,8 +30,10 @@ PyPI, pinned in `uv.lock`.
   hub's `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a shipment to create and its query, the toy, the ring, the shared queries and the order facts, a counter
-  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards; `GET /schedule` shows its
-  last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. The ring, the shared
+  queries, the order facts and the subscription cross a hub; the shipment, its query, the toy and the shipment saga's
+  commands, sent to `example-d` itself, are answered inside it (their events still reach the Events page).
+  `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (the flip counts, the counters, the events seen, the audit lists, the shipments and the order
 facts) except what the library keeps in its MongoDB database `example-d` (the outbox, the processed events, the dead

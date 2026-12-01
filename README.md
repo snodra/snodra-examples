@@ -125,10 +125,11 @@ sends to the other three services: `stock.ReserveStock`, `payments.AuthorizePaym
 of `example-a`), and `payments.RefundPayment` from the first order cancelled after its payment was requested (round 3);
 `shipping.CancelShipment` would show when an order is cancelled after its shipment was requested, which no round does.
 `stock.ReserveStock` also shows errors: the out-of-stock reservations of rounds 2, 8, 14 and so on. The shared
-`examples.OrderFacts` shows traffic from every service from its first round. A command or point query that a service
-sends to a type it handles itself is answered inside the service and is not counted by the hub. So the story commands
-each service's schedule sends to itself (`orders.PlaceOrder`, `stock.ReserveStock` on `example-b`,
-`payments.AuthorizePayment` on `example-c`, `shipping.CreateShipment` on `example-d`), the point queries
+`examples.OrderFacts` shows traffic from every service from its first round. A command, or a point query not
+registered as shared, that a service sends to a type it handles itself is answered inside the service by its own
+handler, without the hub, and is not counted by the hub; a shared, streaming or subscription query goes through a hub
+even then. So the story commands each service's schedule sends to itself (`orders.PlaceOrder`, `stock.ReserveStock` on
+`example-b`, `payments.AuthorizePayment` on `example-c`, `shipping.CreateShipment` on `example-d`), the point queries
 (`orders.GetOrder`, `stock.GetStockLevel`, `payments.GetPayment`, `shipping.GetShipment`) and the commands each saga
 sends to its own service (`orders.ConfirmOrder`, `stock.OrderFromSupplier`, `stock.Restock`, `payments.PollGateway`,
 `shipping.MarkDelivered`, …) add nothing to the counts; the types that only they send show without traffic. The list
@@ -198,7 +199,7 @@ every way an order can end. The SKU is `sku-<v>` unless the table says otherwise
 | `r % 6` | Customer | What happens | The order ends |
 |---|---|---|---|
 | 1 | `<v>` | stock reserved, payment authorized and captured, shipment dispatched and delivered | `COMPLETED` |
-| 2 | `<v>`, SKU `out-<v>` | no stock: `stock.ReserveStock` fails, nothing to undo | `CANCELLED`, `OUT_OF_STOCK`, `stock.ReserveStock: FAILED` |
+| 2 | `<v>`, SKU `out-<v>` | no stock: `stock.ReserveStock` fails; the compensation's `stock.ReleaseStock` finds nothing to release | `CANCELLED`, `OUT_OF_STOCK`, `stock.ReserveStock: FAILED` |
 | 3 | `declined-<v>` | the gateway declines the payment; the stock is released | `CANCELLED`, `PAYMENT_DECLINED`, `DECLINED` |
 | 4 | `poll-<v>` | the gateway and the carrier answer late (5 seconds), and the order completes all the same | `COMPLETED` |
 | 5 | `silent-<v>` | the gateway never answers; the payment deadline (20 seconds) cancels the order, the payment is refunded and the stock released | `CANCELLED`, `PAYMENT_TIMEOUT` |
@@ -248,12 +249,12 @@ and nothing outside the project is touched.
 
 Each service owns one toy and sends its neighbour's toy through a hub, in a ring: `example-a` → `example-b` →
 `example-c` → `example-d` → `example-a`. All four serve the five shared queries. Every service is connected to both
-hubs, and every request between services goes through one of them. A command or point query that a service sends to a
-type it handles itself is answered inside the service by its own handler, without the hub; a streaming or
-subscription query goes through a hub even then. Every service publishes its events to the Kafka topic
-`snodra.events` and consumes the events of all four. `example-a` and `example-b` each run a saga that has
-`fake-partner` print something; the partner answers on the service's webhook, on the service's reply topic, or when it
-is polled. The order story is in [its own diagrams](#the-order-story) below.
+hubs, and every request between services goes through one of them. A command, or a point query not registered as
+shared, that a service sends to a type it handles itself is answered inside the service by its own handler, without
+the hub; a shared, streaming or subscription query goes through a hub even then. Every service publishes its events to
+the Kafka topic `snodra.events` and consumes the events of all four. `example-a` and `example-b` each run a saga that
+has `fake-partner` print something; the partner answers on the service's webhook, on the service's reply topic, or
+when it is polled. The order story is in [its own diagrams](#the-order-story) below.
 
 ```mermaid
 flowchart LR
@@ -413,9 +414,11 @@ A failed step goes the other way: `orders.CancelOrder` cancels the order, and on
 retrying the command, and the commands the saga records after it wait behind it. When the owner comes back, they go
 out in the order recorded. An order whose `stock.ReserveStock` or `payments.AuthorizePayment` is still held when its
 20-second payment deadline falls due ends `CANCELLED` with `PAYMENT_TIMEOUT` once the held command has gone through or
-been given up; a command held after the payment was authorized (`shipping.CreateShipment`,
+been given up (a held `payments.AuthorizePayment` whose owner comes back goes through first, so the payment is recorded
+and then refunded); a command held after the payment was authorized (`shipping.CreateShipment`,
 `payments.CapturePayment`) lets the story go on when its owner is back in time, and otherwise the order ends
-`CANCELLED` with `STEP_FAILED` and `<command>: EXHAUSTED` when the relay gives up
+`CANCELLED` with `STEP_FAILED` and `<command>: EXHAUSTED` when the relay gives up. A held capture keeps the saga live
+even when the shipment is delivered meanwhile
 ([contracts/messages.md](contracts/messages.md#the-storys-sagas), the paragraph after the `orders.Fulfilment` table).
 
 ### One round of the schedule
@@ -483,11 +486,11 @@ Every example service:
 - serves the HTTP API of [contracts/http.md](contracts/http.md) on port 8080 in its container;
 - is connected to both hubs (`SNODRA_SERVER_ADDRESS=static://hub:7000,hub-2:7000`);
 - handles its own toy command and query and publishes its toy's event;
-- sends its neighbour's toy command and query by wire name, and its own toy to itself, answered in-process by its own
-  handler without the hub;
+- sends its neighbour's toy command and query by wire name, and its own toy to itself: the command and the query (a
+  point query not registered as shared) are answered in-process by its own handler, without the hub;
 - handles the five shared queries, `examples.Inventory`, `examples.Rows`, `examples.WatchCounter`,
   `examples.OpenSubscriptions` and `examples.OrderFacts`, and sends them as a point query, a scatter-gather, a stream
-  or a subscription;
+  or a subscription, always through a hub (a shared query goes through a hub even when the service handles it);
 - owns one domain of the order story: its commands, a point query, a streaming query and a subscription query, which
   only it handles, and its events; it sends them to itself from its HTTP endpoints, the commands and the point query
   answered in-process, the streaming and subscription queries through a hub;
@@ -552,12 +555,12 @@ port 8091 (`EXAMPLE_A_PORT`). Its neighbour is `example-b`. Details: [example-a/
   reason `TIMEOUT`, or the reason of a command that failed for good, such as `UNKNOWN_OUTCOME`.
 - **Saga `orders.Fulfilment`:** starts on every `orders.OrderPlaced`, associated by `orderId`. It reserves the stock,
   asks for the payment, and gives it 20 seconds (`payment-deadline`); once the payment is authorized it creates the
-  shipment, captures the payment when the shipment is created, confirms the order when the payment is captured, and
-  completes it when the shipment is delivered, which ends it. A declined payment, the deadline, a cancelled shipment or
-  a command that failed for good sends `orders.CancelOrder`; on `orders.OrderCancelled` it sends
-  `shipping.CancelShipment`, `payments.RefundPayment` and `stock.ReleaseStock` (each only when there is something to
-  undo, the release always) and ends. A step whose owner is not running holds the order rather than failing it (see
-  [The order story](#the-order-story)).
+  shipment, captures the payment when the shipment is created, and confirms the order when the payment is captured;
+  once the payment is captured and the shipment delivered, in either order, it completes the order and ends. A
+  declined payment, the deadline, a cancelled shipment or a command that failed for good sends `orders.CancelOrder`;
+  on `orders.OrderCancelled` it sends `shipping.CancelShipment`, `payments.RefundPayment` and `stock.ReleaseStock`
+  (each only when there is something to undo, the release always) and ends. A step whose owner is not running holds
+  the order rather than failing it (see [The order story](#the-order-story)).
 - **External source `partner`:** the reply topic `partner.example-a.events` and the webhook `POST /printer/webhook`,
   de-duplicated by `deliveryId`.
 - **Its own endpoints:** `POST /printer/webhook`, `GET /postcards/{jobId}` and the orders: `POST /orders`,
@@ -887,9 +890,11 @@ recreated containers).
 
 The tests carry markers: `parity`, `platform`, `ring`, `sagas`, `story`, `schedule`, `disruptive` and `clean`
 (`tests/conftest.py` describes each). `story` marks the order story: each domain's commands, queries, lists and
-watches on its owner (`tests/story/test_domain.py`) and whole orders across the four services, one per outcome of
-[contracts/messages.md, Outcomes by prefix](contracts/messages.md#outcomes-by-prefix), the payment deadline, a
-cancellation on request and the compensation of a late refusal (`tests/story/test_orders.py`). The story's partner
+watches on its owner (`tests/story/test_domain.py`) and whole orders across the four services: one for each outcome of
+[contracts/messages.md, Outcomes by prefix](contracts/messages.md#outcomes-by-prefix) but `crash-` (completed, out of
+stock, declined, the three ways the partners answer, the payment deadline of a `silent-` customer, the compensation of
+a `nocapture-` customer's late refusal), a cancellation on request and an order held while `example-c` is stopped
+(`tests/story/test_orders.py`). The `crash-` path is tested saga by saga. The story's partner
 sagas are under `sagas` (`tests/sagas/test_story_sagas.py`). To run only the story, against a quiet sandbox:
 
 ```sh

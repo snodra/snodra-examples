@@ -839,7 +839,8 @@ Command owned by `example-b` (sent by the restock saga with `RESTOCK_QUANTITY`, 
 SKU's `level`; when `restockStatus` was `ORDERED` it becomes `DELIVERED` (`restockReason` `""`); publishes
 `stock.StockRestocked`. Reply the SKU's `StockLevel` after the command. It has no id, on purpose: every
 `stock.Restock` adds, so a `stock.Restock` delivered twice adds twice and publishes twice. It is the one command of the
-story whose repeat changes state.
+story whose repeat changes state, and so the one saga command of the story that is not idempotent by the library's
+`idempotency-key` header, on purpose: a relay that sends it again after an answer it did not get adds again.
 
 ```json payload
 {"sku": "mug-blue", "quantity": 100}
