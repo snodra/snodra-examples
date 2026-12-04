@@ -13,6 +13,12 @@ import (
 	snodra "github.com/snodra/snodra-messaging-go"
 )
 
+const (
+	testWebhookSecret = "test-partner-webhook-secret"
+	testReplyWebhook  = "http://example-c:8080/partner/webhook"
+	testReplyTopic    = "partner.example-c.events"
+)
+
 // partnerAnswering is a partner whose every answer is status (and body).
 func partnerAnswering(t *testing.T, status int, body string) *Partner {
 	t.Helper()
@@ -21,10 +27,10 @@ func partnerAnswering(t *testing.T, status int, body string) *Partner {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newPartner(server.URL)
+	return newPartner(server.URL, testReplyWebhook, testReplyTopic)
 }
 
-func TestSubmitSendsTheIdempotencyKeyAndNoReplyTarget(t *testing.T) {
+func TestSubmitSendsTheIdempotencyKeyAndTheReplyTargets(t *testing.T) {
 	var (
 		method, path, key, contentType string
 		body                           map[string]any
@@ -36,14 +42,15 @@ func TestSubmitSendsTheIdempotencyKeyAndNoReplyTarget(t *testing.T) {
 	}))
 	defer server.Close()
 
-	err := newPartner(server.URL+"/").Submit(context.Background(), "pay-ord-1", "webhook-ada", "saga-1:0")
+	err := newPartner(server.URL+"/", testReplyWebhook, testReplyTopic).Submit(context.Background(), "pay-ord-1", "webhook-ada", "saga-1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodPost || path != "/jobs" || key != "saga-1:0" || contentType != "application/json" {
 		t.Errorf("%s %s, key %q, content type %q", method, path, key, contentType)
 	}
-	if want := map[string]any{"jobId": "pay-ord-1", "name": "webhook-ada"}; !reflect.DeepEqual(body, want) {
+	if want := map[string]any{"jobId": "pay-ord-1", "name": "webhook-ada", "replyWebhook": testReplyWebhook,
+		"replyTopic": testReplyTopic}; !reflect.DeepEqual(body, want) {
 		t.Errorf("body %v, want exactly %v", body, want)
 	}
 }
@@ -73,7 +80,7 @@ func TestAConnectionBrokenAfterTheRequestIsAnUnknownOutcome(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	err := newPartner(server.URL).Submit(context.Background(), "pay-1", "crash-ada", "k")
+	err := newPartner(server.URL, testReplyWebhook, testReplyTopic).Submit(context.Background(), "pay-1", "crash-ada", "k")
 	if !snodra.IsUnknownOutcome(err) {
 		t.Errorf("%v: want the unknown-outcome marker", err)
 	}
@@ -86,7 +93,7 @@ func TestAnUnreachablePartnerIsRetryable(t *testing.T) {
 	}
 	address := listener.Addr().String()
 	_ = listener.Close() // nothing listens there any more
-	partner := newPartner("http://" + address)
+	partner := newPartner("http://"+address, testReplyWebhook, testReplyTopic)
 	if err := partner.Submit(context.Background(), "pay-1", "ada", "k"); !snodra.IsRetryable(err) {
 		t.Errorf("submit: %v is not retryable", err)
 	}
@@ -109,7 +116,7 @@ func TestStatusDoneAndNotFound(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	partner := newPartner(server.URL)
+	partner := newPartner(server.URL, testReplyWebhook, testReplyTopic)
 	ctx := context.Background()
 
 	job, found, err := partner.Status(ctx, "pay-done")

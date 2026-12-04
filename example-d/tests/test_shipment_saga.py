@@ -15,7 +15,7 @@ from example_d.events import EventsSeen, register_events
 from example_d.partner import Partner, register_carrier
 from example_d.shipment_saga import SHIPMENT_SAGA, register_shipment_saga
 from example_d.shipments import CANCELLED, DELIVERED, DISPATCHED, Shipments, register_shipments
-from example_d.story_messages import CancelShipment, CreateShipment, ShipmentCancelled, ShipmentStatus
+from example_d.story_messages import CancelShipment, CreateShipment, LabelReady, ShipmentCancelled, ShipmentStatus
 
 
 class FakeCarrier:
@@ -62,7 +62,15 @@ async def running() -> AsyncIterator[Running]:
     )
     shipments, seen, carrier = Shipments(), EventsSeen(), FakeCarrier()
     register_shipments(app, shipments)
-    register_carrier(app, Partner("http://carrier.test", transport=httpx2.MockTransport(carrier.handle)))
+    register_carrier(
+        app,
+        Partner(
+            "http://carrier.test",
+            "http://example-d:8080/partner/webhook",
+            "partner.example-d.events",
+            transport=httpx2.MockTransport(carrier.handle),
+        ),
+    )
     register_shipment_saga(app, shipments)
     register_events(app, seen, shipments)
     await app.start()
@@ -100,7 +108,7 @@ def types_seen(seen: EventsSeen, shipment_id: str) -> list[str]:
 
 async def test_a_label_dispatches_then_delivers(running: Running) -> None:
     running.carrier.done = True
-    await create(running.app, "ship-1")
+    await create(running.app, "ship-1", customer="poll-ada")
 
     def delivered() -> None:
         assert running.shipments.get("ship-1").status == DELIVERED
@@ -111,14 +119,33 @@ async def test_a_label_dispatches_then_delivers(running: Running) -> None:
         ]
 
     await eventually(delivered)
-    assert running.carrier.jobs == {"ship-1": "ada"}
+    assert running.carrier.jobs == {"ship-1": "poll-ada"}
     # A poll recorded before the label was ready may still go out: it publishes nothing more.
     await asyncio.sleep(2.5)
     delivered()
 
 
+async def test_a_webhook_name_is_not_polled_and_its_delivery_dispatches(running: Running) -> None:
+    await create(running.app, "ship-w", customer="webhook-ada")
+
+    def submitted() -> None:
+        assert running.carrier.jobs == {"ship-w": "webhook-ada"}
+
+    await eventually(submitted)
+    await asyncio.sleep(2.5)
+    assert running.carrier.polls == 0, "a webhook- job must not be polled"
+    await running.app.accept_external(
+        "partner", "printed-ship-w-saga-1:0", LabelReady(shipment_id="ship-w", customer="webhook-ada")
+    )
+
+    def dispatched() -> None:
+        assert running.shipments.get("ship-w").status == DISPATCHED
+
+    await eventually(dispatched)
+
+
 async def test_a_cancelled_shipment_is_not_dispatched_later(running: Running) -> None:
-    await create(running.app, "ship-2")
+    await create(running.app, "ship-2", customer="poll-ada")
 
     def polled() -> None:
         assert running.carrier.polls >= 1

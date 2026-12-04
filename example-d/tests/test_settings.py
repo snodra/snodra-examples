@@ -17,6 +17,9 @@ def test_the_defaults() -> None:
     assert settings.hub_token_file is None
     assert settings.otlp_endpoint is None
     assert settings.partner_url == "http://localhost:8095"
+    assert settings.partner_webhook_secret == "dev-only-partner-webhook-secret"
+    assert settings.partner_reply_webhook == "http://localhost:8094/partner/webhook"
+    assert settings.partner_topic == "partner.example-d.events"
 
 
 def test_the_environment_wins_and_blank_is_unset() -> None:
@@ -32,6 +35,9 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
             "HUB_WRITE_TOKEN_FILE": "/run/secrets/token",
             "SNODRA_OTLP_ENDPOINT": "http://otel-lgtm:4317",
             "PARTNER_URL": "http://fake-partner:8080/",
+            "PARTNER_WEBHOOK_SECRET": "another-shared-secret",
+            "PARTNER_REPLY_WEBHOOK": "http://example-d:8080/partner/webhook/",
+            "PARTNER_TOPIC": " partner.example-d.other ",
         }
     )
     assert settings.instance == "abc123"
@@ -43,6 +49,9 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
     assert settings.hub_token_file == "/run/secrets/token"
     assert settings.otlp_endpoint == "http://otel-lgtm:4317"
     assert settings.partner_url == "http://fake-partner:8080"
+    assert settings.partner_webhook_secret == "another-shared-secret"
+    assert settings.partner_reply_webhook == "http://example-d:8080/partner/webhook"
+    assert settings.partner_topic == "partner.example-d.other"
 
 
 @pytest.mark.parametrize(

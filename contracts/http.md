@@ -78,7 +78,7 @@ What the service is and how it stands with the hub.
 | `service` | the service's name, `example-a` … `example-d` |
 | `language` | `kotlin`, `rust`, `go` or `python` (table below) |
 | `library` | the published name of the Snodra library the service is built on (table below) |
-| `libraryVersion` | that library's version as the build resolved it, `MAJOR.MINOR.PATCH` with no leading `v` (Go's `v0.12.1` is written `0.12.1`) |
+| `libraryVersion` | that library's version as the build resolved it, `MAJOR.MINOR.PATCH` with no leading `v` (Go's `v0.22.0` is written `0.22.0`) |
 | `instance` | this instance's host name (`HOSTNAME`, `local` when there is none) |
 | `neighbour` | the next service in the ring |
 | `rejection` | the message of the hub's last refusal of this service's `Register` since it started, or `null` |
@@ -468,14 +468,18 @@ version):
 
 Discards one letter: 200 with no body; 404 `NOT_FOUND` when there is no such letter.
 
-## Partner sagas (example-a, example-b)
+## Partner sagas (all four)
 
-Only `example-a` (the postcard saga) and `example-b` (the banner saga) serve these. The sagas and their message types
-are in [messages.md, Partner sagas](messages.md#partner-sagas), the partner's side, the settings and the timings in
-[partner.md](partner.md): a greeting sent to `example-a` gets a postcard, a shout sent to `example-b` gets a banner,
-and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) decides how `fake-partner` answers.
+Every service takes the partner's answer by webhook, by topic or by poll. `example-a` (the postcard saga) and
+`example-b` (the banner saga) serve `POST /printer/webhook`; `example-c` (the payment saga) and `example-d` (the shipment
+saga) serve `POST /partner/webhook`. The sagas and their message types are in [messages.md, Partner
+sagas](messages.md#partner-sagas) and [messages.md, The story's sagas](messages.md#the-storys-sagas), the partner's
+side, the settings and the timings in [partner.md](partner.md): a greeting sent to `example-a` gets a postcard, a shout
+sent to `example-b` gets a banner, a payment sent to `example-c` is authorized or declined, a shipment sent to
+`example-d` is dispatched, and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) decides how
+`fake-partner` answers.
 
-### POST /printer/webhook
+### POST /printer/webhook (example-a, example-b)
 
 `fake-partner` tells the service a job is printed. Request:
 
@@ -491,6 +495,18 @@ often it is sent and whichever way (webhook or topic) it comes. `example-a`
 turns it into `examples.PostcardPrinted{jobId, name}`, `example-b` into `examples.BannerPrinted{jobId, text}` (`text`
 is `name`), or, for a restock job (`jobId` starting with `restock-`), into `stock.SupplierDelivered{jobId, sku}`
 (`sku` is `name`) for its restock saga ([messages.md, The story's sagas](messages.md#the-storys-sagas)).
+
+The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
+signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
+
+### POST /partner/webhook (example-c, example-d)
+
+`fake-partner` tells the service the gateway answered a payment or the carrier made a shipment's label. The request is
+the same notification as `/printer/webhook`'s, verified the same way on the **raw body** before it is read
+([partner.md, The webhook](partner.md#the-webhook)): `example-c` turns it into
+`payments.GatewayAnswered{paymentId: jobId, customer: name}`, `example-d` into
+`shipping.LabelReady{shipmentId: jobId, customer: name}`. `deliveryId` is the partner's id of the delivery: the service
+applies a delivery once, however often it is sent and whichever way (webhook or topic) it comes.
 
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
 signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
@@ -539,8 +555,12 @@ values (stock, price, deadlines) in [messages.md, The story: values](messages.md
   with several instances `GET` of a record, and the `payments.GetPayment` of `…/capture` and `…/refund`, may answer 404
   (or, for an SKU, the initial level) from an instance that does not hold it. No test runs the story on more than one
   instance of a service.
-- **`example-c`: the partner is polled for every job.**
-- **`example-d`: the partner is polled for every job.**
+- **`example-c`: the partner answers by webhook, by topic or by poll.** A `poll-` customer's job is polled; a
+  `webhook-`, `topic-` or unprefixed one's `payments.GatewayAnswered` arrives on `POST /partner/webhook` or on
+  `partner.example-c.events`.
+- **`example-d`: the partner answers by webhook, by topic or by poll.** A `poll-` customer's job is polled; a
+  `webhook-`, `topic-` or unprefixed one's `shipping.LabelReady` arrives on `POST /partner/webhook` or on
+  `partner.example-d.events`.
 - **Refused, 400 `BAD_REQUEST`:** a missing or blank string of a body, a blank id in the path, a missing `quantity` or
   `amount` or one below 1, a negative `take`, a `credit` below 1, a negative `updates`, a `timeoutMs` below 1. An
   optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`) may be left out; given, it is a string

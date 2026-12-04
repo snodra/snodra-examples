@@ -46,6 +46,7 @@ func newRouter(s *server) http.Handler {
 	s.ringRoutes(mux)
 	s.eventRoutes(mux)
 	s.sharedRoutes(mux)
+	s.partnerRoutes(mux)
 	s.auditRoutes(mux)
 	s.deadLetterRoutes(mux)
 	s.storyRoutes(mux)

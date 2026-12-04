@@ -2,8 +2,9 @@
 // the dice toy (dice.go), its share of the shared queries (shared.go), the events it sees (events.go) and the audit
 // (audit.go, deadletters.go); in the order story, the payments (payments.go), the payment saga (payment_saga.go) on
 // the partner as payment gateway (partner.go) and the order facts (facts.go); with the HTTP API every example service
-// serves (http.go, ring.go) and the built-in schedule that calls it (schedule.go). Kafka is its event store; PostgreSQL, through the SQL store add-on, its
-// message store (the outbox, the processed events, the dead letters and the processor control).
+// serves (http.go, ring.go) and the built-in schedule that calls it (schedule.go). Kafka is its event store (and carries
+// its partner reply topic); PostgreSQL, through the SQL store add-on, its message store (the outbox, the processed
+// events, the dead letters and the processor control).
 package main
 
 import (
@@ -90,12 +91,21 @@ func run(ctx context.Context, schedule ScheduleSettings) error {
 		return fmt.Errorf("the event store: %w", err)
 	}
 	defer func() { _ = events.Close() }()
+	// The partner's reply topic: a source of its own, read beside the service's event store (contracts/partner.md).
+	partnerTopic, err := kafka.NewExternalSource(partnerSource, settings.Service, kafka.ExternalSourceConfig{
+		Topic: settings.PartnerTopic,
+	})
+	if err != nil {
+		return fmt.Errorf("the partner's topic: %w", err)
+	}
+	defer func() { _ = partnerTopic.Close() }()
 
 	options := []snodra.Option{
 		snodra.Service(settings.Service),
 		snodra.FromEnv(),
 		snodra.WithStore(store),
 		snodra.WithEventStore(events),
+		snodra.ExternalSource(partnerSource, partnerTopic, translatePartner),
 	}
 	if instrumentation != nil {
 		options = append(options, snodra.Telemetry(instrumentation))
@@ -115,7 +125,7 @@ func run(ctx context.Context, schedule ScheduleSettings) error {
 		letters:  newHubControl(settings.HubHTTPURLs, settings.HubTokenFile, settings.Service),
 		schedule: newSchedule(schedule),
 		payments: newPayments(),
-		partner:  newPartner(settings.PartnerURL),
+		partner:  newPartner(settings.PartnerURL, settings.PartnerReplyWebhook, settings.PartnerTopic),
 	}
 	if err := errors.Join(
 		registerDice(app, s.dice),

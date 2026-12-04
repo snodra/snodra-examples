@@ -2,9 +2,11 @@
 makes the shipment's label.
 
 It starts on ``shipping.ShipmentCreated``, associated by ``shipmentId``. It sends ``shipping.RequestLabel`` (the job
-``{jobId: shipmentId, name: customer}``, with no reply target), gives the carrier 30 seconds (``label-timeout``), and
-polls the job every 2 seconds (``shipping.PollCarrier``, attempt 1, 2, …), whatever the customer's prefix: the poll
-handler publishes ``shipping.LabelReady`` once the job is done. Then:
+``{jobId: shipmentId, name: customer}``, with this service's reply webhook and reply topic, contracts/partner.md),
+gives the carrier 30 seconds (``label-timeout``), and polls the job every 2 seconds (``shipping.PollCarrier``, attempt
+1, 2, …) for a ``poll-`` customer only: the poll handler publishes ``shipping.LabelReady`` once the job is done, and a
+``webhook-``, ``topic-`` or unprefixed customer's answer arrives as ``LabelReady`` by the webhook or the reply topic.
+Then:
 
 - ``LabelReady``: cancels ``label-timeout`` and the polling, publishes ``shipping.ShipmentDispatched`` and schedules
   ``deliver`` in 3 seconds, which sends ``shipping.MarkDelivered``; ``shipping.ShipmentDelivered`` ends it;
@@ -57,6 +59,8 @@ LABEL_TIMEOUT = "label-timeout"
 POLL_CARRIER = "poll-carrier"
 DELIVER = "deliver"
 REASON_TIMEOUT = "TIMEOUT"
+POLL_PREFIX = "poll-"
+"""The customer prefix of a job the saga polls (contracts/partner.md, "How the partner answers")."""
 POLL_CARRIER_TYPE = "shipping.PollCarrier"
 """The wire name of the poll command, as a ``SagaCommandFailed`` names it."""
 
@@ -80,7 +84,8 @@ def register_shipment_saga(app: snodra.App, shipments: Shipments) -> type:
             self.shipment_id, self.order_id, self.customer = event.shipment_id, event.order_id, event.customer
             ctx.send(RequestLabel(job_id=event.shipment_id, customer=event.customer), routing_key=event.order_id)
             ctx.schedule(PARTNER_TIMEOUT, LABEL_TIMEOUT)
-            ctx.schedule(POLL_EVERY, POLL_CARRIER)
+            if event.customer.startswith(POLL_PREFIX):
+                ctx.schedule(POLL_EVERY, POLL_CARRIER)
 
         @snodra.saga_deadline(POLL_CARRIER)
         async def poll(self, ctx: snodra.SagaContext) -> None:

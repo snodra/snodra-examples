@@ -33,8 +33,9 @@ Every service implements exactly these. The HTTP side of the services is in [htt
 - **Counts are per instance and in memory**: lost on restart, and with several instances of one service a count
   query answers for the instance it reaches. So is the order story's state ([The story](#the-story)).
 - **Events** go to the event store's default source; an event that reports a partner's answer (`…Printed`,
-  `stock.SupplierDelivered`, `payments.GatewayAnswered`, `shipping.LabelReady`) is published only by its poll handler,
-  see their sections. Each service consumes the five toy events and the sixteen story events in its `default`
+  `stock.SupplierDelivered`, `payments.GatewayAnswered`, `shipping.LabelReady`) is written there only by its poll
+  handler: a notification on the webhook or the reply topic applies inside the service and is not published. See
+  their sections. Each service consumes the five toy events and the sixteen story events in its `default`
   processor and `examples.AuditNote` in its `audit` processor. The key of each event is given with the type.
 
 ## Which types have schema files
@@ -1142,8 +1143,8 @@ Event of `example-c`, published while handling `payments.AuthorizePayment`, keye
 ### payments.SubmitToGateway
 
 Command owned by `example-c`, sent by `payments.Payment` with `jobId` the `paymentId`: submits the partner job
-`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with no reply target (the
-gateway is polled for every job). No reply content.
+`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with the service's reply
+webhook and reply topic (the gateway is polled only for a `poll-` customer). No reply content.
 
 ```json payload
 {"jobId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
@@ -1169,8 +1170,10 @@ the job's `name`) when the job is done. No reply content.
 
 ### payments.GatewayAnswered
 
-Event of `example-c`, published by the poll handler keyed by `paymentId`: the gateway answered the payment's job. The
-saga decides from `customer` whether it was authorized or declined.
+Event of `example-c`, keyed by `paymentId`: the gateway answered the payment's job (reported by webhook, by the
+partner topic, or found by polling). It is published to the event store only when the poll handler finds the job done;
+a notification on the webhook or the reply topic becomes it inside the service and is not published. The saga decides
+from `customer` whether it was authorized or declined.
 
 ```json payload
 {"paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
@@ -1323,8 +1326,8 @@ sent).
 ### shipping.RequestLabel
 
 Command owned by `example-d`, sent by `shipping.Shipment` with `jobId` the `shipmentId`: submits the partner job
-`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with no reply target (the
-carrier is polled for every job). No reply content.
+`{jobId, name: customer}` with an idempotency key, as `examples.PrintBanner` does, and with the service's reply
+webhook and reply topic (the carrier is polled only for a `poll-` customer). No reply content.
 
 ```json payload
 {"jobId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
@@ -1350,8 +1353,9 @@ job's `name`) when the job is done. No reply content.
 
 ### shipping.LabelReady
 
-Event of `example-d`, published by the poll handler keyed by `shipmentId`: the carrier's label of the shipment is
-ready.
+Event of `example-d`, keyed by `shipmentId`: the carrier's label of the shipment is ready (reported by webhook, by the
+partner topic, or found by polling). It is published to the event store only when the poll handler finds the job done;
+a notification on the webhook or the reply topic becomes it inside the service and is not published.
 
 ```json payload
 {"shipmentId": "ship-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada"}
@@ -1468,22 +1472,24 @@ published. Otherwise the saga ends and publishes nothing. So:
   failures fail, until the parked delivery is retried.
 
 **payments.Payment** (`example-c`), started by `payments.PaymentRequested`, associated by `paymentId`. The partner job
-is `{jobId: paymentId, name: customer}`. `example-c`: the partner is polled for every job (no reply target is sent).
+is `{jobId: paymentId, name: customer}`, with the service's reply webhook and reply topic; only a `poll-` customer's
+job is polled.
 
 | On | It does |
 |---|---|
-| `payments.PaymentRequested` | sends `payments.SubmitToGateway{jobId: paymentId, customer}`; schedules a deadline in `PARTNER_TIMEOUT`; sends `payments.PollGateway{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
+| `payments.PaymentRequested` | sends `payments.SubmitToGateway{jobId: paymentId, customer}`; schedules a deadline in `PARTNER_TIMEOUT`; for a `poll-` customer, sends `payments.PollGateway{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
 | `payments.GatewayAnswered` | publishes `payments.PaymentDeclined{reason: DECLINED}` for a customer that starts with `declined-`, else `payments.PaymentAuthorized`; ends |
 | the deadline | publishes `payments.PaymentDeclined{reason: TIMEOUT}`; ends |
 | `SagaCommandFailed` | publishes `payments.PaymentDeclined{reason: the failure's name}`; ends |
 | `payments.PaymentRefunded` | ends, publishing nothing |
 
 **shipping.Shipment** (`example-d`), started by `shipping.ShipmentCreated`, associated by `shipmentId`. The partner job
-is `{jobId: shipmentId, name: customer}`. `example-d`: the partner is polled for every job (no reply target is sent).
+is `{jobId: shipmentId, name: customer}`, with the service's reply webhook and reply topic; only a `poll-` customer's
+job is polled.
 
 | On | It does |
 |---|---|
-| `shipping.ShipmentCreated` | sends `shipping.RequestLabel{jobId: shipmentId, customer}`; schedules the deadline `label-timeout` in `PARTNER_TIMEOUT`; sends `shipping.PollCarrier{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
+| `shipping.ShipmentCreated` | sends `shipping.RequestLabel{jobId: shipmentId, customer}`; schedules the deadline `label-timeout` in `PARTNER_TIMEOUT`; for a `poll-` customer, sends `shipping.PollCarrier{jobId, attempt}` every `POLL_EVERY`, `attempt` 1, 2, … |
 | `shipping.LabelReady` | cancels `label-timeout` and the polling; publishes `shipping.ShipmentDispatched`; schedules the deadline `deliver` in `DELIVERY_TIME` |
 | the deadline `deliver` | sends `shipping.MarkDelivered{shipmentId}` |
 | `shipping.ShipmentDelivered` | ends |

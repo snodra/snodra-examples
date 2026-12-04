@@ -14,6 +14,9 @@ package main
 // | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 // | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 // | PARTNER_URL | http://localhost:8095 | where fake-partner, the payment gateway, is (contracts/partner.md) |
+// | PARTNER_WEBHOOK_SECRET | dev-only-partner-webhook-secret | the shared webhook secret: a dev-only value shared with fake-partner, not a secret |
+// | PARTNER_REPLY_WEBHOOK | http://localhost:<SERVER_PORT>/partner/webhook | this service's webhook as the partner reaches it, sent with every job |
+// | PARTNER_TOPIC | partner.example-c.events | this service's reply topic, sent with every job and read as the external source partner |
 // | SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB | false | the library's own (snodra.FromEnv): every command and query
 // through a hub, its own types' too; read here as well, for GET /info's throughHub |
 
@@ -35,6 +38,11 @@ type Settings struct {
 	HubTokenFile string
 	OTLPEndpoint string
 	PartnerURL   string
+	// The partner's answers, as contracts/partner.md says: the shared webhook secret, this service's own webhook
+	// and reply topic, sent with every job.
+	PartnerWebhookSecret string
+	PartnerReplyWebhook  string
+	PartnerTopic         string
 	// ThroughHub is the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB, read as the library reads it.
 	ThroughHub bool
 }
@@ -77,15 +85,19 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 		}
 	}
 	return Settings{
-		Service:      value("SNODRA_SERVICE_NAME", "example-c"),
-		Instance:     value("HOSTNAME", "local"),
-		Port:         port,
-		Neighbour:    neighbour,
-		DatabaseURL:  value("SNODRA_STORE_SQL_URL", "postgres://examples:examples@localhost:5432/example_c"),
-		HubHTTPURLs:  hubs,
-		HubTokenFile: value("HUB_WRITE_TOKEN_FILE", ""),
-		OTLPEndpoint: value("SNODRA_OTLP_ENDPOINT", ""),
-		PartnerURL:   strings.TrimRight(value("PARTNER_URL", "http://localhost:8095"), "/"),
+		Service:              value("SNODRA_SERVICE_NAME", "example-c"),
+		Instance:             value("HOSTNAME", "local"),
+		Port:                 port,
+		Neighbour:            neighbour,
+		DatabaseURL:          value("SNODRA_STORE_SQL_URL", "postgres://examples:examples@localhost:5432/example_c"),
+		HubHTTPURLs:          hubs,
+		HubTokenFile:         value("HUB_WRITE_TOKEN_FILE", ""),
+		OTLPEndpoint:         value("SNODRA_OTLP_ENDPOINT", ""),
+		PartnerURL:           strings.TrimRight(value("PARTNER_URL", "http://localhost:8095"), "/"),
+		PartnerWebhookSecret: value("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret"),
+		PartnerReplyWebhook: strings.TrimRight(value("PARTNER_REPLY_WEBHOOK",
+			fmt.Sprintf("http://localhost:%d/partner/webhook", port)), "/"),
+		PartnerTopic: value("PARTNER_TOPIC", "partner.example-c.events"),
 		ThroughHub:   throughHub,
 	}, nil
 }

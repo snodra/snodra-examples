@@ -14,9 +14,12 @@ from typing import Any
 
 import snodra
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import QueryParams
 from starlette.exceptions import HTTPException
+
+from example_d.partner import PARTNER_SOURCE, notification_of
+from example_d.settings import Settings
 
 log = logging.getLogger("example_d.http")
 
@@ -204,6 +207,35 @@ def body_value(body: bytes) -> str:
     if not value.strip():
         raise ApiError.bad_request("value must not be blank")
     return value
+
+
+def partner_routes(app: snodra.App, settings: Settings) -> APIRouter:
+    """``POST /partner/webhook`` (contracts/http.md, "Partner sagas"): the partner's webhook. The raw body is verified
+    against the shared secret before it is read, then the notification goes to the library's ingress, which applies a
+    delivery once by its ``deliveryId`` (the source ``partner``, shared with the topic). No body in the answers: 200 for
+    a new and a repeated delivery, 401 for a missing or wrong secret or signature, 400 for a body that is no
+    notification, 500 for any other failure (the partner retries)."""
+    router = APIRouter()
+
+    @router.post("/partner/webhook")
+    async def partner_webhook(request: Request) -> Response:
+        body = await request.body()
+        if not snodra.verify_webhook(settings.partner_webhook_secret, None, request.headers, body):
+            return Response(status_code=401)
+        try:
+            notification = notification_of(body)
+        except ValueError:
+            return Response(status_code=400)
+        try:
+            await app.accept_external(PARTNER_SOURCE, notification.delivery_id, notification.answered())
+        except Exception as error:
+            log.warning(
+                "the partner's webhook delivery %s failed; the partner will retry: %r", notification.delivery_id, error
+            )
+            return Response(status_code=500)
+        return Response(status_code=200)
+
+    return router
 
 
 def build_http(info: Callable[[], dict[str, Any]], routers: Iterable[APIRouter]) -> FastAPI:

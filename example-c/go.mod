@@ -3,10 +3,10 @@ module github.com/snodra/snodra-examples/example-c
 go 1.27
 
 require (
-	github.com/snodra/snodra-messaging-go v0.12.1
-	github.com/snodra/snodra-messaging-go/kafka v0.12.1
-	github.com/snodra/snodra-messaging-go/observability v0.12.1
-	github.com/snodra/snodra-messaging-go/sql v0.12.1
+	github.com/snodra/snodra-messaging-go v0.22.0
+	github.com/snodra/snodra-messaging-go/kafka v0.22.0
+	github.com/snodra/snodra-messaging-go/observability v0.22.0
+	github.com/snodra/snodra-messaging-go/sql v0.22.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0

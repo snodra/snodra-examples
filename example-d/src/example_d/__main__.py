@@ -4,8 +4,9 @@
 (:mod:`example_d.shared`, :mod:`example_d.facts`), the events it sees (:mod:`example_d.events`) and the audit
 (:mod:`example_d.audit`, :mod:`example_d.deadletters`), with the HTTP API every example service serves
 (:mod:`example_d.http`, :mod:`example_d.ring`) and the built-in schedule that calls it (:mod:`example_d.schedule`).
-Kafka is its event store; MongoDB, through the MongoDB add-on, its message store (the outbox, the processed events, the
-dead letters, the processor control, the sagas, their deadlines and the external calls).
+Kafka is its event store (and carries its partner reply topic); MongoDB, through the MongoDB add-on, its message store
+(the outbox, the processed events, the dead letters, the processor control, the sagas, their deadlines and the external
+calls).
 
 Run it with ``python -m example_d``.
 """
@@ -19,7 +20,7 @@ from typing import Any
 
 import snodra
 import uvicorn
-from snodra_kafka import KafkaConfig, KafkaEventStore
+from snodra_kafka import ExternalSourceConfig, KafkaConfig, KafkaEventStore, KafkaExternalSource
 from snodra_mongo import MongoConfig, MongoStore
 
 from example_d.audit import Audit, audit_routes, register_audit
@@ -27,8 +28,8 @@ from example_d.coin import Coin, register_coin
 from example_d.deadletters import HubControl, dead_letter_routes
 from example_d.events import EventsSeen, event_routes, register_events
 from example_d.facts import facts_routes, register_facts
-from example_d.http import build_http
-from example_d.partner import Partner, register_carrier
+from example_d.http import build_http, partner_routes
+from example_d.partner import Partner, register_carrier, register_partner_topic
 from example_d.ring import RingCaller, ring_routes
 from example_d.schedule import Schedule, ScheduleSettings, schedule_routes
 from example_d.settings import Settings
@@ -77,6 +78,8 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     store = MongoStore(MongoConfig(url=settings.mongo_uri, database=settings.mongo_database))
     # The event store: Kafka.
     events = KafkaEventStore(KafkaConfig.from_env())
+    # The partner's reply topic: a source of its own, read beside the service's event store (contracts/partner.md).
+    partner_topic = KafkaExternalSource("partner", settings.service, ExternalSourceConfig(topic=settings.partner_topic))
     library = snodra.Settings.from_env(service=settings.service)
     app = snodra.App(
         library,
@@ -94,7 +97,8 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     register_coin(app, coin)
     register_shared(app, shared)
     register_shipments(app, shipments)
-    register_carrier(app, Partner(settings.partner_url))
+    register_carrier(app, Partner(settings.partner_url, settings.partner_reply_webhook, settings.partner_topic))
+    register_partner_topic(app, partner_topic)
     register_shipment_saga(app, shipments)
     register_facts(app, settings.service, settings.instance, shipments)
     register_events(app, seen, shipments)
@@ -109,6 +113,7 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
             event_routes(seen),
             shared_routes(app, shared),
             story_routes(app),
+            partner_routes(app, settings),
             facts_routes(app),
             audit_routes(app, audit),
             dead_letter_routes(control),

@@ -99,8 +99,8 @@ The pinned versions of what you will see:
 | Snodra event browser | `snodra/snodra-event-browser:0.3.4` |
 | Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.10.1 |
 | Rust library (`example-b`) | `snodra-messaging` 0.12.0 |
-| Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.12.1 |
-| Python library (`example-d`) | `snodra-messaging` 0.12.3 |
+| Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.22.0 |
+| Python library (`example-d`) | `snodra-messaging` 0.21.0 |
 | Kafka | `apache/kafka:4.4.0` |
 | MongoDB | `mongo:8.3.17` |
 | PostgreSQL | `postgres:18` |
@@ -275,9 +275,9 @@ every command and query through a hub (`EXAMPLES_THROUGH_HUB`, `true` by default
 dashboards show the traffic of every type that is sent. With the libraries' default, off, a command, or a point query
 not registered as shared, that a service sends to a type it handles itself is answered inside the service by its own
 handler, without a hub; a shared, streaming or subscription query goes through a hub even then. Every service publishes its events to
-the Kafka topic `snodra.events` and consumes the events of all four. `example-a` and `example-b` each run a saga that
-has `fake-partner` print something; the partner answers on the service's webhook, on the service's reply topic, or
-when it is polled. The order story is in [its own diagrams](#the-order-story) below.
+the Kafka topic `snodra.events` and consumes the events of all four. All four run a saga that
+has `fake-partner` print, stock, authorize or ship something; the partner answers on the service's webhook, on the
+service's reply topic, or when it is polled. The order story is in [its own diagrams](#the-order-story) below.
 
 ```mermaid
 flowchart LR
@@ -291,7 +291,7 @@ flowchart LR
     K[("Kafka<br/>snodra.events")]
     ALL["Every service consumes:<br/>the five toy events and the sixteen story events in its default processor<br/>examples.AuditNote in its audit processor<br/>its own sagas' events in default"]
     P["fake-partner<br/>printer, supplier,<br/>payment gateway, carrier"]
-    PT[("Kafka<br/>partner.example-a.events<br/>partner.example-b.events")]
+    PT[("Kafka<br/>partner.example-a.events<br/>partner.example-b.events<br/>partner.example-c.events<br/>partner.example-d.events")]
 
     A -->|"examples.Shout<br/>examples.Reverse"| B
     B -->|"examples.RollDice<br/>examples.CountRolls"| C
@@ -317,18 +317,24 @@ flowchart LR
 
     A -->|"examples.PrintPostcard: POST /jobs<br/>examples.PollPrintJob: GET /jobs"| P
     B -->|"examples.PrintBanner: POST /jobs<br/>examples.PollBannerJob: GET /jobs"| P
+    C -->|"payments.SubmitToGateway: POST /jobs<br/>payments.PollGateway: GET /jobs"| P
+    D -->|"shipping.RequestLabel: POST /jobs<br/>shipping.PollCarrier: GET /jobs"| P
     P -->|"POST /printer/webhook"| A
     P -->|"POST /printer/webhook"| B
+    P -->|"POST /partner/webhook"| C
+    P -->|"POST /partner/webhook"| D
     P --> PT
     PT --> A
     PT --> B
+    PT --> C
+    PT --> D
 ```
 
 The solid arrows between the services are the ring: the sender sends the owner's toy command and query by wire name,
 through one of the hubs (the dotted lines). The shared queries reach one instance of any service (a point query or a
-stream) or every instance of every service (a scatter-gather, a subscription). The `…Printed` events of the sagas reach
-Kafka when they come from a poll; a notification on the webhook or on the reply topic is handed by the library to the
-service's own handlers.
+stream) or every instance of every service (a scatter-gather, a subscription). The `…Printed` and `…Answered` events of
+the sagas reach Kafka when they come from a poll; a notification on the webhook or on the reply topic is handed by the
+library to the service's own handlers.
 
 ### The order story
 
@@ -338,10 +344,10 @@ consume all sixteen. Three partner sagas talk to `fake-partner`, each in one rol
 
 - **supplier**, for `example-b`'s restock saga `stock.Restocking`: the partner answers on `example-b`'s webhook, on its
   reply topic `partner.example-b.events`, or when polled, by the SKU's prefix;
-- **payment gateway**, for `example-c`'s payment saga `payments.Payment`: `example-c` sends the partner no reply
-  target and learns the answer by polling every job every 2 seconds;
-- **carrier**, for `example-d`'s shipment saga `shipping.Shipment`: `example-d` sends the partner no reply target and
-  learns the answer by polling every job every 2 seconds.
+- **payment gateway**, for `example-c`'s payment saga `payments.Payment`: the partner answers on `example-c`'s
+  webhook, on its reply topic `partner.example-c.events`, or when polled, by the customer's prefix;
+- **carrier**, for `example-d`'s shipment saga `shipping.Shipment`: the partner answers on `example-d`'s webhook, on
+  its reply topic `partner.example-d.events`, or when polled, by the customer's prefix.
 
 ```mermaid
 flowchart LR
@@ -405,7 +411,7 @@ sequenceDiagram
     H->>C: payments.AuthorizePayment
     C-->>A: PENDING, through the hub
     C->>K: payments.PaymentRequested, the payment saga starts
-    C->>P: POST /jobs, as the payment gateway, no reply target
+    C->>P: POST /jobs, as the payment gateway, with its reply targets
     C->>P: GET /jobs every 2 seconds, until it reads DONE
     C->>K: payments.PaymentAuthorized
     K->>A: payments.PaymentAuthorized, to the saga
@@ -515,8 +521,8 @@ sequenceDiagram
 |---|---|---|---|---|---|---|
 | [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.10.1 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga, the orders, the fulfilment saga | 8091 |
 | [`example-b`](example-b/README.md) | Rust, axum | `snodra-messaging` 0.12.0 | Kafka | PostgreSQL, database `example_b` | the shout toy, the banner saga, the stock, the restock saga | 8092 |
-| [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.12.1 | Kafka | PostgreSQL, database `example_c` | the dice toy, the payments, the payment saga | 8093 |
-| [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.12.3 | Kafka | MongoDB, database `example-d` | the coin toy, the shipments, the shipment saga | 8094 |
+| [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.22.0 | Kafka | PostgreSQL, database `example_c` | the dice toy, the payments, the payment saga | 8093 |
+| [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.21.0 | Kafka | MongoDB, database `example-d` | the coin toy, the shipments, the shipment saga | 8094 |
 | `fake-partner` | Kotlin, Spring Boot | none: not a Snodra service | none | none | the fake partner: printer, supplier, payment gateway, carrier | 8095 |
 
 Every example service:
@@ -672,7 +678,7 @@ HTTP API on axum. Host port 8092 (`EXAMPLE_B_PORT`). Its neighbour is `example-c
 
 ### example-c
 
-The Go service: a binary on the module `github.com/snodra/snodra-messaging-go` v0.12.1, with the Kafka event store
+The Go service: a binary on the module `github.com/snodra/snodra-messaging-go` v0.22.0, with the Kafka event store
 (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`), the OpenTelemetry instrumentation
 (`.../observability`) and an HTTP API on the standard library's `net/http`. Host port 8093 (`EXAMPLE_C_PORT`). Its
 neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
@@ -694,29 +700,31 @@ neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
 | `payments.CapturePayment` | command | **handles** it: an `AUTHORIZED` payment becomes `CAPTURED` and `payments.PaymentCaptured` is published; a `nocapture-` customer's capture fails the handler (the caller gets `HANDLER_ERROR`). **Sends** it to itself (`POST /payments/{paymentId}/capture`). `example-a`'s fulfilment saga sends it through a hub. |
 | `payments.RefundPayment` | command | **handles** it: a `PENDING`, `AUTHORIZED` or `CAPTURED` payment becomes `REFUNDED` and `payments.PaymentRefunded` is published; it never fails. **Sends** it to itself (`POST /payments/{paymentId}/refund`). `example-a`'s fulfilment saga sends it through a hub. |
 | `payments.GetPayment`, `payments.ListPayments`, `payments.WatchPayment` | query, streaming query, subscription query | **handles** them; **sends** them to itself (`GET /payments/{paymentId}`, `GET /payments`, `GET /payments/{paymentId}/watch`). |
-| `payments.SubmitToGateway`, `payments.PollGateway` | command | **handles** them with idempotent handlers: submit the payment to `fake-partner` (`POST /jobs`, no reply target), and ask about it (`GET /jobs/{jobId}`), publishing `payments.GatewayAnswered` when it is done. **Sends** them from the payment saga. |
+| `payments.SubmitToGateway`, `payments.PollGateway` | command | **handles** them with idempotent handlers: submit the payment to `fake-partner` (`POST /jobs`, with this service's reply webhook and reply topic), and ask about a `poll-` job (`GET /jobs/{jobId}`), publishing `payments.GatewayAnswered` when it is done. **Sends** them from the payment saga. |
 | `examples.OrderFacts` | shared query | **handles** it: the status of the order's payment and the payment events published for it; **sends** it to every instance (`/scatter/order-facts`). |
 | `payments.PaymentAuthorized`, `payments.PaymentDeclined` | event | **publishes** them from the payment saga (keyed by `orderId`); **consumes** them in `default`. |
 | `payments.PaymentCaptured`, `payments.PaymentRefunded` | event | **publishes** them from their command's handler (keyed by `orderId`); **consumes** them in `default`; `payments.PaymentRefunded` ends a payment saga still running. |
-| `payments.PaymentRequested`, `payments.GatewayAnswered` | event | **publishes** them (keyed by `orderId` and by `paymentId`); **consumes** them in `default`: the first starts the payment saga, the second ends it. |
+| `payments.PaymentRequested`, `payments.GatewayAnswered` | event | **publishes** them (keyed by `orderId` and by `paymentId`; a notification on the webhook or the reply topic becomes `payments.GatewayAnswered` inside the service); **consumes** them in `default`: the first starts the payment saga, the second ends it. |
 | the twelve story events of `example-a`, `example-b` and `example-d` | event | **consumes** them in `default`; `orders.OrderCancelled` and `shipping.ShipmentDelivered` set the payment's flags `orderCancelled` and `settled`. |
 
 - **Processors:** `default`: the five toy events, the sixteen story events, `payments.PaymentRequested`,
   `payments.GatewayAnswered` and the library's `SagaCommandFailed` event. `audit`: `examples.AuditNote`.
 - **Saga `payments.Payment`:** starts on every `payments.PaymentRequested`, associated by `paymentId`. It sends
-  `payments.SubmitToGateway`, then `payments.PollGateway` every 2 seconds, whatever the customer's prefix, and gives the
+  `payments.SubmitToGateway`, then `payments.PollGateway` every 2 seconds for a `poll-` customer only, and gives the
   gateway 30 seconds. On `payments.GatewayAnswered` it publishes `payments.PaymentDeclined` (reason `DECLINED`) for a
   `declined-` customer, else `payments.PaymentAuthorized`, and ends; at the deadline it publishes
   `payments.PaymentDeclined` with the reason `TIMEOUT`, and for a command that failed for good with that failure's
-  name, such as `UNKNOWN_OUTCOME`. **`example-c` learns the gateway's answer by polling**: it sends the partner no reply
-  target, so nothing arrives on a webhook or a topic.
+  name, such as `UNKNOWN_OUTCOME`.
+- **External source `partner`:** the reply topic `partner.example-c.events` and the webhook `POST /partner/webhook`,
+  de-duplicated by `deliveryId`: a notification becomes `payments.GatewayAnswered`. So the payment takes the gateway's
+  answer by webhook, by reply topic and by polling.
 - **Dead letters:** the Go library parks them in the message store and works them through the hub's processor
   control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
   (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
 
 ### example-d
 
-The Python service: a process on the PyPI distribution `snodra-messaging` 0.12.3 (the package `snodra`), with the
+The Python service: a process on the PyPI distribution `snodra-messaging` 0.21.0 (the package `snodra`), with the
 Kafka event store (`snodra-messaging-kafka`), the MongoDB message store (`snodra-messaging-mongo`), the OpenTelemetry
 instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI and uvicorn, on Python 3.13. Host port
 8094 (`EXAMPLE_D_PORT`). Its neighbour is `example-a`, which closes the ring. Details:
@@ -739,23 +747,25 @@ instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI an
 | `shipping.CancelShipment` | command | **handles** it: a `CREATED` or `DISPATCHED` shipment becomes `CANCELLED` (reason `REQUESTED`) and `shipping.ShipmentCancelled` is published; it never fails. **Sends** it to itself (`POST /shipments/{shipmentId}/cancel`). `example-a`'s fulfilment saga sends it through a hub. |
 | `shipping.MarkDelivered` | command | **handles** it: a `DISPATCHED` shipment becomes `DELIVERED` and `shipping.ShipmentDelivered` is published. **Sends** it to itself from the shipment saga and from `POST /shipments/{shipmentId}/delivered`. |
 | `shipping.GetShipment`, `shipping.ListShipments`, `shipping.WatchShipment` | query, streaming query, subscription query | **handles** them; **sends** them to itself (`GET /shipments/{shipmentId}`, `GET /shipments`, `GET /shipments/{shipmentId}/watch`). |
-| `shipping.RequestLabel`, `shipping.PollCarrier` | command | **handles** them with idempotent handlers: ask `fake-partner` for a label (`POST /jobs`, no reply target), and ask about it (`GET /jobs/{jobId}`), publishing `shipping.LabelReady` when it is done. **Sends** them from the shipment saga. |
+| `shipping.RequestLabel`, `shipping.PollCarrier` | command | **handles** them with idempotent handlers: ask `fake-partner` for a label (`POST /jobs`, with this service's reply webhook and reply topic), and ask about a `poll-` job (`GET /jobs/{jobId}`), publishing `shipping.LabelReady` when it is done. **Sends** them from the shipment saga. |
 | `examples.OrderFacts` | shared query | **handles** it: the status of the order's shipment and the shipping events published for it; **sends** it to every instance (`/scatter/order-facts`). |
 | `shipping.ShipmentCreated`, `shipping.ShipmentDelivered` | event | **publishes** them from their command's handler (keyed by `orderId`); **consumes** them in `default`. |
 | `shipping.ShipmentDispatched` | event | **publishes** it from the shipment saga (keyed by `orderId`); **consumes** it in `default`. |
 | `shipping.ShipmentCancelled` | event | **publishes** it from `shipping.CancelShipment` or from the shipment saga (keyed by `orderId`); **consumes** it in `default`; it ends a shipment saga still running. |
-| `shipping.LabelReady` | event | **publishes** it from the poll handler (keyed by `shipmentId`); **consumes** it in `default`; the shipment saga dispatches the shipment on it. |
+| `shipping.LabelReady` | event | **publishes** it from the poll handler (keyed by `shipmentId`; a notification on the webhook or the reply topic becomes it inside the service); **consumes** it in `default`; the shipment saga dispatches the shipment on it. |
 | the twelve story events of `example-a`, `example-b` and `example-c` | event | **consumes** them in `default`; `payments.PaymentCaptured` and `orders.OrderCancelled` set the shipment's flags `paid` and `orderCancelled`. |
 
 - **Processors:** `default`: the five toy events, the sixteen story events, `shipping.LabelReady` and the library's
   `SagaCommandFailed` event. `audit`: `examples.AuditNote`.
 - **Saga `shipping.Shipment`:** starts on every `shipping.ShipmentCreated`, associated by `shipmentId`. It sends
-  `shipping.RequestLabel`, then `shipping.PollCarrier` every 2 seconds, whatever the customer's prefix, and gives the
+  `shipping.RequestLabel`, then `shipping.PollCarrier` every 2 seconds for a `poll-` customer only, and gives the
   carrier 30 seconds. On `shipping.LabelReady` it stops polling, publishes `shipping.ShipmentDispatched` and, 3 seconds
   later, sends `shipping.MarkDelivered`; `shipping.ShipmentDelivered` ends it. At the deadline it publishes
   `shipping.ShipmentCancelled` with the reason `TIMEOUT`, and for a command that failed for good with that failure's
-  name, such as `UNKNOWN_OUTCOME`. **`example-d` learns the carrier's answer by polling**: it sends the partner no
-  reply target, so nothing arrives on a webhook or a topic.
+  name, such as `UNKNOWN_OUTCOME`.
+- **External source `partner`:** the reply topic `partner.example-d.events` and the webhook `POST /partner/webhook`,
+  de-duplicated by `deliveryId`: a notification becomes `shipping.LabelReady`. So the shipment takes the carrier's
+  answer by webhook, by reply topic and by polling.
 - **Dead letters:** the Python library parks them in the message store and works them through the hub's processor
   control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
   (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
@@ -958,10 +968,8 @@ direct pytest run reads it from the services' `GET /info` (`throughHub`) unless 
 With other host ports than the defaults, export the URLs the suite reads (`EXAMPLE_A_URL` … `EXAMPLE_D_URL`,
 `HUB_URL`, `HUB2_URL`, `GRAFANA_URL`) before you run pytest yourself; `make test` passes them on.
 
-`make test-all` ends with every test passed and two expected failures. Two cases of the event-metrics test are marked
-as expected failures (strict `xfail`), for `example-c` and `example-d`: their observability modules
-(`github.com/snodra/snodra-messaging-go/observability` v0.12.1 for `example-c`, `snodra-messaging-observability` 0.12.3
-for `example-d`) do not record event-processing metrics yet, and the suite turns red when a release adds them.
+`make test-all` ends with every test passed: every service's instrumentation records the event-processing metrics the
+event-metrics test looks for.
 
 Each service also has unit tests that need no Docker; its README says how to run them.
 

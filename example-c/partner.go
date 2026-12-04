@@ -1,10 +1,12 @@
 package main
 
-// The partner as payment gateway (contracts/partner.md): fake-partner's POST /jobs and GET /jobs/{jobId}, and the
-// payment saga's two commands that call them, each an idempotent handler of this service.
+// The partner as payment gateway (contracts/partner.md): fake-partner's POST /jobs and GET /jobs/{jobId}, the
+// payment saga's two commands that call them (each an idempotent handler of this service), and the partner's answers:
+// its webhook (POST /partner/webhook) and its reply topic (the external source partner), both de-duplicated by the
+// notification's deliveryId.
 //
-// example-c sends the gateway no reply target: the partner notifies nobody, and the saga learns its answer by polling
-// every job ("The gateway is polled" in README.md).
+// Every job names this service's own webhook and reply topic, so the partner answers a webhook-, topic- or unprefixed
+// customer by the webhook or the topic; a poll- job is polled every 2 seconds ("The gateway's answer" in README.md).
 //
 // The partner's errors, as the saga relay reads them (contracts/partner.md, "The saga's side"): a connection never
 // made, a 5xx or a 429 are retryable (the relay sends the command again later); a connection that broke after the job
@@ -18,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -36,21 +39,27 @@ const (
 	jobDone = "DONE"
 )
 
+// partnerSource is the external source of the partner's notifications, on the webhook and the reply topic alike.
+const partnerSource = "partner"
+
 // Partner is a client of fake-partner.
 type Partner struct {
-	base   string
-	client *http.Client
+	base         string
+	replyWebhook string
+	replyTopic   string
+	client       *http.Client
 }
 
-// newPartner is a client of the partner at base (PARTNER_URL).
-func newPartner(base string) *Partner {
+// newPartner is a client of the partner at base (PARTNER_URL); replyWebhook and replyTopic are this service's own,
+// sent with every job (PARTNER_REPLY_WEBHOOK, PARTNER_TOPIC).
+func newPartner(base, replyWebhook, replyTopic string) *Partner {
 	base = strings.TrimRight(base, "/")
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: partnerConnectTimeout}).DialContext,
 		DisableKeepAlives:     true, // a fresh connection per call
 		ResponseHeaderTimeout: partnerReadTimeout,
 	}
-	return &Partner{base: base, client: &http.Client{
+	return &Partner{base: base, replyWebhook: replyWebhook, replyTopic: replyTopic, client: &http.Client{
 		Transport: transport,
 		Timeout:   partnerConnectTimeout + partnerReadTimeout,
 	}}
@@ -66,12 +75,84 @@ type PartnerJob struct {
 // done says whether the partner has answered the job.
 func (j PartnerJob) done() bool { return j.Status == jobDone }
 
-// Submit posts the job {jobId, name}, with no reply target, under idempotencyKey (the partner prints once per key).
+// PartnerNotification is what the partner tells this service when a job is answered, on the webhook and on the topic
+// alike (contracts/partner.md, "The notification").
+type PartnerNotification struct {
+	DeliveryID string `json:"deliveryId"`
+	JobID      string `json:"jobId"`
+	Name       string `json:"name"`
+}
+
+// answered is the saga's event for the notification.
+func (n PartnerNotification) answered() GatewayAnswered {
+	return GatewayAnswered{PaymentID: n.JobID, Customer: n.Name}
+}
+
+// notificationOf decodes a partner notification; one that is none is invalid (skipped at once on the topic, a 400 on
+// the webhook).
+func notificationOf(payload []byte) (PartnerNotification, error) {
+	var n PartnerNotification
+	if err := json.Unmarshal(payload, &n); err != nil {
+		return PartnerNotification{}, fmt.Errorf("%w: not a partner notification: %v", snodra.ErrInvalid, err)
+	}
+	if strings.TrimSpace(n.DeliveryID) == "" || strings.TrimSpace(n.JobID) == "" || strings.TrimSpace(n.Name) == "" {
+		return PartnerNotification{}, fmt.Errorf("%w: the notification needs a deliveryId, a jobId and a name", snodra.ErrInvalid)
+	}
+	return n, nil
+}
+
+// translatePartner turns a record of the partner topic into the saga's GatewayAnswered event. The notification's
+// deliveryId is the de-duplication key, the same the webhook uses, so one delivery applies once whichever way it comes.
+func translatePartner(record snodra.ExternalRecord) (*snodra.TranslatedEvent, error) {
+	n, err := notificationOf(record.Payload)
+	if err != nil {
+		return nil, err
+	}
+	return &snodra.TranslatedEvent{Event: n.answered(), DedupeKey: n.DeliveryID}, nil
+}
+
+// partnerRoutes registers the partner's webhook (contracts/http.md, "Partner sagas").
+func (s *server) partnerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /partner/webhook", s.partnerWebhook)
+}
+
+// partnerWebhook is the partner's webhook: the raw body is verified against the shared secret before it is read, then
+// the notification goes to the library's ingress, which applies a delivery once by its deliveryId (the source partner,
+// shared with the topic). No body: 200 for a new and a repeated delivery, 401 for a missing or wrong secret or
+// signature, 400 for a body that is no notification, 500 for any other failure (the partner retries).
+func (s *server) partnerWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !snodra.VerifyWebhook(s.settings.PartnerWebhookSecret, "", r.Header, body) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	notification, err := notificationOf(body)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if _, err := snodra.AcceptExternal(r.Context(), s.app, partnerSource, notification.DeliveryID,
+		notification.answered()); err != nil {
+		slog.Warn("the partner's webhook delivery failed; the partner will retry", "delivery", notification.DeliveryID,
+			"error", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// Submit posts the job {jobId, name, replyWebhook, replyTopic} under idempotencyKey (the partner prints once per key).
 func (p *Partner) Submit(ctx context.Context, jobID, name, idempotencyKey string) error {
 	body, err := json.Marshal(struct {
-		JobID string `json:"jobId"`
-		Name  string `json:"name"`
-	}{jobID, name})
+		JobID        string `json:"jobId"`
+		Name         string `json:"name"`
+		ReplyWebhook string `json:"replyWebhook"`
+		ReplyTopic   string `json:"replyTopic"`
+	}{jobID, name, p.replyWebhook, p.replyTopic})
 	if err != nil {
 		return err
 	}
@@ -135,8 +216,9 @@ func (p *Partner) Status(ctx context.Context, jobID string) (job PartnerJob, fou
 }
 
 // registerGateway registers the payment saga's two partner commands as idempotent handlers: the external-call record
-// of each is kept under the command's idempotency-key (`<sagaId>:<seq>`, from the saga relay), so a command the relay
-// sends again after a success calls the partner no more and publishes nothing more.
+// of the submit is kept under the command's idempotency-key (`<sagaId>:<seq>`, from the saga relay), and the poll's
+// under `poll:<jobId>:<attempt>`, so a command the relay sends again after a success calls the partner no more and
+// publishes nothing more.
 func registerGateway(app *snodra.App, partner *Partner) error {
 	return errors.Join(
 		snodra.HandleIdempotentCommand(app, func(ctx context.Context, cmd SubmitToGateway) (snodra.Empty, error) {
@@ -154,6 +236,8 @@ func registerGateway(app *snodra.App, partner *Partner) error {
 				return snodra.Empty{}, snodra.Retryable(err)
 			}
 			return snodra.Empty{}, nil
-		}),
+		}, snodra.IdempotencyKey(func(cmd PollGateway, _ snodra.MessageInfo) string {
+			return fmt.Sprintf("poll:%s:%d", cmd.JobID, cmd.Attempt)
+		})),
 	)
 }

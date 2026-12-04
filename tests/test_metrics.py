@@ -15,15 +15,9 @@ pytestmark = pytest.mark.platform
 # How long a series may take to appear: a few export intervals, and Prometheus's ingestion.
 EXPORT_WAIT = 90.0
 
-# The released libraries whose instrumentation records only the hub client's instruments
-# (`snodra_hub_client_*`), none of the event processing ones (`snodra_events_consumed_total`,
-# `snodra_event_handler_duration_seconds`, `snodra_processor_*`, `snodra_dead_letters`, `snodra_outbox_*`).
-NO_EVENT_METRICS = {
-    "example-c": "snodra-messaging-go/observability v0.12.1 records no event processing metrics",
-    "example-d": "snodra-messaging-observability 0.12.3 (Python) records no event processing metrics",
-}
-# A case that is expected to fail waits less: six export intervals show that nothing is coming.
-NO_EVENT_METRICS_WAIT = 30.0
+# A service whose library's instrumentation records only the hub client's instruments (none of the event processing
+# ones: `snodra_events_consumed_total`, `snodra_event_handler_duration_seconds`, `snodra_processor_*`,
+# `snodra_dead_letters`, `snodra_outbox_*`) would be a strict xfail here; none of the four does any more.
 
 
 def _names(prometheus, selector: str) -> list[str]:
@@ -48,11 +42,7 @@ def test_metrics_reach_grafana(prometheus, hub, hub2):
     eventually(exported, timeout=EXPORT_WAIT, interval=2.0)
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(reason=NO_EVENT_METRICS[name], strict=True, raises=AssertionError))
-    if name in NO_EVENT_METRICS else name
-    for name in SERVICES
-])
+@pytest.mark.parametrize("name", SERVICES)
 def test_event_metrics_reach_grafana(prometheus, name):
     with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
         response = client.post("/toy/command", json={"value": unique("metrics")})
@@ -64,5 +54,4 @@ def test_event_metrics_reach_grafana(prometheus, name):
         assert prometheus.query(selector), \
             f"no series {selector}; {name} exports {_names(prometheus, _of_service(name))}"
 
-    wait = NO_EVENT_METRICS_WAIT if name in NO_EVENT_METRICS else EXPORT_WAIT
-    eventually(consumed, timeout=wait, interval=2.0)
+    eventually(consumed, timeout=EXPORT_WAIT, interval=2.0)

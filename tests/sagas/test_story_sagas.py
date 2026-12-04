@@ -1,20 +1,37 @@
 """The story's partner sagas (contracts/messages.md, "The story's sagas"; contracts/partner.md): the restock saga of
 example-b (the supplier), the payment saga of example-c (the gateway) and the shipment saga of example-d (the carrier).
-The partner answers by the prefix of a name: the SKU for the supplier, the customer for the gateway and the carrier."""
+The partner answers by the prefix of a name: the SKU for the supplier, the customer for the gateway and the carrier.
+example-c and example-d take the answer by webhook, by topic or by poll (contracts/partner.md, "The saga's side")."""
+
+import hashlib
+import hmac
+import json
+import os
+import time
 
 import httpx
 import pytest
 
-from conftest import SERVICES, unique
+from conftest import SERVICES, eventually, unique
 from storykit import create, settled
 
 pytestmark = pytest.mark.sagas
 
 RUNNING = [name for name in ("example-b", "example-c", "example-d") if name in SERVICES]
+DELIVERIES = [name for name in ("example-c", "example-d") if name in SERVICES]
+PARTNER_URL = os.environ.get("PARTNER_URL") or f"http://localhost:{os.environ.get('FAKE_PARTNER_PORT', '8095')}"
 
 
 @pytest.fixture(params=RUNNING, ids=RUNNING)
 def saga(request):
+    name = request.param
+    with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
+        yield name, client
+
+
+@pytest.fixture(params=DELIVERIES, ids=DELIVERIES)
+def delivery(request):
+    """The services whose saga takes the partner's answer by webhook, by topic or by poll: example-c and example-d."""
     name = request.param
     with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
         yield name, client
@@ -48,6 +65,57 @@ def _failed(name, reason):
 def test_partner_answers(saga, mode):
     name, client = saga
     settled(client, name, _start(name, client, unique(mode)), DONE[name], within=40)
+
+
+SECRET = os.environ.get("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret")
+"""The partner's shared webhook secret (a dev-only value, contracts/partner.md)."""
+
+ANSWERED = {"example-c": "payments.PaymentAuthorized", "example-d": "shipping.ShipmentDispatched"}
+"""The event each service publishes when the partner's answer arrives."""
+
+
+def _signed(body: bytes, secret: str = SECRET) -> dict[str, str]:
+    return {"X-Snodra-Signature": "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()}
+
+
+def _deliver(client, job_id: str, delivery: str, name: str = "webhook-ada", secret: str = SECRET) -> httpx.Response:
+    body = json.dumps({"deliveryId": delivery, "jobId": job_id, "name": name}).encode()
+    return client.post("/partner/webhook", content=body, headers=_signed(body, secret))
+
+
+def _submitted(job_id: str) -> bool:
+    """Whether fake-partner has accepted the job (its saga is running, then)."""
+    return httpx.get(f"{PARTNER_URL}/jobs/{job_id}", timeout=10.0).status_code == 200
+
+
+def test_a_webhook_with_a_wrong_signature_is_refused(delivery):
+    name, client = delivery
+    ident = _start(name, client, unique("silent"))
+    response = _deliver(client, ident, unique("printed"), secret="not-the-partner's-secret")
+    assert response.status_code == 401, response.text
+    time.sleep(1)
+    record = client.get(f"/{'payments' if name == 'example-c' else 'shipments'}/{ident}")
+    assert record.json()["status"] == {"example-c": "PENDING", "example-d": "CREATED"}[name], record.text
+
+
+def test_the_same_delivery_twice_changes_nothing(delivery):
+    name, client = delivery
+    ident = _start(name, client, unique("silent"))
+
+    def accepted() -> None:
+        assert _submitted(ident), "the partner never accepted the job"
+
+    eventually(accepted, timeout=15)
+    delivery_id = unique("printed")
+    for _ in range(2):
+        response = _deliver(client, ident, delivery_id, name="silent-ada")
+        assert response.status_code == 200, response.text
+
+    def answered_once() -> None:
+        seen = client.get("/events/seen", params={"type": ANSWERED[name], "contains": ident}).json()
+        assert len(seen) == 1, seen
+
+    eventually(answered_once, timeout=20)
 
 
 def test_silent_partner_times_out(saga):

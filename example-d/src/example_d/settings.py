@@ -13,6 +13,9 @@ store is built from the two variables below, with example-d's own defaults.
 | HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
 | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 | PARTNER_URL | http://localhost:8095 | where fake-partner, the carrier, is (a trailing ``/`` is dropped) |
+| PARTNER_WEBHOOK_SECRET | dev-only-partner-webhook-secret | the shared webhook secret: a dev-only value, not a secret |
+| PARTNER_REPLY_WEBHOOK | http://localhost:<SERVER_PORT>/partner/webhook | the service's own webhook, with every job |
+| PARTNER_TOPIC | partner.example-d.events | this service's reply topic, sent with every job |
 | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 | OTEL_METRIC_EXPORT_INTERVAL | 60000 | how often the metrics are exported, in milliseconds (read by OpenTelemetry) |
 """
@@ -37,6 +40,9 @@ class Settings:
     hub_token_file: str | None
     otlp_endpoint: str | None
     partner_url: str
+    partner_webhook_secret: str
+    partner_reply_webhook: str
+    partner_topic: str
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Settings":
@@ -72,4 +78,9 @@ class Settings:
             hub_token_file=value("HUB_WRITE_TOKEN_FILE", "") or None,
             otlp_endpoint=value("SNODRA_OTLP_ENDPOINT", "") or None,
             partner_url=value("PARTNER_URL", "http://localhost:8095").rstrip("/"),
+            partner_webhook_secret=value("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret"),
+            partner_reply_webhook=value("PARTNER_REPLY_WEBHOOK", f"http://localhost:{port}/partner/webhook").rstrip(
+                "/"
+            ),
+            partner_topic=value("PARTNER_TOPIC", "partner.example-d.events"),
         )

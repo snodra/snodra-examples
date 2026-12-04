@@ -146,7 +146,7 @@ type PaymentRequested struct {
 
 func (PaymentRequested) MessageType() string { return "payments.PaymentRequested" }
 
-// SubmitToGateway submits the partner job {jobId, name: customer}, with no reply target. No reply content.
+// SubmitToGateway submits the partner job {jobId, name: customer, the service's reply targets}. No reply content.
 type SubmitToGateway struct {
 	JobID    string `json:"jobId"`
 	Customer string `json:"customer"`

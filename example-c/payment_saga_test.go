@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,14 +24,14 @@ type fakeGateway struct {
 	done   atomic.Bool
 	crash  bool
 	polls  atomic.Int64
+	mu     sync.Mutex
+	names  map[string]string
 }
 
 func newFakeGateway(t *testing.T, done, crash bool) *fakeGateway {
 	t.Helper()
-	g := &fakeGateway{crash: crash}
+	g := &fakeGateway{crash: crash, names: map[string]string{}}
 	g.done.Store(done)
-	jobs := make(chan map[string]string, 1)
-	jobs <- map[string]string{}
 	g.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/jobs":
@@ -41,16 +43,16 @@ func newFakeGateway(t *testing.T, done, crash bool) *fakeGateway {
 				}
 				return
 			}
-			names := <-jobs
-			names[job.JobID] = job.Name
-			jobs <- names
+			g.mu.Lock()
+			g.names[job.JobID] = job.Name
+			g.mu.Unlock()
 			_, _ = io.WriteString(w, `{"status":"ACCEPTED","duplicate":false}`)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/jobs/"):
 			g.polls.Add(1)
 			id := strings.TrimPrefix(r.URL.Path, "/jobs/")
-			names := <-jobs
-			name, known := names[id]
-			jobs <- names
+			g.mu.Lock()
+			name, known := g.names[id]
+			g.mu.Unlock()
 			if !known {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -66,6 +68,14 @@ func newFakeGateway(t *testing.T, done, crash bool) *fakeGateway {
 	}))
 	t.Cleanup(g.server.Close)
 	return g
+}
+
+// submitted reports whether the gateway received the job jobID.
+func (g *fakeGateway) submitted(jobID string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.names[jobID]
+	return ok
 }
 
 // sagaApp is a started app on the in-memory stores with the payments, the gateway adapters and the saga; it never
@@ -87,7 +97,7 @@ func sagaApp(t *testing.T, gateway *fakeGateway) (*snodra.App, *Payments, *snodr
 	if err := registerPayments(app, payments); err != nil {
 		t.Fatal(err)
 	}
-	if err := registerGateway(app, newPartner(gateway.server.URL)); err != nil {
+	if err := registerGateway(app, newPartner(gateway.server.URL, testReplyWebhook, testReplyTopic)); err != nil {
 		t.Fatal(err)
 	}
 	if err := registerPaymentSaga(app, payments); err != nil {
@@ -137,9 +147,20 @@ func authorize(t *testing.T, app *snodra.App, customer string) string {
 	return reply.PaymentID
 }
 
+// deliverWebhook posts the partner's notification of the job jobID to the service's webhook, signed with the shared
+// secret, as fake-partner does.
+func deliverWebhook(t *testing.T, s *server, deliveryID, jobID, name string) {
+	t.Helper()
+	body := []byte(fmt.Sprintf(`{"deliveryId":%q,"jobId":%q,"name":%q}`, deliveryID, jobID, name))
+	if status := postWebhook(t, s, body, signed(testWebhookSecret, body)); status != http.StatusOK {
+		t.Fatalf("the webhook answered %d, want 200", status)
+	}
+}
+
+// A poll- job is answered by the saga's own polls (contracts/partner.md, "The saga's side").
 func TestAnAnsweredPaymentIsAuthorized(t *testing.T) {
 	app, payments, events, _ := sagaApp(t, newFakeGateway(t, true, false))
-	id := authorize(t, app, "webhook-ada")
+	id := authorize(t, app, "poll-ada")
 	waitFor(t, 15*time.Second, "payments.PaymentAuthorized published", func() bool {
 		return len(published(events, "payments.PaymentAuthorized")) > 0
 	})
@@ -163,9 +184,36 @@ func TestAnAnsweredPaymentIsAuthorized(t *testing.T) {
 	}
 }
 
+// A webhook- job is not polled: the partner's webhook hands the saga its answer (contracts/partner.md, "The webhook").
+func TestAWebhookAnswerAuthorizesWithoutAPoll(t *testing.T) {
+	gateway := newFakeGateway(t, false, false)
+	app, payments, events, _ := sagaApp(t, gateway)
+	id := authorize(t, app, "webhook-ada")
+	waitFor(t, 15*time.Second, "the gateway received the job", func() bool { return gateway.submitted(id) })
+	deliverWebhook(t, &server{settings: Settings{Service: "example-c", PartnerWebhookSecret: testWebhookSecret}, app: app},
+		"printed-"+id+"-saga-1:0", id, "webhook-ada")
+	waitFor(t, 15*time.Second, "payments.PaymentAuthorized published", func() bool {
+		return len(published(events, "payments.PaymentAuthorized")) > 0
+	})
+	if got := payments.get(id); got.Status != statusAuthorized {
+		t.Errorf("%+v", got)
+	}
+	time.Sleep(3 * time.Second)
+	if n := gateway.polls.Load(); n != 0 {
+		t.Errorf("%d polls of a webhook- job, want none", n)
+	}
+	if n := len(published(events, "payments.PaymentAuthorized")); n != 1 {
+		t.Errorf("%d PaymentAuthorized, want 1", n)
+	}
+}
+
 func TestADeclinedCustomerIsDeclined(t *testing.T) {
-	app, payments, events, _ := sagaApp(t, newFakeGateway(t, true, false))
+	gateway := newFakeGateway(t, false, false)
+	app, payments, events, _ := sagaApp(t, gateway)
 	id := authorize(t, app, "declined-ada")
+	waitFor(t, 15*time.Second, "the gateway received the job", func() bool { return gateway.submitted(id) })
+	deliverWebhook(t, &server{settings: Settings{Service: "example-c", PartnerWebhookSecret: testWebhookSecret}, app: app},
+		"printed-"+id+"-saga-1:0", id, "declined-ada")
 	waitFor(t, 15*time.Second, "payments.PaymentDeclined published", func() bool {
 		return len(published(events, "payments.PaymentDeclined")) > 0
 	})

@@ -4,9 +4,10 @@ package main
 // authorizes or declines a payment.
 //
 // It starts on payments.PaymentRequested, associated by paymentId. It sends payments.SubmitToGateway (the job
-// {jobId: paymentId, name: customer}, with no reply target), gives the gateway 30 seconds, and polls the job every
-// 2 seconds (payments.PollGateway, attempt 1, 2, …), whatever the customer's prefix: the poll handler publishes
-// payments.GatewayAnswered once the job is done. Then:
+// {jobId: paymentId, name: customer}, with this service's reply webhook and reply topic, contracts/partner.md),
+// gives the gateway 30 seconds, and polls the job every 2 seconds (payments.PollGateway, attempt 1, 2, …) for a
+// poll- customer only: the poll handler publishes payments.GatewayAnswered once the job is done, and a webhook-,
+// topic- or unprefixed customer's answer arrives as GatewayAnswered by the webhook or the reply topic. Then:
 //
 //   - GatewayAnswered: payments.PaymentDeclined{DECLINED} for a declined- customer, else payments.PaymentAuthorized;
 //     ends;
@@ -47,6 +48,8 @@ const (
 	reasonTimeout = "TIMEOUT"
 	// reasonDeclined is the reason of a payment the gateway declined.
 	reasonDeclined = "DECLINED"
+	// pollPrefix is the customer prefix of a job the saga polls (contracts/partner.md, "How the partner answers").
+	pollPrefix = "poll-"
 )
 
 // PaymentSagaState is the saga's state, stored as JSON: the payment, and how many polls it sent.
@@ -89,6 +92,9 @@ func (h paymentSagaHandlers) started(_ context.Context, saga *snodra.SagaContext
 	}
 	if _, err := saga.Schedule(partnerTimeout, gatewayTimeoutDeadline, nil); err != nil {
 		return err
+	}
+	if !strings.HasPrefix(e.Customer, pollPrefix) {
+		return nil
 	}
 	_, err := saga.Schedule(pollEvery, pollGatewayDeadline, nil)
 	return err
