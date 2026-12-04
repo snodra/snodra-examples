@@ -79,7 +79,11 @@ def test_partner_answers(saga, hub, mode):
     ident = _start(name, client, unique(mode))
     settled(client, name, ident, DONE[name], within=40)
     if mode == "poll":
-        eventually(lambda: _poll_answered(hub, name, ident), timeout=15)
+
+        def polled() -> None:
+            assert _poll_answered(hub, name, ident), f"{name} never published the poll-only event"
+
+        eventually(polled, timeout=15)
     else:
         # A webhook-, topic- or unprefixed job is answered on the transport, not polled. The poll handler alone writes
         # this event to the store, so its absence after the outcome is the missing-transport evidence.
