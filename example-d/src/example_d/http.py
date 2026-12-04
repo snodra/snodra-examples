@@ -209,17 +209,24 @@ def body_value(body: bytes) -> str:
     return value
 
 
+MAX_PARTNER_WEBHOOK_BODY = 1 << 20
+"""The most of a partner webhook body this service accepts; a larger request is refused before verification."""
+
+
 def partner_routes(app: snodra.App, settings: Settings) -> APIRouter:
-    """``POST /partner/webhook`` (contracts/http.md, "Partner sagas"): the partner's webhook. The raw body is verified
-    against the shared secret before it is read, then the notification goes to the library's ingress, which applies a
-    delivery once by its ``deliveryId`` (the source ``partner``, shared with the topic). No body in the answers: 200 for
-    a new and a repeated delivery, 401 for a missing or wrong secret or signature, 400 for a body that is no
-    notification, 500 for any other failure (the partner retries)."""
+    """``POST /partner/webhook`` (contracts/http.md, "Partner sagas"): the partner's webhook. The whole raw body is
+    verified against the shared secret before it is read as a notification, then the notification goes to the library's
+    ingress, which applies a delivery once by its ``deliveryId`` (the source ``partner``, shared with the topic). No
+    body in the answers: 200 for a new and a repeated delivery, 401 for a missing or wrong secret or signature, 400 for
+    a body that is no notification, 413 for a body over ``MAX_PARTNER_WEBHOOK_BODY``, 500 for any other failure (the
+    partner retries)."""
     router = APIRouter()
 
     @router.post("/partner/webhook")
     async def partner_webhook(request: Request) -> Response:
         body = await request.body()
+        if len(body) > MAX_PARTNER_WEBHOOK_BODY:
+            return Response(status_code=413)
         if not snodra.verify_webhook(settings.partner_webhook_secret, None, request.headers, body):
             return Response(status_code=401)
         try:

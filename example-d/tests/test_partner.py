@@ -11,7 +11,7 @@ import httpx2
 import pytest
 import snodra
 
-from example_d.http import build_http, partner_routes
+from example_d.http import MAX_PARTNER_WEBHOOK_BODY, build_http, partner_routes
 from example_d.partner import Partner, PartnerJob, PartnerRefused, notification_of, translate_partner
 from example_d.settings import Settings
 from example_d.story_messages import LabelReady
@@ -198,6 +198,25 @@ async def test_a_webhook_with_a_wrong_signature_is_refused(webhook: Webhook, hea
 async def test_a_webhook_that_is_no_notification_is_refused(webhook: Webhook, body: bytes) -> None:
     response = await webhook.client.post("/partner/webhook", content=body, headers=_signed(body))
     assert response.status_code == 400
+    assert webhook.seen == []
+
+
+def _padded_notification(size: int) -> bytes:
+    return NOTIFICATION + b" " * (size - len(NOTIFICATION))
+
+
+async def test_a_webhook_body_at_the_limit_is_accepted(webhook: Webhook) -> None:
+    body = _padded_notification(MAX_PARTNER_WEBHOOK_BODY)
+    response = await webhook.client.post("/partner/webhook", content=body, headers=_signed(body))
+    assert response.status_code == 200, response.text
+    assert len(webhook.seen) == 1
+
+
+@pytest.mark.parametrize("secret", [WEBHOOK_SECRET, "another-secret"], ids=["valid signature", "another signature"])
+async def test_a_webhook_body_over_the_limit_is_refused_before_verification(webhook: Webhook, secret: str) -> None:
+    body = _padded_notification(MAX_PARTNER_WEBHOOK_BODY + 1)
+    response = await webhook.client.post("/partner/webhook", content=body, headers=_signed(body, secret))
+    assert response.status_code == 413
     assert webhook.seen == []
 
 
