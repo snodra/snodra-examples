@@ -11,10 +11,14 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "snodra-examples")
 COMPOSE_FILE = "infra/compose.yaml"
 QUIET = "infra/compose.quiet.yaml"
 SCALE = "infra/compose.scale.yaml"
+
+
+def project() -> str:
+    """The compose project every helper call targets: `COMPOSE_PROJECT_NAME`, or the default."""
+    return os.environ.get("COMPOSE_PROJECT_NAME", "snodra-examples")
 
 
 def _run(command: list[str], env: dict[str, str] | None = None) -> str:
@@ -32,10 +36,10 @@ def make(*args: str, **env: str | None) -> str:
             environ.pop(name, None)
         else:
             environ[name] = value
-    return _run(["make", "--no-print-directory", f"PROJECT={PROJECT}", *args], environ)
+    return _run(["make", "--no-print-directory", f"PROJECT={project()}", *args], environ)
 
 
 def compose(*args: str, overlays: tuple[str, ...] = (), env: dict[str, str] | None = None) -> str:
     """Runs `docker compose` on the sandbox's project with compose.yaml and `overlays`."""
     files = [COMPOSE_FILE, *overlays]
-    return _run(["docker", "compose", "-p", PROJECT, *[a for f in files for a in ("-f", f)], *args], env)
+    return _run(["docker", "compose", "-p", project(), *[a for f in files for a in ("-f", f)], *args], env)

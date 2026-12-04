@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 
+import sandbox
+
 pytestmark = pytest.mark.clean
 
 ROOT = str(Path(__file__).resolve().parent.parent)
-PROJECT_LABEL = "label=com.docker.compose.project=snodra-examples"
+PROJECT_LABEL = f"label=com.docker.compose.project={sandbox.project()}"
 
 
 def docker(*args):
@@ -16,7 +18,7 @@ def docker(*args):
 
 
 def test_down_leaves_nothing():
-    subprocess.run(["make", "-C", ROOT, "down"], check=True)
+    sandbox.make("down")
     for kind in ("ps -aq", "volume ls -q", "network ls -q"):
         out = docker(*kind.split(), "--filter", PROJECT_LABEL)
         assert out.strip() == "", f"docker {kind} still lists: {out.split()}"

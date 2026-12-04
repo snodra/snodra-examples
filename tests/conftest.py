@@ -5,6 +5,8 @@ Environment:
   EXAMPLES_SERVICES                 the services that run, comma-separated (default all four)
   HUB_URL, HUB2_URL                 the hubs' HTTP base URLs (default http://localhost:7001 and 7011)
   GRAFANA_URL                       Grafana's base URL (default http://localhost:<GRAFANA_PORT>, GRAFANA_PORT 3000)
+  COMPOSE_PROJECT_NAME              the compose project the sandbox helpers and `test_clean` act on (default
+                                    snodra-examples); an isolated run sets it, with the same *_PORT values as make
   EXAMPLES_THROUGH_HUB              the services' through-hub mode for the sandbox commands the tests run (make up,
                                     make quiet, make scale); unset: the mode the running services report in GET /info
 

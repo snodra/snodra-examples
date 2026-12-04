@@ -44,6 +44,8 @@ help:
 	@echo "make test-clean               check that make down leaves nothing (brings the sandbox down)"
 	@echo "make logs [SERVICE=<name>]    follow the logs"
 	@echo "make ps                       the sandbox's containers"
+	@echo "PROJECT=<name>                use another compose project (every target); export the *_PORT values too"
+	@echo "  the suite reads COMPOSE_PROJECT_NAME and the same *_PORT/*_URL values for an isolated run"
 
 secrets:
 	@infra/scripts/dev-hub-pki.sh

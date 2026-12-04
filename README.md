@@ -974,8 +974,29 @@ direct pytest run reads it from the services' `GET /info` (`throughHub`) unless 
 With other host ports than the defaults, export the URLs the suite reads (`EXAMPLE_A_URL` … `EXAMPLE_D_URL`,
 `HUB_URL`, `HUB2_URL`, `GRAFANA_URL`) before you run pytest yourself; `make test` passes them on.
 
-`make test-all` ends with every test passed: every service's instrumentation records the event-processing metrics the
-event-metrics test looks for.
+For an isolated run, give the Makefile the project and every port on its command line, then give pytest the same
+project through `COMPOSE_PROJECT_NAME` and the same `*_PORT`/URL values (the schedule tests run `make` themselves and
+must recreate that project, not the default one):
+
+```sh
+make PROJECT=snodra-examples-t29-full HUB_HTTP_PORT=17021 HUB_GRPC_PORT=17022 \
+  HUB2_HTTP_PORT=17031 HUB2_GRPC_PORT=17032 GRAFANA_PORT=13100 \
+  EXAMPLE_A_PORT=18191 EXAMPLE_B_PORT=18192 EXAMPLE_C_PORT=18193 EXAMPLE_D_PORT=18194 \
+  FAKE_PARTNER_PORT=18195 quiet
+cd tests && COMPOSE_PROJECT_NAME=snodra-examples-t29-full EXAMPLES_THROUGH_HUB=true \
+  HUB_HTTP_PORT=17021 HUB_GRPC_PORT=17022 HUB2_HTTP_PORT=17031 HUB2_GRPC_PORT=17032 \
+  GRAFANA_PORT=13100 EXAMPLE_A_PORT=18191 EXAMPLE_B_PORT=18192 EXAMPLE_C_PORT=18193 \
+  EXAMPLE_D_PORT=18194 FAKE_PARTNER_PORT=18195 \
+  HUB_URL=http://localhost:17021 HUB2_URL=http://localhost:17031 GRAFANA_URL=http://localhost:13100 \
+  uv run pytest -q -m "not disruptive and not clean"
+make PROJECT=snodra-examples-t29-full down
+```
+
+`COMPOSE_PROJECT_NAME` defaults to `snodra-examples`; `tests/sandbox.py`, `test_clean.py` and the schedule tests use
+it for every `make` and `docker compose` call.
+
+`make test-all` ends with every test passed: every service's instrumentation records the event- and saga-processing
+metrics the metric tests look for.
 
 Each service also has unit tests that need no Docker; its README says how to run them.
 
