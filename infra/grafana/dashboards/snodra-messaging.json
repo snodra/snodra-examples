@@ -1,7 +1,7 @@
 {
   "uid": "snodra-messaging",
   "title": "Snodra / Messaging",
-  "description": "The services' messaging, from the libraries (Kotlin and Rust export the same series): outbox, event processing, processors, consumer groups, hub client, sagas, deadlines and external calls. Service is the `job`, Instance an instance id the server shows.",
+  "description": "The services' messaging, from the libraries (the four libraries export the same series): outbox, event processing, processors, consumer groups, hub client, sagas, deadlines and external calls. Service is the `job`, Instance an instance id the server shows.",
   "tags": [
     "snodra"
   ],

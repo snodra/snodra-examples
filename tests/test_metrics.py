@@ -55,3 +55,43 @@ def test_event_metrics_reach_grafana(prometheus, name):
             f"no series {selector}; {name} exports {_names(prometheus, _of_service(name))}"
 
     eventually(consumed, timeout=EXPORT_WAIT, interval=2.0)
+
+
+def _start_partner_saga(name: str, client: httpx.Client, value: str) -> None:
+    """Starts the service's partner saga: its toy on example-a and example-b, its story command on the other two."""
+    if name in ("example-a", "example-b"):
+        response = client.post("/toy/command", json={"value": f"webhook-{value}"})
+        assert response.status_code == 200, response.text
+    elif name == "example-c":
+        response = client.post(
+            "/payments",
+            json={"paymentId": f"pay-{value}", "orderId": f"ord-{value}", "customer": f"webhook-{value}", "amount": 1},
+        )
+        assert response.status_code == 202, response.text
+    else:
+        response = client.post(
+            "/shipments",
+            json={
+                "shipmentId": f"ship-{value}",
+                "orderId": f"ord-{value}",
+                "customer": f"webhook-{value}",
+                "sku": "widget",
+                "quantity": 1,
+            },
+        )
+        assert response.status_code == 202, response.text
+
+
+@pytest.mark.parametrize("name", SERVICES)
+def test_saga_metrics_reach_grafana(prometheus, name):
+    """Every service exports the saga instruments once one of its partner sagas handles an event. The query is the
+    panel's: `snodra_saga_events_total{job="<name>"}`."""
+    with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
+        _start_partner_saga(name, client, unique("saga"))
+    selector = f'snodra_saga_events_total{{job="{name}"}}'
+
+    def exported() -> None:
+        assert prometheus.query(selector), \
+            f"no series {selector}; {name} exports {_names(prometheus, _of_service(name))}"
+
+    eventually(exported, timeout=EXPORT_WAIT, interval=2.0)
