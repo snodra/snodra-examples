@@ -127,9 +127,15 @@ def _submit_requests(hub, hub2, name: str) -> int:
     )
 
 
-def _await_live(name: str, ident: str, hub, hub2) -> None:
+def _submit_requests_before(hub, hub2, name: str) -> int:
+    """The submit count to compare against after the saga starts; capture it before ``_start``."""
+    return _submit_requests(hub, hub2, name) if through_hub() else 0
+
+
+def _await_live(name: str, ident: str, hub, hub2, before: int) -> None:
     """Waits until the saga has started. Through a hub its submit command is the evidence; with self-commands answered
-    in-process, the partner's accepted job is."""
+    in-process, the partner's accepted job is. ``before`` is ``_submit_requests_before``'s value, taken before the
+    saga was started, so the increment cannot be missed."""
     if not through_hub():
 
         def accepted() -> None:
@@ -137,7 +143,6 @@ def _await_live(name: str, ident: str, hub, hub2) -> None:
 
         eventually(accepted, timeout=15)
         return
-    before = _submit_requests(hub, hub2, name)
 
     def submitted() -> None:
         assert _submit_requests(hub, hub2, name) > before, "the saga never sent its partner submit through a hub"
@@ -147,8 +152,9 @@ def _await_live(name: str, ident: str, hub, hub2) -> None:
 
 def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub, hub2):
     name, client = delivery
+    before = _submit_requests_before(hub, hub2, name)
     ident = _start(name, client, unique("silent"))
-    _await_live(name, ident, hub, hub2)
+    _await_live(name, ident, hub, hub2, before)
     response = _deliver(client, ident, unique("printed"), secret="not-the-partner's-secret")
     assert response.status_code == 401, response.text
     time.sleep(1)
@@ -158,8 +164,9 @@ def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub, hub2):
 
 def test_the_same_delivery_twice_changes_nothing(delivery, hub, hub2):
     name, client = delivery
+    before = _submit_requests_before(hub, hub2, name)
     ident = _start(name, client, unique("silent"))
-    _await_live(name, ident, hub, hub2)
+    _await_live(name, ident, hub, hub2, before)
     delivery_id = unique("printed")
     for _ in range(2):
         response = _deliver(client, ident, delivery_id, name="silent-ada")
