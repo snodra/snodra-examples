@@ -2,14 +2,16 @@
 (never a container, volume or network of another project).
 
 `make` runs with the tests' environment, so the host ports the sandbox was started with must be in it: `make test`
-exports them; a direct `uv run pytest` needs the same `*_PORT` variables as `make up` had (and the `*_URL` ones)."""
+exports them; a direct `uv run pytest` needs the same `*_PORT` variables as `make up` had (and the `*_URL` ones).
+The compose project is `COMPOSE_PROJECT_NAME` (default `snodra-examples`); a direct run on another project sets it and
+the helper passes it to every `make` call, so a test that recreates the sandbox never touches the default project."""
 
 import os
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROJECT = "snodra-examples"
+PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "snodra-examples")
 COMPOSE_FILE = "infra/compose.yaml"
 QUIET = "infra/compose.quiet.yaml"
 SCALE = "infra/compose.scale.yaml"
@@ -30,7 +32,7 @@ def make(*args: str, **env: str | None) -> str:
             environ.pop(name, None)
         else:
             environ[name] = value
-    return _run(["make", "--no-print-directory", *args], environ)
+    return _run(["make", "--no-print-directory", f"PROJECT={PROJECT}", *args], environ)
 
 
 def compose(*args: str, overlays: tuple[str, ...] = (), env: dict[str, str] | None = None) -> str:
