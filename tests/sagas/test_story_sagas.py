@@ -12,7 +12,7 @@ import time
 import httpx
 import pytest
 
-from conftest import SERVICES, eventually, unique
+from conftest import SERVICES, eventually, through_hub, unique
 from storykit import create, events_of, settled
 
 pytestmark = pytest.mark.sagas
@@ -112,14 +112,43 @@ def _submitted(job_id: str) -> bool:
     return httpx.get(f"{PARTNER_URL}/jobs/{job_id}", timeout=10.0).status_code == 200
 
 
-def test_a_webhook_with_a_wrong_signature_is_refused(delivery):
+SUBMIT = {"example-c": "payments.SubmitToGateway", "example-d": "shipping.RequestLabel"}
+"""The submit command each saga sends once it is live."""
+
+
+def _submit_requests(hub, hub2, name: str) -> int:
+    """How many submits of this service's command the hubs have counted: port-independent proof that the saga started."""
+    sender, target = f"service:{name}", f"type:{SUBMIT[name]}"
+    return sum(
+        edge["count"]
+        for h in (hub, hub2)
+        for edge in h.graph()["edges"]
+        if edge["role"] == "send" and edge["from"] == sender and edge["to"] == target
+    )
+
+
+def _await_live(name: str, ident: str, hub, hub2) -> None:
+    """Waits until the saga has started. Through a hub its submit command is the evidence; with self-commands answered
+    in-process, the partner's accepted job is."""
+    if not through_hub():
+
+        def accepted() -> None:
+            assert _submitted(ident), "the partner never accepted the job"
+
+        eventually(accepted, timeout=15)
+        return
+    before = _submit_requests(hub, hub2, name)
+
+    def submitted() -> None:
+        assert _submit_requests(hub, hub2, name) > before, "the saga never sent its partner submit through a hub"
+
+    eventually(submitted, timeout=15)
+
+
+def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub, hub2):
     name, client = delivery
     ident = _start(name, client, unique("silent"))
-
-    def accepted() -> None:
-        assert _submitted(ident), "the partner never accepted the job"
-
-    eventually(accepted, timeout=15)
+    _await_live(name, ident, hub, hub2)
     response = _deliver(client, ident, unique("printed"), secret="not-the-partner's-secret")
     assert response.status_code == 401, response.text
     time.sleep(1)
@@ -127,14 +156,10 @@ def test_a_webhook_with_a_wrong_signature_is_refused(delivery):
     assert record.json()["status"] == {"example-c": "PENDING", "example-d": "CREATED"}[name], record.text
 
 
-def test_the_same_delivery_twice_changes_nothing(delivery, hub):
+def test_the_same_delivery_twice_changes_nothing(delivery, hub, hub2):
     name, client = delivery
     ident = _start(name, client, unique("silent"))
-
-    def accepted() -> None:
-        assert _submitted(ident), "the partner never accepted the job"
-
-    eventually(accepted, timeout=15)
+    _await_live(name, ident, hub, hub2)
     delivery_id = unique("printed")
     for _ in range(2):
         response = _deliver(client, ident, delivery_id, name="silent-ada")
