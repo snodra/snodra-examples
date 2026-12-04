@@ -133,11 +133,11 @@ tries again 2 seconds later, at most 10 tries in all, then gives up.
 
 On `replyTopic`, a Kafka record with the key `jobId`, the notification as its value (UTF-8 JSON) and no headers. The
 partner retries a failed produce like a webhook call. The service consumes its topic as an external source and turns
-each record into its `…Printed` event (on `example-b`, a `restock-` job into `stock.SupplierDelivered`), with
-`deliveryId` as the de-duplication key. The webhook and the topic feed one external source of the service, named
-`partner`, so one delivery applies once over both. That event is handed to the service's own handlers and saga inside
-the service and is not published to the event store; only the poll handler publishes its `…Printed` event
-([messages.md](messages.md#examplespostcardprinted)).
+each record into its answer event: `examples.PostcardPrinted`, `examples.BannerPrinted`, `stock.SupplierDelivered`,
+`payments.GatewayAnswered` or `shipping.LabelReady`, with `deliveryId` as the de-duplication key. The webhook and the
+topic feed one external source of the service, named `partner`, so one delivery applies once over both. That event is
+handed to the service's own handlers and saga inside the service and is not published to the event store; only the poll
+handler publishes its `…Printed`, `…Answered` or `…Ready` event ([messages.md](messages.md#examplespostcardprinted)).
 
 ## The saga's side
 

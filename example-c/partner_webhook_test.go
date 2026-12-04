@@ -89,6 +89,45 @@ func TestAWebhookWithTheSharedSecretAppliesTheDeliveryOnce(t *testing.T) {
 	}
 }
 
+// paddedWebhookBody is the valid notification followed by JSON whitespace, up to size bytes; size must be at least
+// len(webhookBody).
+func paddedWebhookBody(size int) []byte {
+	body := append([]byte(webhookBody), bytes.Repeat([]byte(" "), size-len(webhookBody))...)
+	if len(body) != size {
+		panic("the padded body is the wrong size")
+	}
+	return body
+}
+
+func TestAWebhookBodyAtTheLimitIsAccepted(t *testing.T) {
+	s, handled, _ := webhookApp(t, testWebhookSecret)
+	body := paddedWebhookBody(maxPartnerWebhookBody)
+	if status := postWebhook(t, s, body, signed(testWebhookSecret, body)); status != http.StatusOK {
+		t.Fatalf("%d, want 200", status)
+	}
+	if handled.Load() != 1 {
+		t.Errorf("%d handled, want 1", handled.Load())
+	}
+}
+
+func TestAWebhookBodyOverTheLimitIsRefusedBeforeVerification(t *testing.T) {
+	s, handled, _ := webhookApp(t, testWebhookSecret)
+	body := paddedWebhookBody(maxPartnerWebhookBody + 1)
+	// The full body is signed correctly: the refusal is the size, before the signature is checked. Truncating it to
+	// the limit would leave a whole, valid notification, so a handler count of zero also proves nothing was dispatched.
+	for name, signature := range map[string]string{
+		"valid signature":   signed(testWebhookSecret, body),
+		"another signature": signed("another-secret", body),
+	} {
+		if status := postWebhook(t, s, body, signature); status != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s: %d, want 413", name, status)
+		}
+	}
+	if handled.Load() != 0 {
+		t.Errorf("%d handled, want none", handled.Load())
+	}
+}
+
 func TestAWebhookWithTheSecretHeaderIsAccepted(t *testing.T) {
 	s, handled, _ := webhookApp(t, testWebhookSecret)
 	mux := http.NewServeMux()

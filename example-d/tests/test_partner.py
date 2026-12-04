@@ -217,3 +217,11 @@ def test_the_partner_translator_uses_the_delivery_id_as_its_dedupe_key() -> None
     assert translated.dedupe_key == "printed-ship-1-k:0"
     with pytest.raises(ValueError):
         notification_of(b"{}")
+
+
+def test_the_partner_translator_refuses_a_malformed_record_at_once() -> None:
+    record = snodra.ExternalRecord(
+        source="partner.example-d.events", key=None, headers={}, payload=b"{}", segment="0", position="8"
+    )
+    with pytest.raises(snodra.DecodeError):
+        translate_partner(record)

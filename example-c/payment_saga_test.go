@@ -15,6 +15,7 @@ import (
 	"time"
 
 	snodra "github.com/snodra/snodra-messaging-go"
+	"github.com/snodra/snodra-messaging-go/snodratest"
 )
 
 // fakeGateway is the partner as payment gateway: it accepts every job (or, with crash set, breaks the connection
@@ -184,12 +185,51 @@ func TestAnAnsweredPaymentIsAuthorized(t *testing.T) {
 	}
 }
 
+// The saga schedules its first poll only for a poll- customer: the fixture advances the clock past pollEvery, so an
+// incorrectly scheduled poll would dispatch PollGateway. This checks the live saga's definition, not a poll count that
+// a fast webhook could hide.
+func TestThePaymentSagaSchedulesAPollOnlyForAPollCustomer(t *testing.T) {
+	requested := func(customer string) PaymentRequested {
+		return PaymentRequested{PaymentID: "pay-1", OrderID: "ord-1", Customer: customer, Amount: 20}
+	}
+	submit := SubmitToGateway{JobID: "pay-1", Customer: "webhook-ada"}
+	for _, tc := range []struct {
+		name      string
+		customer  string
+		submitted SubmitToGateway
+		polls     bool
+	}{
+		{"webhook-", "webhook-ada", submit, false},
+		{"topic-", "topic-ada", SubmitToGateway{JobID: "pay-1", Customer: "topic-ada"}, false},
+		{"plain", "ada", SubmitToGateway{JobID: "pay-1", Customer: "ada"}, false},
+		{"poll-", "poll-ada", SubmitToGateway{JobID: "pay-1", Customer: "poll-ada"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := snodratest.NewSagaFixture(t, paymentSaga, paymentSagaDefinition(newPayments()))
+			fixture.WhenEvent(requested(tc.customer))
+			fixture.ExpectDispatchedCommands(tc.submitted)
+			fixture.WhenTimeElapses(pollEvery)
+			if tc.polls {
+				fixture.ExpectDispatchedCommands(tc.submitted, PollGateway{JobID: "pay-1", Attempt: 1})
+			} else {
+				fixture.ExpectDispatchedCommands(tc.submitted)
+			}
+		})
+	}
+}
+
 // A webhook- job is not polled: the partner's webhook hands the saga its answer (contracts/partner.md, "The webhook").
 func TestAWebhookAnswerAuthorizesWithoutAPoll(t *testing.T) {
 	gateway := newFakeGateway(t, false, false)
 	app, payments, events, _ := sagaApp(t, gateway)
 	id := authorize(t, app, "webhook-ada")
 	waitFor(t, 15*time.Second, "the gateway received the job", func() bool { return gateway.submitted(id) })
+	// Let the first poll interval pass before the webhook ends the saga: a poll the saga wrongly scheduled would run
+	// and be counted, instead of being hidden by an answer that arrives first.
+	time.Sleep(pollEvery + 500*time.Millisecond)
+	if n := gateway.polls.Load(); n != 0 {
+		t.Fatalf("%d polls of a webhook- job before its webhook answer, want none", n)
+	}
 	deliverWebhook(t, &server{settings: Settings{Service: "example-c", PartnerWebhookSecret: testWebhookSecret}, app: app},
 		"printed-"+id+"-saga-1:0", id, "webhook-ada")
 	waitFor(t, 15*time.Second, "payments.PaymentAuthorized published", func() bool {

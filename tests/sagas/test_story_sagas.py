@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from conftest import SERVICES, eventually, unique
-from storykit import create, settled
+from storykit import create, events_of, settled
 
 pytestmark = pytest.mark.sagas
 
@@ -61,10 +61,30 @@ def _failed(name, reason):
             "example-d": {"status": "CANCELLED", "reason": reason}}[name]
 
 
+POLL_ANSWERED = {
+    "example-b": "stock.SupplierDelivered",
+    "example-c": "payments.GatewayAnswered",
+    "example-d": "shipping.LabelReady",
+}
+"""The event only the poll handler publishes to the event store: the transport evidence for each mode."""
+
+
+def _poll_answered(hub, name, ident) -> list[str]:
+    return events_of(hub, POLL_ANSWERED[name], ident)
+
+
 @pytest.mark.parametrize("mode", ["webhook", "topic", "poll", "plain"])
-def test_partner_answers(saga, mode):
+def test_partner_answers(saga, hub, mode):
     name, client = saga
-    settled(client, name, _start(name, client, unique(mode)), DONE[name], within=40)
+    ident = _start(name, client, unique(mode))
+    settled(client, name, ident, DONE[name], within=40)
+    if mode == "poll":
+        eventually(lambda: _poll_answered(hub, name, ident), timeout=15)
+    else:
+        # A webhook-, topic- or unprefixed job is answered on the transport, not polled. The poll handler alone writes
+        # this event to the store, so its absence after the outcome is the missing-transport evidence.
+        time.sleep(2)
+        assert _poll_answered(hub, name, ident) == [], f"{name} polled a {mode} job"
 
 
 SECRET = os.environ.get("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret")
@@ -91,6 +111,11 @@ def _submitted(job_id: str) -> bool:
 def test_a_webhook_with_a_wrong_signature_is_refused(delivery):
     name, client = delivery
     ident = _start(name, client, unique("silent"))
+
+    def accepted() -> None:
+        assert _submitted(ident), "the partner never accepted the job"
+
+    eventually(accepted, timeout=15)
     response = _deliver(client, ident, unique("printed"), secret="not-the-partner's-secret")
     assert response.status_code == 401, response.text
     time.sleep(1)
@@ -98,7 +123,7 @@ def test_a_webhook_with_a_wrong_signature_is_refused(delivery):
     assert record.json()["status"] == {"example-c": "PENDING", "example-d": "CREATED"}[name], record.text
 
 
-def test_the_same_delivery_twice_changes_nothing(delivery):
+def test_the_same_delivery_twice_changes_nothing(delivery, hub):
     name, client = delivery
     ident = _start(name, client, unique("silent"))
 
@@ -116,6 +141,7 @@ def test_the_same_delivery_twice_changes_nothing(delivery):
         assert len(seen) == 1, seen
 
     eventually(answered_once, timeout=20)
+    assert _poll_answered(hub, name, ident) == [], f"{name} polled a silent job"
 
 
 def test_silent_partner_times_out(saga):

@@ -83,8 +83,12 @@ def notification_of(payload: bytes) -> PartnerNotification:
 
 def translate_partner(record: snodra.ExternalRecord) -> snodra.TranslatedEvent:
     """Turns a record of the partner topic into the saga's ``LabelReady`` event, with the notification's ``deliveryId``
-    as the de-duplication key: the same the webhook uses, so one delivery applies once whichever way it comes."""
-    notification = notification_of(record.payload)
+    as the de-duplication key: the same the webhook uses, so one delivery applies once whichever way it comes. A
+    malformed record is a :class:`snodra.DecodeError`, which the source skips at once instead of retrying it forever."""
+    try:
+        notification = notification_of(record.payload)
+    except ValueError as error:
+        raise snodra.DecodeError(str(error)) from error
     return snodra.TranslatedEvent(event=notification.answered(), dedupe_key=notification.delivery_id)
 
 

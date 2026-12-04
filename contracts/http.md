@@ -31,7 +31,7 @@ fields and values, never these texts.
 
 ## Errors
 
-Every error answer has this body, except `POST /printer/webhook` (its answers have no body):
+Every error answer has this body, except `POST /printer/webhook` and `POST /partner/webhook` (their answers have no body):
 
 ```json
 {"error": "NO_HANDLER", "message": "no handler registered for type examples.Shout"}
@@ -509,7 +509,8 @@ the same notification as `/printer/webhook`'s, verified the same way on the **ra
 applies a delivery once, however often it is sent and whichever way (webhook or topic) it comes.
 
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
-signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
+signature, **400** for a body that is no notification, **413** for a body over the 1 MiB limit (refused before the
+signature is checked), **500** for any other failure (the partner retries).
 
 ### GET /postcards/{jobId} (example-a)
 

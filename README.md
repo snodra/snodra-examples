@@ -358,7 +358,7 @@ flowchart LR
     K[("Kafka<br/>snodra.events")]
     ALL["Every service consumes<br/>the sixteen story events<br/>in its default processor"]
     P["fake-partner"]
-    PT[("Kafka<br/>partner.example-b.events")]
+    PT[("Kafka<br/>partner.example-a.events<br/>partner.example-b.events<br/>partner.example-c.events<br/>partner.example-d.events")]
 
     A -->|"stock.ReserveStock<br/>stock.ReleaseStock"| B
     A -->|"payments.AuthorizePayment<br/>payments.CapturePayment<br/>payments.RefundPayment"| C
@@ -374,8 +374,12 @@ flowchart LR
     C -->|"payment gateway<br/>payments.SubmitToGateway: POST /jobs<br/>payments.PollGateway: GET /jobs"| P
     D -->|"carrier<br/>shipping.RequestLabel: POST /jobs<br/>shipping.PollCarrier: GET /jobs"| P
     P -->|"POST /printer/webhook"| B
+    P -->|"POST /partner/webhook"| C
+    P -->|"POST /partner/webhook"| D
     P --> PT
     PT --> B
+    PT --> C
+    PT --> D
 ```
 
 The arrows from `example-a` are the fulfilment saga's commands, through one of the hubs; the ones that undo a step
@@ -412,7 +416,7 @@ sequenceDiagram
     C-->>A: PENDING, through the hub
     C->>K: payments.PaymentRequested, the payment saga starts
     C->>P: POST /jobs, as the payment gateway, with its reply targets
-    C->>P: GET /jobs every 2 seconds, until it reads DONE
+    P->>C: 1 second later, POST /partner/webhook, signed
     C->>K: payments.PaymentAuthorized
     K->>A: payments.PaymentAuthorized, to the saga
     A->>H: shipping.CreateShipment ship-v
@@ -427,7 +431,8 @@ sequenceDiagram
     K->>A: payments.PaymentCaptured, to the saga
     A->>H: orders.ConfirmOrder
     H->>A: orders.ConfirmOrder, which publishes orders.OrderConfirmed
-    D->>P: POST /jobs, as the carrier, then GET /jobs every 2 seconds
+    D->>P: POST /jobs, as the carrier, with its reply targets
+    P->>D: 1 second later, POST /partner/webhook, signed
     D->>K: shipping.ShipmentDispatched
     D->>H: 3 seconds later, shipping.MarkDelivered
     H->>D: shipping.MarkDelivered
@@ -787,13 +792,14 @@ Host port 8095 (`FAKE_PARTNER_PORT`); inside the sandbox it is `http://fake-part
 
 | Call | Who calls it | What the partner does |
 |---|---|---|
-| `POST /jobs` | the handlers of `examples.PrintPostcard`, `examples.PrintBanner`, `stock.OrderFromSupplier`, `payments.SubmitToGateway` and `shipping.RequestLabel` | Accepts a job (`jobId`, `name`, and the optional `replyWebhook` and `replyTopic`); the header `Idempotency-Key` is required, and a job is printed once per key. `example-a` and `example-b` send both reply targets with every job; `example-c` and `example-d` send none. |
+| `POST /jobs` | the handlers of `examples.PrintPostcard`, `examples.PrintBanner`, `stock.OrderFromSupplier`, `payments.SubmitToGateway` and `shipping.RequestLabel` | Accepts a job (`jobId`, `name`, and the optional `replyWebhook` and `replyTopic`); the header `Idempotency-Key` is required, and a job is printed once per key. All four services send both reply targets with every job; the name's prefix decides which one the partner uses. |
 | `GET /jobs/{jobId}` | the handlers of `examples.PollPrintJob`, `examples.PollBannerJob`, `stock.PollSupplier`, `payments.PollGateway` and `shipping.PollCarrier` | Answers the job's status: `PENDING`, then `DONE` once the job is printed, whatever reply target it named or none. |
-| `POST <replyWebhook>` | the partner calls the customer's `/printer/webhook` (`example-a`, `example-b`) | Sends the notification `{deliveryId, jobId, name}`, signed with `X-Snodra-Signature: sha256=<hex>` (HMAC-SHA256 of the raw body with the shared secret); retries every 2 seconds, at most 10 tries. |
-| a record on `<replyTopic>` | the partner produces to `partner.example-a.events` or `partner.example-b.events` | The same notification as the record's value, keyed by `jobId`. |
+| `POST <replyWebhook>` | the partner calls the customer's webhook: `/printer/webhook` on `example-a` and `example-b`, `/partner/webhook` on `example-c` and `example-d` | Sends the notification `{deliveryId, jobId, name}`, signed with `X-Snodra-Signature: sha256=<hex>` (HMAC-SHA256 of the raw body with the shared secret); retries every 2 seconds, at most 10 tries. |
+| a record on `<replyTopic>` | the partner produces to the customer's topic, `partner.example-a.events` to `partner.example-d.events` | The same notification as the record's value, keyed by `jobId`. |
 
 How it answers depends on the prefix of the job's `name`. A job with no reply target is notified to nobody; its
-customer learns that it is done by polling, which is how `example-c` and `example-d` always learn it:
+customer can only learn that it is done by polling. The sagas poll a `poll-` job and take every other answer on the
+webhook or the reply topic:
 
 | Prefix | What the partner does |
 |---|---|
@@ -881,9 +887,9 @@ runs on the host, as each service's README explains). Every service also reads `
 | `EXAMPLES_SCHEDULE_MIN` | all four | `30s` | `30s` | the shortest wait before a round |
 | `EXAMPLES_SCHEDULE_MAX` | all four | `60s` | `60s` | the longest wait before a round |
 | `PARTNER_URL` | all four | `http://fake-partner:8080` | `http://localhost:8095` | where `fake-partner` is |
-| `PARTNER_WEBHOOK_SECRET` | a, b | `dev-only-partner-webhook-secret` | the same | the webhook secret shared with `fake-partner` (a dev-only value) |
-| `PARTNER_REPLY_WEBHOOK` | a, b | `http://example-a:8080/printer/webhook`, `http://example-b:8080/printer/webhook` | `http://localhost:<the HTTP port>/printer/webhook` | the service's webhook as the partner reaches it, sent with every job |
-| `PARTNER_TOPIC` | a, b | `partner.example-a.events`, `partner.example-b.events` | the same | the service's reply topic, sent with every job and consumed by the service |
+| `PARTNER_WEBHOOK_SECRET` | all four | `dev-only-partner-webhook-secret` | the same | the webhook secret shared with `fake-partner` (a dev-only value) |
+| `PARTNER_REPLY_WEBHOOK` | all four | `/printer/webhook` on a and b, `/partner/webhook` on c and d, as `http://example-<x>:8080/...` | `http://localhost:<the HTTP port>/printer/webhook` on a and b, `/partner/webhook` on c and d | the service's webhook as the partner reaches it, sent with every job |
+| `PARTNER_TOPIC` | all four | `partner.example-a.events` to `partner.example-d.events` | the same | the service's reply topic, sent with every job and consumed by the service |
 | `HUB_HTTP_URL` | c, d | `http://hub:7001,http://hub-2:7001` | `http://localhost:7001` | the hubs' HTTP API, for the dead-letter administration |
 | `HUB_WRITE_TOKEN_FILE` | c, d | `/run/secrets/hub-control/dashboard-write.token` | none | the file holding the hubs' write token |
 | `SNODRA_OTLP_METRICS_ENABLED` | a | `true` | `false` | metrics over OTLP/HTTP on or off |
@@ -899,7 +905,7 @@ From `infra/compose.yaml` and `fake-partner/src/main/resources/application.yaml`
 | Variable | In the sandbox | Default | What it does |
 |---|---|---|---|
 | `SERVER_PORT` | `8080` | `8095` | the HTTP port |
-| `PARTNER_REPLY_HOSTS` | `example-a,example-b` | `localhost` | the hosts a job's `replyWebhook` may name (comma-separated); any other is refused with 400 |
+| `PARTNER_REPLY_HOSTS` | `example-a,example-b,example-c,example-d` | `localhost` | the hosts a job's `replyWebhook` may name (comma-separated); any other is refused with 400 |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the same | the secret the notifications are signed with |
 | `KAFKA_BOOTSTRAP` | `kafka:19092` | `localhost:9092` | Kafka, for the reply topics |
 | `PARTNER_PRINT_DELAY` | not set | `1s` | how long printing takes: after it a `webhook-`, `topic-` or unprefixed job is notified (to the reply target it named, if any) and reads `DONE` |

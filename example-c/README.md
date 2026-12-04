@@ -179,8 +179,9 @@ The library's other settings (`SNODRA_*`) are those of its configuration page; t
 `go test -race ./...` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the
 outbox), the payments (each command's rule, the facts, the watch's updates, the request bodies), the payment saga on
 an app started on the in-memory stores against a fake gateway (`httptest`: authorized, declined, refunded meanwhile,
-unknown outcome, a webhook answer without a poll), the partner client's error classes, the webhook's signature checks
-and its one-application-per-delivery, the partner topic's translator, the order facts, the shared queries' handlers, the audit
+unknown outcome, a webhook answer without a poll), the partner client's error classes, the webhook's signature checks,
+its at/over-limit bodies and its one-application-per-delivery, the partner topic's translator, the saga's
+poll-only-for-`poll-` scheduling, the order facts, the shared queries' handlers, the audit
 handler and its resets, the dead-letter calls against a fake hub, the ring's by-name messages, the events seen, the
 error answers and parameters, the settings and the schedule's, and the schema overrides against `contracts/schemas/`.
 `go vet ./...` and `gofmt -l .` keep it tidy. The behaviour shared with the other services, the schedule's rounds

@@ -42,6 +42,10 @@ const (
 // partnerSource is the external source of the partner's notifications, on the webhook and the reply topic alike.
 const partnerSource = "partner"
 
+// maxPartnerWebhookBody is the most of a partner webhook body the service keeps in memory. A larger request is
+// refused before it is verified or decoded: a truncated body must never look like the whole one.
+const maxPartnerWebhookBody = 1 << 20
+
 // Partner is a client of fake-partner.
 type Partner struct {
 	base         string
@@ -116,23 +120,36 @@ func (s *server) partnerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /partner/webhook", s.partnerWebhook)
 }
 
-// partnerWebhook is the partner's webhook: the raw body is verified against the shared secret before it is read, then
-// the notification goes to the library's ingress, which applies a delivery once by its deliveryId (the source partner,
-// shared with the topic). No body: 200 for a new and a repeated delivery, 401 for a missing or wrong secret or
-// signature, 400 for a body that is no notification, 500 for any other failure (the partner retries).
-func (s *server) partnerWebhook(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+// webhookNotification is the partner webhook's verdict, after the raw body is read as a whole: the notification, or
+// the status to answer. A body over maxPartnerWebhookBody is 413 before the signature is checked or anything is
+// dispatched.
+func (s *server) webhookNotification(r *http.Request) (PartnerNotification, int) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxPartnerWebhookBody+1))
 	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		return
+		return PartnerNotification{}, http.StatusBadRequest
+	}
+	if len(body) > maxPartnerWebhookBody {
+		return PartnerNotification{}, http.StatusRequestEntityTooLarge
 	}
 	if !snodra.VerifyWebhook(s.settings.PartnerWebhookSecret, "", r.Header, body) {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
+		return PartnerNotification{}, http.StatusUnauthorized
 	}
 	notification, err := notificationOf(body)
 	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+		return PartnerNotification{}, http.StatusBadRequest
+	}
+	return notification, http.StatusOK
+}
+
+// partnerWebhook is the partner's webhook: the whole raw body is verified against the shared secret before it is read
+// as a notification, then the notification goes to the library's ingress, which applies a delivery once by its
+// deliveryId (the source partner, shared with the topic). No body: 200 for a new and a repeated delivery, 401 for a
+// missing or wrong secret or signature, 400 for a body that is no notification, 413 for a body over the limit, 500 for
+// any other failure (the partner retries).
+func (s *server) partnerWebhook(w http.ResponseWriter, r *http.Request) {
+	notification, status := s.webhookNotification(r)
+	if status != http.StatusOK {
+		w.WriteHeader(status)
 		return
 	}
 	if _, err := snodra.AcceptExternal(r.Context(), s.app, partnerSource, notification.DeliveryID,

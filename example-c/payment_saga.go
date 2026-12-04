@@ -63,8 +63,13 @@ type PaymentSagaState struct {
 
 // registerPaymentSaga registers the saga on app; its outcomes are set on payments.
 func registerPaymentSaga(app *snodra.App, payments *Payments) error {
+	return snodra.HandleSaga(app, paymentSaga, paymentSagaDefinition(payments))
+}
+
+// paymentSagaDefinition is the saga's definition, shared by the app and the unit test's saga fixture.
+func paymentSagaDefinition(payments *Payments) func(*snodra.SagaDefinition[PaymentSagaState]) {
 	saga := paymentSagaHandlers{payments: payments}
-	return snodra.HandleSaga(app, paymentSaga, func(d *snodra.SagaDefinition[PaymentSagaState]) {
+	return func(d *snodra.SagaDefinition[PaymentSagaState]) {
 		d.StartOn(snodra.StartedOn(
 			snodra.Associate("paymentId", func(e PaymentRequested) string { return e.PaymentID }), saga.started))
 		d.On(snodra.HandledOn(
@@ -76,7 +81,7 @@ func registerPaymentSaga(app *snodra.App, payments *Payments) error {
 		d.OnDeadline(snodra.Deadline(pollGatewayDeadline, saga.poll))
 		d.OnDeadline(snodra.Deadline(gatewayTimeoutDeadline, saga.timedOut).Ending())
 		d.OnCommandFailed(snodra.CommandFailed(saga.failed))
-	})
+	}
 }
 
 // paymentSagaHandlers are the saga's handlers on the instance's payments.
