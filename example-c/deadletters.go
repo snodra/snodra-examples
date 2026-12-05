@@ -1,52 +1,45 @@
 package main
 
-// The administration of the dead letters (contracts/http.md, "Audit": /audit/dead-letters/**), through the hub.
+// The administration of the dead letters (contracts/http.md, "Audit": /audit/dead-letters/**), through the library.
 //
-// The Go library parks the letters in the message store and works them only through the hub: it answers the hub's
-// dead-letter control actions (list, retry, retry-all, discard) and has no local administration API. So these
-// endpoints call the hub's processor-control HTTP API (/api/v1/services/<service>/processors/<processor>/...), which
-// asks the instance with the freshest status, with the hubs' write token as the credential (read from its file at
-// every call, so a new token needs no restart). The hubs are tried in the order given until one answers.
+// The library keeps the letters in the message store and administers them in the instance that runs their processor
+// (App.DeadLetters): the same code the hub's processor controls run. These endpoints call it directly, so they need
+// no hub, no hub write token and no HTTP round trip; a foreign processor is refused before the library is asked.
 //
-// The answers are the contract's, whatever the hub's shape: a retry is always a 200 with its result (an unknown letter
-// is NotFound), a discard of an unknown letter is a 404 NOT_FOUND, and an unknown processor is a 400.
+// The answers are the contract's: a retry is always a 200 with its result (an unknown letter is NotFound), a discard
+// of an unknown letter is a 404 NOT_FOUND, and an unknown processor is a 400.
 
 import (
-	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"slices"
 	"strings"
-	"time"
+
+	snodra "github.com/snodra/snodra-messaging-go"
 )
 
 // processors are this service's event processors: the toy events' default and the audit notes' audit.
 var processors = []string{"default", auditProcessor}
 
-const (
-	// hubLetterLimit is the most letters the hub lists at once.
-	hubLetterLimit = 100
-	// hubCallTimeout bounds one call to one hub.
-	hubCallTimeout = 30 * time.Second
-)
-
-// hubControl calls the hubs' dead-letter API for one service.
-type hubControl struct {
-	urls      []string
-	tokenFile string
-	service   string
-	client    *http.Client
+// deadLetterAdmin is the part of the library's DeadLetters this service uses.
+type deadLetterAdmin interface {
+	List(ctx context.Context, processor string, limit int) ([]snodra.DeadLetter, error)
+	Count(ctx context.Context, processor string) (int64, error)
+	Retry(ctx context.Context, id string) (snodra.RetryResult, error)
+	RetryAll(ctx context.Context, processor string) (snodra.RetryAllResult, error)
+	Discard(ctx context.Context, id string) (bool, error)
 }
 
-func newHubControl(urls []string, tokenFile, service string) *hubControl {
-	return &hubControl{urls: urls, tokenFile: tokenFile, service: service,
-		client: &http.Client{Timeout: hubCallTimeout}}
+// deadLetterControl administers the dead letters of the library's instance.
+type deadLetterControl struct {
+	letters deadLetterAdmin
+}
+
+// newDeadLetterControl is the library's dead-letter administration of app.
+func newDeadLetterControl(app *snodra.App) *deadLetterControl {
+	return &deadLetterControl{letters: app.DeadLetters()}
 }
 
 // LetterView is one dead letter as GET /audit/dead-letters shows it.
@@ -59,7 +52,6 @@ type LetterView struct {
 	Attempts  int64   `json:"attempts"`
 	Error     string  `json:"error"`
 	BlockedBy *string `json:"blockedBy"`
-	parkedAt  int64
 }
 
 // RetryView is what a retry did: its result and the detail (the failure, the blocking letter, the versions).
@@ -76,30 +68,7 @@ type RetryAllView struct {
 	Skipped int64 `json:"skipped"`
 }
 
-// hubLetter is a letter as the hub lists it; an empty key, type or blockedBy means none.
-type hubLetter struct {
-	ID           string `json:"id"`
-	Processor    string `json:"processor"`
-	Key          string `json:"key"`
-	EventType    string `json:"eventType"`
-	Reason       string `json:"reason"`
-	ErrorType    string `json:"errorType"`
-	ErrorMessage string `json:"errorMessage"`
-	BlockedBy    string `json:"blockedBy"`
-	Attempts     int64  `json:"attempts"`
-	ParkedAtMs   int64  `json:"parkedAtMs"`
-}
-
-// hubAnswer is the fields of the hub's dead-letter answers this service reads.
-type hubAnswer struct {
-	Total   int64       `json:"total"`
-	Letters []hubLetter `json:"letters"`
-	Result  *string     `json:"result"`
-	Detail  string      `json:"detail"`
-	Error   string      `json:"error"`
-	RetryAllView
-}
-
+// optional is text as a pointer, nil when it is empty.
 func optional(text string) *string {
 	if text == "" {
 		return nil
@@ -107,23 +76,26 @@ func optional(text string) *string {
 	return &text
 }
 
-func (l hubLetter) view() LetterView {
+// view is letter as the contract shows it.
+func view(letter snodra.DeadLetter) LetterView {
 	return LetterView{
-		ID: l.ID, Processor: l.Processor, Key: optional(l.Key), EventType: optional(l.EventType),
-		Reason: l.Reason, Attempts: l.Attempts, Error: l.ErrorType + ": " + l.ErrorMessage,
-		BlockedBy: optional(l.BlockedBy), parkedAt: l.ParkedAtMs,
+		ID:        letter.ID,
+		Processor: letter.Processor,
+		Key:       letter.Key,
+		EventType: optional(letter.EventType),
+		Reason:    letter.Reason.String(),
+		Attempts:  int64(letter.Attempts),
+		Error:     letter.Error.Type + ": " + letter.Error.Message,
+		BlockedBy: optional(letter.BlockedBy),
 	}
 }
 
 // known is processor when it is one of this service's; an empty one is every processor.
-func known(processor string) ([]string, error) {
-	if processor == "" {
-		return processors, nil
+func known(processor string) error {
+	if processor == "" || slices.Contains(processors, processor) {
+		return nil
 	}
-	if !slices.Contains(processors, processor) {
-		return nil, badRequest("%s is not a processor of this service (%s)", processor, strings.Join(processors, ", "))
-	}
-	return []string{processor}, nil
+	return badRequest("%s is not a processor of this service (%s)", processor, strings.Join(processors, ", "))
 }
 
 // processorOf is the processor of the letter id (`<processor>:<source>:<segment>:<position>`), when it is one of this
@@ -133,190 +105,103 @@ func processorOf(id string) (string, bool) {
 	return processor, found && slices.Contains(processors, processor)
 }
 
-// call sends method path to the first hub that answers; the status and the body of its answer. No hub answering is
-// UNAVAILABLE.
-func (h *hubControl) call(ctx context.Context, method, path string) (int, []byte, error) {
-	token := ""
-	if h.tokenFile != "" {
-		data, err := os.ReadFile(h.tokenFile)
-		if err != nil {
-			return 0, nil, &apiError{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE",
-				Message: fmt.Sprintf("the hubs' write token cannot be read: %v", err)}
-		}
-		token = strings.TrimSpace(string(data))
+// libraryFailure turns a library refusal into this service's answer: an invalid processor is a 400, an instance that
+// keeps no letters is UNAVAILABLE, and anything else is returned as it is.
+func libraryFailure(err error) error {
+	if err == nil {
+		return nil
 	}
-	var failures []string
-	for _, base := range h.urls {
-		request, err := http.NewRequestWithContext(ctx, method, base+path, nil)
-		if err != nil {
-			return 0, nil, err
-		}
-		if token != "" {
-			request.Header.Set("Authorization", "Bearer "+token)
-		}
-		response, err := h.client.Do(request)
-		if err != nil {
-			failures = append(failures, err.Error())
-			continue
-		}
-		body, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
-		_ = response.Body.Close()
-		if err != nil {
-			failures = append(failures, err.Error())
-			continue
-		}
-		return response.StatusCode, body, nil
-	}
-	return 0, nil, &apiError{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE",
-		Message: "no hub answered: " + strings.Join(failures, "; ")}
-}
-
-// path is the hub's route of processor, then the given segments, escaped.
-func (h *hubControl) path(processor string, segments ...string) string {
-	parts := []string{"/api/v1/services", url.PathEscape(h.service), "processors", url.PathEscape(processor)}
-	for _, s := range segments {
-		parts = append(parts, url.PathEscape(s))
-	}
-	return strings.Join(parts, "/")
-}
-
-// hubFailure is an answer of the hub this service has no use for, as an error answer.
-func hubFailure(status int, body []byte) *apiError {
-	var answer hubAnswer
-	message := strings.TrimSpace(string(body))
-	if json.Unmarshal(body, &answer) == nil && answer.Error != "" {
-		message = answer.Error
-	}
-	message = fmt.Sprintf("the hub answered %d: %s", status, message)
-	switch status {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return &apiError{Status: http.StatusForbidden, Code: "PERMISSION_DENIED", Message: message}
-	case http.StatusNotFound:
-		// No live instance of this service reports the processor (yet).
-		return &apiError{Status: http.StatusServiceUnavailable, Code: "NO_HANDLER", Message: message}
-	case http.StatusGatewayTimeout:
-		return &apiError{Status: http.StatusGatewayTimeout, Code: "TIMEOUT", Message: message}
+	switch {
+	case errors.Is(err, snodra.ErrInvalid):
+		return badRequest("%v", err)
+	case errors.Is(err, snodra.ErrDeadLettersNotKept):
+		return &apiError{Status: 503, Code: "UNAVAILABLE", Message: err.Error()}
 	default:
-		return &apiError{Status: http.StatusBadGateway, Code: "ERROR_CODE_UNSPECIFIED", Message: message}
+		return err
 	}
 }
 
-// page is the hub's first page of processor's letters, at most limit (1 to hubLetterLimit), and its total.
-func (h *hubControl) page(ctx context.Context, processor string, limit int64) (hubAnswer, error) {
-	path := h.path(processor, "dead-letters") + fmt.Sprintf("?limit=%d", limit)
-	status, body, err := h.call(ctx, http.MethodGet, path)
-	if err != nil {
-		return hubAnswer{}, err
-	}
-	var answer hubAnswer
-	if status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
-		return hubAnswer{}, hubFailure(status, body)
-	}
-	return answer, nil
-}
-
-// list is the letters of processor (every processor's when it is empty), oldest first, at most limit; the hub hands
-// out at most hubLetterLimit of a processor at a time.
-func (h *hubControl) list(ctx context.Context, processor string, limit int64) ([]LetterView, error) {
-	wanted, err := known(processor)
-	if err != nil {
+// list is the letters of processor (every processor's when it is empty), oldest first, at most limit.
+func (c *deadLetterControl) list(ctx context.Context, processor string, limit int64) ([]LetterView, error) {
+	if err := known(processor); err != nil {
 		return nil, err
 	}
-	letters := []LetterView{}
-	for _, p := range wanted {
-		answer, err := h.page(ctx, p, min(limit, hubLetterLimit))
-		if err != nil {
-			return nil, err
-		}
-		for _, l := range answer.Letters {
-			letters = append(letters, l.view())
-		}
+	letters, err := c.letters.List(ctx, processor, int(limit))
+	if err != nil {
+		return nil, libraryFailure(err)
 	}
-	slices.SortStableFunc(letters, func(a, b LetterView) int {
-		return cmp.Or(cmp.Compare(a.parkedAt, b.parkedAt), cmp.Compare(a.ID, b.ID))
-	})
-	if int64(len(letters)) > limit {
-		letters = letters[:limit]
+	views := make([]LetterView, 0, len(letters))
+	for _, letter := range letters {
+		views = append(views, view(letter))
 	}
-	return letters, nil
+	return views, nil
 }
 
 // count is how many letters processor has (every processor of the service when it is empty).
-func (h *hubControl) count(ctx context.Context, processor string) (int64, error) {
-	wanted, err := known(processor)
-	if err != nil {
+func (c *deadLetterControl) count(ctx context.Context, processor string) (int64, error) {
+	if err := known(processor); err != nil {
 		return 0, err
 	}
-	var total int64
-	for _, p := range wanted {
-		answer, err := h.page(ctx, p, 1)
-		if err != nil {
-			return 0, err
-		}
-		total += answer.Total
+	count, err := c.letters.Count(ctx, processor)
+	if err != nil {
+		return 0, libraryFailure(err)
 	}
-	return total, nil
+	return count, nil
 }
 
 // notFoundRetry is the result of a retry of a letter that does not exist.
 var notFoundRetry = RetryView{Result: "NotFound"}
 
-// retry retries the letter id once. Whatever the retry did is its result; the hub answers some of them with 404 or
-// 409, the contract always with 200.
-func (h *hubControl) retry(ctx context.Context, id string) (RetryView, error) {
-	processor, ok := processorOf(id)
-	if !ok {
+// retryDetail is the contract's detail for a retry outcome.
+func retryDetail(result snodra.RetryResult) *string {
+	switch result.Outcome {
+	case snodra.RetryFailed:
+		return optional(result.Message)
+	case snodra.RetryBlocked:
+		return optional(result.HeadID)
+	case snodra.RetrySkipped:
+		return optional(fmt.Sprintf("letter is version %d, the processor consumes version %d",
+			result.LetterVersion, result.ConsumedVersion))
+	default:
+		return nil
+	}
+}
+
+// retry retries the letter id once. Whatever the retry did is its result, always a 200.
+func (c *deadLetterControl) retry(ctx context.Context, id string) (RetryView, error) {
+	if _, ok := processorOf(id); !ok {
 		return notFoundRetry, nil
 	}
-	status, body, err := h.call(ctx, http.MethodPost, h.path(processor, "dead-letters", id, "retry"))
+	result, err := c.letters.Retry(ctx, id)
 	if err != nil {
-		return RetryView{}, err
+		return RetryView{}, libraryFailure(err)
 	}
-	var answer hubAnswer
-	if json.Unmarshal(body, &answer) == nil && answer.Result != nil {
-		return RetryView{Result: *answer.Result, Detail: optional(answer.Detail)}, nil
-	}
-	if status == http.StatusNotFound {
-		return notFoundRetry, nil // no live instance reports the processor: it holds no such letter
-	}
-	return RetryView{}, hubFailure(status, body)
+	return RetryView{Result: result.Outcome.String(), Detail: retryDetail(result)}, nil
 }
 
 // retryAll retries every letter of processor, key by key in order.
-func (h *hubControl) retryAll(ctx context.Context, processor string) (RetryAllView, error) {
-	if !slices.Contains(processors, processor) {
-		return RetryAllView{}, badRequest("%s is not a processor of this service (%s)", processor,
-			strings.Join(processors, ", "))
-	}
-	status, body, err := h.call(ctx, http.MethodPost, h.path(processor, "dead-letters", "retry-all"))
-	if err != nil {
+func (c *deadLetterControl) retryAll(ctx context.Context, processor string) (RetryAllView, error) {
+	if err := known(processor); err != nil {
 		return RetryAllView{}, err
 	}
-	var answer hubAnswer
-	if status != http.StatusOK || json.Unmarshal(body, &answer) != nil {
-		return RetryAllView{}, hubFailure(status, body)
+	result, err := c.letters.RetryAll(ctx, processor)
+	if err != nil {
+		return RetryAllView{}, libraryFailure(err)
 	}
-	return answer.RetryAllView, nil
+	return RetryAllView{Retried: int64(result.Retried), Failed: int64(result.Failed),
+		Blocked: int64(result.Blocked), Skipped: int64(result.Skipped)}, nil
 }
 
 // discard discards the letter id: false when there is no such letter.
-func (h *hubControl) discard(ctx context.Context, id string) (bool, error) {
-	processor, ok := processorOf(id)
-	if !ok {
+func (c *deadLetterControl) discard(ctx context.Context, id string) (bool, error) {
+	if _, ok := processorOf(id); !ok {
 		return false, nil
 	}
-	status, body, err := h.call(ctx, http.MethodDelete, h.path(processor, "dead-letters", id))
+	found, err := c.letters.Discard(ctx, id)
 	if err != nil {
-		return false, err
+		return false, libraryFailure(err)
 	}
-	switch status {
-	case http.StatusOK:
-		return true, nil
-	case http.StatusNotFound:
-		return false, nil
-	default:
-		return false, hubFailure(status, bytes.TrimSpace(body))
-	}
+	return found, nil
 }
 
 func (s *server) deadLetterRoutes(mux *http.ServeMux) {

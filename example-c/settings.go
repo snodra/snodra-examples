@@ -10,8 +10,6 @@ package main
 // | HOSTNAME | local | this instance's host name, the `instance` it writes |
 // | EXAMPLES_NEIGHBOUR | example-d | the next service in the ring, one of the four |
 // | SNODRA_STORE_SQL_URL | postgres://examples:examples@localhost:5432/example_c | PostgreSQL, the message store |
-// | HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
-// | HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 // | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 // | PARTNER_URL | http://localhost:8095 | where fake-partner, the payment gateway, is (contracts/partner.md) |
 // | PARTNER_WEBHOOK_SECRET | dev-only-partner-webhook-secret | the shared webhook secret: a dev-only value shared with fake-partner, not a secret |
@@ -34,8 +32,6 @@ type Settings struct {
 	Port         int
 	Neighbour    string
 	DatabaseURL  string
-	HubHTTPURLs  []string
-	HubTokenFile string
 	OTLPEndpoint string
 	PartnerURL   string
 	// The partner's answers, as contracts/partner.md says: the shared webhook secret, this service's own webhook
@@ -78,20 +74,12 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 	default:
 		return Settings{}, fmt.Errorf("SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB: %q is not true or false", v)
 	}
-	var hubs []string
-	for _, url := range strings.Split(value("HUB_HTTP_URL", "http://localhost:7001"), ",") {
-		if url = strings.TrimRight(strings.TrimSpace(url), "/"); url != "" {
-			hubs = append(hubs, url)
-		}
-	}
 	return Settings{
 		Service:              value("SNODRA_SERVICE_NAME", "example-c"),
 		Instance:             value("HOSTNAME", "local"),
 		Port:                 port,
 		Neighbour:            neighbour,
 		DatabaseURL:          value("SNODRA_STORE_SQL_URL", "postgres://examples:examples@localhost:5432/example_c"),
-		HubHTTPURLs:          hubs,
-		HubTokenFile:         value("HUB_WRITE_TOKEN_FILE", ""),
 		OTLPEndpoint:         value("SNODRA_OTLP_ENDPOINT", ""),
 		PartnerURL:           strings.TrimRight(value("PARTNER_URL", "http://localhost:8095"), "/"),
 		PartnerWebhookSecret: value("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret"),

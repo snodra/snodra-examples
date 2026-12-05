@@ -80,19 +80,13 @@ left for its next claim) and by then finds the saga as the winner left it; an ev
 attempts is parked as a saga failure, and nothing is published for it. So a payment's status, its facts and its
 events always agree.
 
-## Dead letters go through the hub
+## Dead letters
 
-The Go library parks the letters in the message store and works them only through the hub's processor control: it
-answers the hub's list, retry, retry-all and discard actions, and has no local administration API. So
-`/audit/dead-letters/**` call the hubs' HTTP API
-(`/api/v1/services/example-c/processors/<processor>/dead-letters...`, see the hub's *Processor control* page) with the
-hubs' write token, which `infra/scripts/dev-hub-pki.sh` writes to `infra/.secrets/hub-control/` and compose mounts
-read-only into the container. The token is read at every call; the hubs in `HUB_HTTP_URL` are tried in order until
-one answers. The answers are the contract's whatever the hub's shape: a retry is always a 200 with its result
-(the hub's 404 and 409 included), a discard of an unknown letter a 404 `NOT_FOUND`, and a processor other than
-`default` and `audit` a 400. The hub lists at most 100 letters of a processor at a time, so a larger `limit` returns
-at most 100 per processor. Without the token the hubs refuse the writes, and the service answers `PERMISSION_DENIED`
-(403).
+The Go library keeps the letters in PostgreSQL and administers them in this instance (`App.DeadLetters`): the same
+code the hub's processor control runs. `/audit/dead-letters/**` call it directly, so they need no hub, no write token
+and no HTTP round trip. The answers are the contract's: a retry is always a 200 with its result, a discard of an
+unknown letter a 404 `NOT_FOUND`, and a processor other than `default` and `audit` a 400. A `limit` larger than 100
+returns the whole list; nothing is cut per processor.
 
 ## Feature → file
 
@@ -101,7 +95,7 @@ All sources are in this directory, each with its `_test.go`.
 | Feature | File |
 |---|---|
 | Main: the stores, the registrations, the HTTP server, the health check, the shutdown | `main.go` |
-| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_SQL_URL`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC`, the host name) | `settings.go` |
+| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_SQL_URL`, `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC`, the host name) | `settings.go` |
 | The message types, with the shared schemas as overrides (`JSONSchema()`, `ResponseJSONSchema()`) | `messages.go` |
 | The shared schemas: `//go:embed` of `schemas/`, byte-for-byte copies of `contracts/schemas/` | `schemas.go` |
 | The toy: `RollDice`, `CountRolls` | `dice.go` |
@@ -114,7 +108,7 @@ All sources are in this directory, each with its `_test.go`.
 | `examples.OrderFacts` and `/scatter/order-facts` | `facts.go` |
 | The toy and story events seen by the `default` processor, and the flags they set; `/events/seen` | `events.go` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.go` |
-| The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.go` |
+| The dead letters through the library's administration; `/audit/dead-letters/**` | `deadletters.go` |
 | The built-in schedule and `GET /schedule` | `schedule.go` |
 | HTTP: the router, `/info`, the partner's webhook route, the parameters, the error answers | `http.go` |
 | Metrics over OTLP | `telemetry.go` |
@@ -144,8 +138,6 @@ cd example-c
 SNODRA_SERVER_ADDRESS=localhost:7002,localhost:7012 \
 SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
 SNODRA_STORE_SQL_URL=postgres://examples:examples@localhost:5432/example_c \
-HUB_HTTP_URL=http://localhost:7001,http://localhost:7011 \
-HUB_WRITE_TOKEN_FILE=../infra/.secrets/hub-control/dashboard-write.token \
 PARTNER_URL=http://localhost:8095 \
 PARTNER_WEBHOOK_SECRET=dev-only-partner-webhook-secret \
 PARTNER_REPLY_WEBHOOK=http://localhost:8093/partner/webhook \
@@ -163,8 +155,6 @@ go run .
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `Send` and `Query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-d` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
-| `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
-| `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the payment gateway, is (`http://fake-partner:8080` in the sandbox) |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret (a dev-only value, not a secret) |
 | `PARTNER_REPLY_WEBHOOK` | `http://localhost:8093/partner/webhook` | this service's webhook, sent with every job |
@@ -182,7 +172,7 @@ an app started on the in-memory stores against a fake gateway (`httptest`: autho
 unknown outcome, a webhook answer without a poll), the partner client's error classes, the webhook's signature checks,
 its at/over-limit bodies and its one-application-per-delivery, the partner topic's translator, the saga's
 poll-only-for-`poll-` scheduling, the order facts, the shared queries' handlers, the audit
-handler and its resets, the dead-letter calls against a fake hub, the ring's by-name messages, the events seen, the
+handler and its resets, the dead-letter views and outcomes against a fake library, the ring's by-name messages, the events seen, the
 error answers and parameters, the settings and the schedule's, and the schema overrides against `contracts/schemas/`.
 `go vet ./...` and `gofmt -l .` keep it tidy. The behaviour shared with the other services, the schedule's rounds
 included, is tested over HTTP by the suite in [tests/](../tests/).

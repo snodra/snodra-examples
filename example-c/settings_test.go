@@ -20,8 +20,6 @@ func TestTheDefaultsSuitARunOnTheHost(t *testing.T) {
 		Port:                 8093,
 		Neighbour:            "example-d",
 		DatabaseURL:          "postgres://examples:examples@localhost:5432/example_c",
-		HubHTTPURLs:          []string{"http://localhost:7001"},
-		HubTokenFile:         "",
 		OTLPEndpoint:         "",
 		PartnerURL:           "http://localhost:8095",
 		PartnerWebhookSecret: "dev-only-partner-webhook-secret",
@@ -40,8 +38,6 @@ func TestTheVariablesWinAndABlankOneCountsAsUnset(t *testing.T) {
 		"HOSTNAME":               "9d8e7f6a5b4c",
 		"EXAMPLES_NEIGHBOUR":     "example-a",
 		"SNODRA_STORE_SQL_URL":   " ",
-		"HUB_HTTP_URL":           "http://hub:7001/, http://hub-2:7001 ,",
-		"HUB_WRITE_TOKEN_FILE":   "/run/secrets/hub-control/dashboard-write.token",
 		"SNODRA_OTLP_ENDPOINT":   "http://otel-lgtm:4317",
 		"PARTNER_URL":            "http://fake-partner:8080/",
 		"PARTNER_WEBHOOK_SECRET": "another-shared-secret",
@@ -57,10 +53,7 @@ func TestTheVariablesWinAndABlankOneCountsAsUnset(t *testing.T) {
 	if s.DatabaseURL != "postgres://examples:examples@localhost:5432/example_c" {
 		t.Errorf("a blank variable is unset: %s", s.DatabaseURL)
 	}
-	if !reflect.DeepEqual(s.HubHTTPURLs, []string{"http://hub:7001", "http://hub-2:7001"}) {
-		t.Errorf("hubs %q", s.HubHTTPURLs)
-	}
-	if s.HubTokenFile != "/run/secrets/hub-control/dashboard-write.token" || s.OTLPEndpoint != "http://otel-lgtm:4317" {
+	if s.OTLPEndpoint != "http://otel-lgtm:4317" {
 		t.Errorf("%+v", s)
 	}
 	if s.PartnerURL != "http://fake-partner:8080" {

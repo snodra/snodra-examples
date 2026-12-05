@@ -32,7 +32,7 @@ type server struct {
 	shared   *Shared
 	seen     *EventsSeen
 	audit    *Audit
-	letters  *hubControl
+	letters  *deadLetterControl
 	schedule *Schedule
 	payments *Payments
 	partner  *Partner

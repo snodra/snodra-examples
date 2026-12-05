@@ -122,7 +122,7 @@ func run(ctx context.Context, schedule ScheduleSettings) error {
 		shared:   newShared(settings.Service, settings.Instance),
 		seen:     newEventsSeen(),
 		audit:    newAudit(),
-		letters:  newHubControl(settings.HubHTTPURLs, settings.HubTokenFile, settings.Service),
+		letters:  newDeadLetterControl(app),
 		schedule: newSchedule(schedule),
 		payments: newPayments(),
 		partner:  newPartner(settings.PartnerURL, settings.PartnerReplyWebhook, settings.PartnerTopic),
