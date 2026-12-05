@@ -90,7 +90,7 @@ define run-tests
 	export EXAMPLES_THROUGH_HUB=$(through-hub-mode); \
 	echo "EXAMPLES_THROUGH_HUB=$$EXAMPLES_THROUGH_HUB"; \
 	$(MAKE) --no-print-directory quiet || exit $$?; \
-	(cd tests && uv run pytest -m "$(1)"); status=$$?; \
+	(cd tests && COMPOSE_PROJECT_NAME=$(PROJECT) uv run pytest -m "$(1)"); status=$$?; \
 	if [ $$on -eq 1 ]; then $(MAKE) --no-print-directory up || [ $$status -ne 0 ] || status=1; fi; \
 	exit $$status
 endef
@@ -102,7 +102,7 @@ test-all:
 	$(call run-tests,not clean)
 
 test-clean:
-	cd tests && uv run pytest -m clean
+	cd tests && COMPOSE_PROJECT_NAME=$(PROJECT) uv run pytest -m clean
 
 logs:
 	$(COMPOSE) logs -f $(SERVICE)

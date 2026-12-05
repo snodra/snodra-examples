@@ -262,8 +262,9 @@ The full description is in [contracts/http.md, GET /schedule](contracts/http.md#
 | `make ps` | Lists the sandbox's containers. |
 | `make help` | Lists these commands. |
 
-The Makefile always names the compose project `snodra-examples`, so the containers are `snodra-examples-<service>-<n>`
-and nothing outside the project is touched.
+The Makefile names the compose project `snodra-examples` unless `PROJECT=<name>` is given; the containers are
+`<project>-<service>-<n>`, and `make test`/`test-all`/`test-clean` pass that project to the suite through
+`COMPOSE_PROJECT_NAME`, so an isolated run does not touch the default project.
 
 ## How the services talk to each other
 

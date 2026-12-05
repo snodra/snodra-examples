@@ -82,16 +82,24 @@ def _start_partner_saga(name: str, client: httpx.Client, value: str) -> None:
         assert response.status_code == 202, response.text
 
 
+def _saga_events(prometheus, name: str) -> float:
+    """The sum the panel counts for one service; zero when Prometheus has no series yet."""
+    result = prometheus.query(f'sum(snodra_saga_events_total{{job="{name}"}})')
+    return float(result[0]["value"][1]) if result else 0.0
+
+
 @pytest.mark.parametrize("name", SERVICES)
 def test_saga_metrics_reach_grafana(prometheus, name):
-    """Every service exports the saga instruments once one of its partner sagas handles an event. The query is the
-    panel's: `snodra_saga_events_total{job="<name>"}`."""
+    """Every service creates saga-event samples after one of its partner sagas handles an event: the snapshot before
+    the trigger must grow, so history cannot satisfy the test."""
+    before = _saga_events(prometheus, name)
     with httpx.Client(base_url=SERVICES[name], timeout=30.0) as client:
         _start_partner_saga(name, client, unique("saga"))
-    selector = f'snodra_saga_events_total{{job="{name}"}}'
 
     def exported() -> None:
-        assert prometheus.query(selector), \
-            f"no series {selector}; {name} exports {_names(prometheus, _of_service(name))}"
+        after = _saga_events(prometheus, name)
+        assert after > before, \
+            f"snodra_saga_events_total{{job=\"{name}\"}} did not grow from {before} (now {after}); " \
+            f"{name} exports {_names(prometheus, _of_service(name))}"
 
     eventually(exported, timeout=EXPORT_WAIT, interval=2.0)

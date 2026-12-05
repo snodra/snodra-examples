@@ -1,7 +1,6 @@
 """`make down` leaves nothing of the compose project behind. Brings the sandbox down: run it with `make test-clean`."""
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -9,7 +8,6 @@ import sandbox
 
 pytestmark = pytest.mark.clean
 
-ROOT = str(Path(__file__).resolve().parent.parent)
 PROJECT_LABEL = f"label=com.docker.compose.project={sandbox.project()}"
 
 
