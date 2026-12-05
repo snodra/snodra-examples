@@ -218,6 +218,32 @@ func TestThePaymentSagaSchedulesAPollOnlyForAPollCustomer(t *testing.T) {
 	}
 }
 
+// The pure saga branches need no app: the library's fixture drives the definition and the in-memory payments.
+func TestThePaymentSagaAuthorizesOrDeclinesAWebhookAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		customer string
+		status   string
+		reason   string
+	}{
+		{"authorized", "webhook-ada", statusAuthorized, ""},
+		{"declined", "declined-ada", statusDeclined, reasonDeclined},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payments := newPayments()
+			payments.authorize(authorizeOf("pay-1", "ord-1", tc.customer))
+			fixture := snodratest.NewSagaFixture(t, paymentSaga, paymentSagaDefinition(payments))
+			fixture.WhenEvent(PaymentRequested{PaymentID: "pay-1", OrderID: "ord-1", Customer: tc.customer, Amount: 20})
+			fixture.ExpectDispatchedCommands(SubmitToGateway{JobID: "pay-1", Customer: tc.customer})
+			fixture.WhenEvent(GatewayAnswered{PaymentID: "pay-1", Customer: tc.customer})
+			fixture.ExpectSagaEnded()
+			if got := payments.get("pay-1"); got.Status != tc.status || got.Reason != tc.reason {
+				t.Errorf("%+v", got)
+			}
+		})
+	}
+}
+
 // A webhook- job is not polled: the partner's webhook hands the saga its answer (contracts/partner.md, "The webhook").
 func TestAWebhookAnswerAuthorizesWithoutAPoll(t *testing.T) {
 	gateway := newFakeGateway(t, false, false)

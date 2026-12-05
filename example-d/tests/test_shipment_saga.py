@@ -6,16 +6,37 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import httpx2
 import pytest
 import snodra
+from snodra.testing import SagaFixture
+from snodra.testing.saga import FailureReason
 
 from example_d.events import EventsSeen, register_events
 from example_d.partner import Partner, register_carrier
-from example_d.shipment_saga import SHIPMENT_SAGA, register_shipment_saga
+from example_d.shipment_saga import (
+    DELIVER,
+    LABEL_TIMEOUT,
+    POLL_CARRIER,
+    POLL_EVERY,
+    SHIPMENT_SAGA,
+    register_shipment_saga,
+)
 from example_d.shipments import CANCELLED, DELIVERED, DISPATCHED, Shipments, register_shipments
-from example_d.story_messages import CancelShipment, CreateShipment, LabelReady, ShipmentCancelled, ShipmentStatus
+from example_d.story_messages import (
+    CancelShipment,
+    CreateShipment,
+    LabelReady,
+    MarkDelivered,
+    PollCarrier,
+    RequestLabel,
+    ShipmentCancelled,
+    ShipmentCreated,
+    ShipmentDelivered,
+    ShipmentStatus,
+)
 
 
 class FakeCarrier:
@@ -183,6 +204,68 @@ async def test_an_unknown_outcome_cancels_the_shipment(running: Running) -> None
         assert await running.store.sagas.sagas.find_live(SHIPMENT_SAGA, "shipmentId", "ship-3") == []
 
     await eventually(ended)
+
+
+def _saga_fixture() -> tuple[SagaFixture, Shipments]:
+    """The pure shipment saga, driven by the library's fixture on the in-memory store (no app traffic)."""
+    app = snodra.App(
+        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        store=snodra.MemoryStore(),
+        event_store=snodra.MemoryEventStore(),
+    )
+    shipments = Shipments()
+    return SagaFixture(register_shipment_saga(app, shipments)), shipments
+
+
+async def test_the_fixture_dispatches_and_delivers_without_the_app() -> None:
+    fixture, shipments = _saga_fixture()
+    shipments.create(
+        CreateShipment(shipment_id="ship-1", order_id="ord-1", customer="webhook-ada", sku="mug", quantity=1)
+    )
+    await fixture.when_event(
+        ShipmentCreated(shipment_id="ship-1", order_id="ord-1", customer="webhook-ada", at="2026-12-01T00:00:00Z")
+    )
+    fixture.expect_dispatched_commands(RequestLabel(job_id="ship-1", customer="webhook-ada"))
+    fixture.expect_scheduled_deadline(LABEL_TIMEOUT, SagaFixture.DEFAULT_TIME + timedelta(seconds=30))
+    await fixture.when_time_elapses(timedelta(seconds=2))
+    fixture.expect_dispatched_commands(RequestLabel(job_id="ship-1", customer="webhook-ada"))
+
+    await fixture.when_event(LabelReady(shipment_id="ship-1", customer="webhook-ada"))
+    fixture.expect_scheduled_deadline(DELIVER, fixture.DEFAULT_TIME + timedelta(seconds=5))
+    await fixture.when_time_elapses(timedelta(seconds=3))
+    fixture.expect_dispatched_commands(
+        RequestLabel(job_id="ship-1", customer="webhook-ada"), MarkDelivered(shipment_id="ship-1")
+    )
+    await fixture.when_event(ShipmentDelivered(shipment_id="ship-1", order_id="ord-1", at="2026-12-01T00:00:06Z"))
+    fixture.expect_saga_ended()
+    assert shipments.get("ship-1").status == DISPATCHED
+
+
+async def test_the_fixture_schedules_polls_only_for_a_poll_customer() -> None:
+    fixture, _ = _saga_fixture()
+    await fixture.when_event(
+        ShipmentCreated(shipment_id="ship-2", order_id="ord-1", customer="poll-ada", at="2026-12-01T00:00:00Z")
+    )
+    fixture.expect_scheduled_deadline(POLL_CARRIER, SagaFixture.DEFAULT_TIME + timedelta(seconds=POLL_EVERY))
+    await fixture.when_time_elapses(timedelta(seconds=POLL_EVERY))
+    fixture.expect_dispatched_commands(
+        RequestLabel(job_id="ship-2", customer="poll-ada"), PollCarrier(job_id="ship-2", attempt=1)
+    )
+
+
+async def test_a_failed_delivery_cancels_the_shipment() -> None:
+    fixture, shipments = _saga_fixture()
+    shipments.create(
+        CreateShipment(shipment_id="ship-3", order_id="ord-1", customer="webhook-ada", sku="mug", quantity=1)
+    )
+    await fixture.when_event(
+        ShipmentCreated(shipment_id="ship-3", order_id="ord-1", customer="webhook-ada", at="2026-12-01T00:00:00Z")
+    )
+    await fixture.when_event(LabelReady(shipment_id="ship-3", customer="webhook-ada"))
+    await fixture.when_time_elapses(timedelta(seconds=3))
+    await fixture.when_command_failed(MarkDelivered(shipment_id="ship-3"), FailureReason.FAILED)
+    fixture.expect_saga_ended()
+    assert (shipments.get("ship-3").status, shipments.get("ship-3").reason) == (CANCELLED, "FAILED")
 
 
 class _Context:
