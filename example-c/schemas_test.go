@@ -20,8 +20,42 @@ func contract(t *testing.T, name string) []byte {
 	return data
 }
 
-// TestSchemasMatchContracts: every override example-c declares is the checked-in file of contracts/schemas/, byte
-// for byte, and the embedded copies are exactly that directory.
+// declaredApp registers every handler the service has and returns the contracts the library builds for them. It is
+// not started: Contracts reads the registrations, not a hub.
+func declaredApp(t *testing.T) snodra.Contracts {
+	t.Helper()
+	app, err := snodra.New(
+		snodra.Service("example-c"),
+		snodra.Hubs("127.0.0.1:1"),
+		snodra.WithStore(snodra.NewMemoryMessageStore()),
+		snodra.WithEventStore(snodra.NewMemoryEventStore()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments := newPayments()
+	for _, err := range []error{
+		registerDice(app, newDice(app)),
+		registerShared(app, newShared("example-c", "test")),
+		registerEvents(app, newEventsSeen(), payments),
+		registerAudit(app, newAudit()),
+		registerPayments(app, payments),
+		registerPaymentSaga(app, payments),
+		registerFacts(app, "example-c", "test", payments),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	contracts, err := app.Contracts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return contracts
+}
+
+// TestSchemasMatchContracts: every override the library's contracts carry is the checked-in file of
+// contracts/schemas/, byte for byte, and the embedded copies are exactly that directory.
 func TestSchemasMatchContracts(t *testing.T) {
 	payloads := []snodra.Message{
 		GreetingDelivered{}, TextShouted{}, TextReversed{}, DiceRolled{}, CoinFlipped{},
@@ -29,27 +63,37 @@ func TestSchemasMatchContracts(t *testing.T) {
 		OrderFacts{},
 	}
 	payloads = append(payloads, storyEvents()...)
-	for _, m := range payloads {
-		override, ok := m.(snodra.SchemaOverride)
-		if !ok {
-			t.Errorf("%s declares no schema override", m.MessageType())
-			continue
-		}
-		name := m.MessageType() + ".json"
-		if !bytes.Equal(override.JSONSchema(), contract(t, name)) {
-			t.Errorf("%s: the override differs from contracts/schemas/%s", m.MessageType(), name)
-		}
-	}
 	responses := []snodra.Message{Inventory{}, Rows{}, WatchCounter{}, OpenSubscriptions{}, OrderFacts{}}
-	for _, m := range responses {
-		override, ok := m.(snodra.ResponseSchemaOverride)
-		if !ok {
-			t.Errorf("%s declares no response schema override", m.MessageType())
+	contracts := declaredApp(t)
+	messages := map[string]snodra.MessageContract{}
+	for _, c := range contracts.Messages {
+		messages[c.Type] = c
+	}
+	events := map[string]snodra.EventContract{}
+	for _, c := range contracts.Events {
+		events[c.Type] = c
+	}
+	for _, m := range payloads {
+		typ := m.MessageType()
+		if c, ok := messages[typ]; ok {
+			if !bytes.Equal(c.Schema, contract(t, typ+".json")) {
+				t.Errorf("%s: the contract differs from contracts/schemas/%s.json", typ, typ)
+			}
 			continue
 		}
-		name := m.MessageType() + ".response.json"
-		if !bytes.Equal(override.ResponseJSONSchema(), contract(t, name)) {
-			t.Errorf("%s: the response override differs from contracts/schemas/%s", m.MessageType(), name)
+		if c, ok := events[typ]; ok {
+			if !bytes.Equal(c.Schema, contract(t, typ+".json")) {
+				t.Errorf("%s: the event contract differs from contracts/schemas/%s.json", typ, typ)
+			}
+			continue
+		}
+		t.Errorf("%s has no contract", typ)
+	}
+	for _, m := range responses {
+		typ := m.MessageType()
+		c, ok := messages[typ]
+		if !ok || !bytes.Equal(c.ResponseSchema, contract(t, typ+".response.json")) {
+			t.Errorf("%s: the response contract differs from contracts/schemas/%s.response.json", typ, typ)
 		}
 	}
 

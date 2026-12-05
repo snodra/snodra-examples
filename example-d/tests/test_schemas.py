@@ -1,18 +1,50 @@
-"""The shared schemas (contracts/messages.md, "Which types have schema files"): every override the service declares is
-the file in contracts/schemas/, byte for byte, and every file there is declared."""
+"""The shared schemas (contracts/messages.md, "Which types have schema files"): the library's contracts carry the
+checked-in files byte for byte, and every file there is declared."""
 
+import json
 from pathlib import Path
 
-import example_d.messages  # declares the message types
-import example_d.story_messages  # noqa: F401 (declares the story's message types)
+import snodra
+
+from example_d.audit import Audit, register_audit
+from example_d.coin import Coin, register_coin
+from example_d.events import EventsSeen, register_events
+from example_d.facts import register_facts
+from example_d.partner import Partner, register_carrier
 from example_d.schemas import DECLARED, SCHEMAS
+from example_d.shared import Shared, register_shared
+from example_d.shipment_saga import register_shipment_saga
+from example_d.shipments import Shipments, register_shipments
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "schemas"
+
+
+def declared_app() -> snodra.App:
+    """Every handler the service has, registered but not started: contracts read the registrations, not a hub."""
+    app = snodra.App(
+        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        store=snodra.MemoryStore(),
+        event_store=snodra.MemoryEventStore(),
+    )
+    shipments = Shipments()
+    register_coin(app, Coin(app))
+    register_shared(app, Shared("example-d", "test"))
+    register_shipments(app, shipments)
+    register_carrier(app, Partner("http://carrier.test", "http://example-d:8080/partner/webhook", "partner.test"))
+    register_shipment_saga(app, shipments)
+    register_facts(app, "example-d", "test", shipments)
+    register_events(app, EventsSeen(), shipments)
+    register_audit(app, Audit())
+    return app
 
 
 def test_schemas_match_contracts() -> None:
     contract_files = sorted(p.name for p in CONTRACTS.glob("*.json"))
     assert contract_files, f"no schema files in {CONTRACTS}"
+
+    contracts = declared_app().contracts()
+    messages = {contract.type: contract for contract in contracts.messages}
+    events = {contract.type: contract for contract in contracts.events}
 
     declared_files: list[str] = []
     for type_name, (schema, response) in DECLARED.items():
@@ -20,7 +52,15 @@ def test_schemas_match_contracts() -> None:
             if path is None:
                 continue
             assert path.name == type_name + suffix, path
-            assert path.read_bytes() == (CONTRACTS / path.name).read_bytes(), f"{path.name} differs from the contract"
+            expected = json.loads((CONTRACTS / path.name).read_bytes())
+            if type_name in messages:
+                actual = (
+                    messages[type_name].response_schema if suffix == ".response.json" else messages[type_name].schema
+                )
+            else:
+                assert type_name in events, f"{type_name} has no contract"
+                actual = events[type_name].schema
+            assert actual == expected, f"{path.name} differs from the library's contract"
             declared_files.append(path.name)
 
     assert sorted(declared_files) == contract_files
