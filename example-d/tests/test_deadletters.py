@@ -1,131 +1,121 @@
-"""The dead letters through the hubs' HTTP API (example_d.deadletters), against a fake hub."""
-
-import json
-import socket
-import threading
-from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+"""The dead letters through the library's administration (example_d.deadletters), with a fake library."""
 
 import pytest
+import snodra
 
-from example_d.deadletters import HubControl
+from example_d.deadletters import DeadLetterControl
 from example_d.http import ApiError
 
-BASE = "/api/v1/services/example-d/processors"
-LETTER = {
-    "id": "audit:snodra.events:0:42",
-    "processor": "audit",
-    "source": "snodra.events",
-    "segment": 0,
-    "position": 42,
-    "key": "k1",
-    "eventId": "e-1",
-    "eventType": "examples.AuditNote",
-    "reason": "HANDLER_FAILED",
-    "errorType": "RuntimeError",
-    "errorMessage": "the note fail-1 fails on purpose",
-    "blockedBy": "",
-    "attempts": 3,
-    "parkedAtMs": 2,
-    "lastAttemptAtMs": 3,
-}
-SEQUENCED = LETTER | {
-    "id": "audit:snodra.events:0:43",
-    "position": 43,
-    "reason": "SEQUENCED",
-    "errorType": "Sequenced",
-    "attempts": 0,
-    "blockedBy": "audit:snodra.events:0:42",
-    "parkedAtMs": 4,
-}
-DEFAULT_LETTER = LETTER | {"id": "default:snodra.events:1:7", "processor": "default", "key": "", "parkedAtMs": 1}
+
+def letter(
+    letter_id: str,
+    processor: str = "audit",
+    *,
+    key: str | None = "k1",
+    event_type: str | None = "examples.AuditNote",
+    reason: snodra.DeadLetterReason = snodra.DeadLetterReason.HANDLER_FAILED,
+    error: snodra.DeadLetterError | None = None,
+    blocked_by: str | None = None,
+    attempts: int = 3,
+    parked_at_ms: int = 2,
+) -> snodra.DeadLetter:
+    return snodra.DeadLetter(
+        id=letter_id,
+        processor=processor,
+        source="snodra.events",
+        segment="0",
+        position="42",
+        key=key,
+        event_id="e-1",
+        event_type=event_type,
+        headers={},
+        payload=b"",
+        reason=reason,
+        error=error or snodra.DeadLetterError.new("RuntimeError", "the note fail-1 fails on purpose"),
+        blocked_by=blocked_by,
+        attempts=attempts,
+        parked_at_ms=parked_at_ms,
+        last_attempt_at_ms=parked_at_ms,
+        expire_at_ms=0,
+        replay=False,
+    )
 
 
-class FakeHub:
-    """Answers the dead-letter routes from `answers` ({(method, path): (status, body)}) and records each request."""
+class FakeLetters:
+    """The methods of :class:`snodra.DeadLetters` the control calls, with fixed answers and call records."""
 
     def __init__(self) -> None:
-        self.answers: dict[tuple[str, str], tuple[int, dict]] = {}
-        self.requests: list[tuple[str, str, str | None]] = []
-        hub = self
+        self.all = [
+            letter("audit:snodra.events:0:42", parked_at_ms=2),
+            letter(
+                "audit:snodra.events:0:43",
+                reason=snodra.DeadLetterReason.SEQUENCED,
+                error=snodra.DeadLetterError.sequenced("audit:snodra.events:0:42"),
+                blocked_by="audit:snodra.events:0:42",
+                attempts=0,
+                parked_at_ms=3,
+            ),
+            letter(
+                "default:snodra.events:1:7",
+                "default",
+                key=None,
+                event_type=None,
+                reason=snodra.DeadLetterReason.INVALID,
+                error=snodra.DeadLetterError.invalid("no type header"),
+                attempts=0,
+                parked_at_ms=1,
+            ),
+        ]
+        self.retries = {
+            "audit:snodra.events:0:42": snodra.RetryOutcome("Failed", "RuntimeError: again"),
+            "audit:snodra.events:0:43": snodra.RetryOutcome("Blocked", "audit:snodra.events:0:42"),
+            "audit:snodra.events:0:44": snodra.RetryOutcome("Retried"),
+            "audit:snodra.events:0:45": snodra.RetryOutcome(
+                "Skipped", "letter is version 2, the processor consumes version 1"
+            ),
+            "default:snodra.events:1:7": snodra.RetryOutcome("NotRetriable"),
+        }
+        self.retried = snodra.RetryAllOutcome(retried=1, failed=2, blocked=3, skipped=4)
+        self.discarded = {"audit:snodra.events:0:42": True}
+        self.calls: list[str] = []
 
-        class Handler(BaseHTTPRequestHandler):
-            def _answer(self) -> None:
-                hub.requests.append((self.command, self.path, self.headers.get("Authorization")))
-                status, body = hub.answers.get((self.command, self.path), (404, {"error": "unknown processor"}))
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+    def _filtered(self, processor: str | None) -> list[snodra.DeadLetter]:
+        letters = [item for item in self.all if processor is None or item.processor == processor]
+        return sorted(letters, key=lambda item: (item.parked_at_ms, item.id))
 
-            do_GET = do_POST = do_DELETE = _answer
+    async def list(self, processor: str | None = None, limit: int = 100) -> list[snodra.DeadLetter]:
+        self.calls.append(f"list {processor!r} {limit}")
+        return self._filtered(processor)[:limit]
 
-            def log_message(self, *args: object) -> None:
-                pass
+    async def count(self, processor: str | None = None) -> int:
+        self.calls.append(f"count {processor!r}")
+        return len(self._filtered(processor))
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+    async def retry(self, letter_id: str) -> snodra.RetryOutcome:
+        self.calls.append(f"retry {letter_id}")
+        return self.retries.get(letter_id, snodra.RetryOutcome("NotFound"))
 
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+    async def retry_all(self, processor: str) -> snodra.RetryAllOutcome:
+        self.calls.append(f"retry_all {processor}")
+        return self.retried
 
-
-class BrokenHub:
-    """Reads one request per connection and answers ``answer`` raw, then closes: no valid HTTP answer."""
-
-    def __init__(self, answer: bytes) -> None:
-        self.listener = socket.create_server(("127.0.0.1", 0))
-        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
-        self.answer = answer
-        self.thread = threading.Thread(target=self._serve, daemon=True)
-        self.thread.start()
-
-    def _serve(self) -> None:
-        while True:
-            try:
-                connection, _ = self.listener.accept()
-            except OSError:
-                return
-            with connection:
-                connection.recv(65536)
-                connection.sendall(self.answer)
-
-    def close(self) -> None:
-        self.listener.close()
-
-
-@pytest.fixture
-def hub() -> Iterator[FakeHub]:
-    fake = FakeHub()
-    yield fake
-    fake.close()
+    async def discard(self, letter_id: str) -> bool:
+        self.calls.append(f"discard {letter_id}")
+        return self.discarded.get(letter_id, False)
 
 
-@pytest.fixture
-def token(tmp_path: Path) -> Path:
-    path = tmp_path / "dashboard-write.token"
-    path.write_text("secret-token\n")
-    return path
+def control(letters: FakeLetters | None = None) -> DeadLetterControl:
+    return DeadLetterControl(letters or FakeLetters())
 
 
-def control(hub: FakeHub, token: Path, *, first: str | None = None) -> HubControl:
-    urls = (first, hub.url) if first else (hub.url,)
-    return HubControl(urls, str(token), "example-d")
+async def test_letters_are_listed_oldest_first_with_the_contract_fields() -> None:
+    letters = await control().list(None, 100)
 
-
-async def test_letters_are_listed_oldest_first_with_the_contract_fields(hub: FakeHub, token: Path) -> None:
-    hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=100")] = (200, {"total": 2, "letters": [LETTER, SEQUENCED]})
-    hub.answers[("GET", f"{BASE}/default/dead-letters?limit=100")] = (200, {"total": 1, "letters": [DEFAULT_LETTER]})
-
-    letters = await control(hub, token).list(None, 100)
-
-    assert [letter["id"] for letter in letters] == [DEFAULT_LETTER["id"], LETTER["id"], SEQUENCED["id"]]
+    assert [item["id"] for item in letters] == [
+        "default:snodra.events:1:7",
+        "audit:snodra.events:0:42",
+        "audit:snodra.events:0:43",
+    ]
     assert letters[0]["key"] is None
     assert letters[1] == {
         "id": "audit:snodra.events:0:42",
@@ -137,107 +127,57 @@ async def test_letters_are_listed_oldest_first_with_the_contract_fields(hub: Fak
         "error": "RuntimeError: the note fail-1 fails on purpose",
         "blockedBy": None,
     }
-    assert letters[2]["blockedBy"] == LETTER["id"]
-    assert all(auth == "Bearer secret-token" for _, _, auth in hub.requests)
+    assert letters[2]["blockedBy"] == letters[1]["id"]
 
 
-async def test_a_list_is_cut_at_the_limit_and_the_hubs_limit(hub: FakeHub, token: Path) -> None:
-    hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=1")] = (200, {"total": 2, "letters": [LETTER]})
-    hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=100")] = (200, {"total": 2, "letters": [LETTER, SEQUENCED]})
-
-    assert [x["id"] for x in await control(hub, token).list("audit", 1)] == [LETTER["id"]]
-    assert len(await control(hub, token).list("audit", 1000)) == 2
+async def test_a_list_larger_than_a_hundred_is_not_cut() -> None:
+    fake = FakeLetters()
+    fake.all = [letter(f"audit:snodra.events:0:{1000 + i}", parked_at_ms=4000 + i) for i in range(150)]
+    assert len(await control(fake).list("audit", 1000)) == 150
 
 
-async def test_the_count_is_the_hubs_total(hub: FakeHub, token: Path) -> None:
-    hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=1")] = (200, {"total": 2, "letters": [LETTER]})
-    hub.answers[("GET", f"{BASE}/default/dead-letters?limit=1")] = (200, {"total": 1, "letters": [DEFAULT_LETTER]})
-
-    assert await control(hub, token).count("audit") == 2
-    assert await control(hub, token).count(None) == 3
+async def test_the_count_is_the_library_count() -> None:
+    assert await control().count("audit") == 2
+    assert await control().count(None) == 3
 
 
-async def test_an_unknown_processor_is_a_bad_request(hub: FakeHub, token: Path) -> None:
-    for call in (
-        control(hub, token).list("orders", 10),
-        control(hub, token).count("orders"),
-        control(hub, token).retry_all("orders"),
-    ):
+async def test_an_unknown_processor_is_a_bad_request() -> None:
+    fake = FakeLetters()
+    for call in (control(fake).list("orders", 10), control(fake).count("orders"), control(fake).retry_all("orders")):
         with pytest.raises(ApiError) as e:
             await call
         assert (e.value.status, e.value.code) == (400, "BAD_REQUEST")
-    assert hub.requests == []
+    assert fake.calls == []
 
 
-async def test_a_retry_always_answers_its_result(hub: FakeHub, token: Path) -> None:
-    letter = LETTER["id"]
-    path = f"{BASE}/audit/dead-letters/{letter}/retry"
-    hub.answers[("POST", path)] = (200, {"result": "Failed", "detail": "RuntimeError: again"})
-    assert await control(hub, token).retry(letter) == {"result": "Failed", "detail": "RuntimeError: again"}
-
-    hub.answers[("POST", path)] = (409, {"result": "Blocked", "detail": "audit:snodra.events:0:41"})
-    assert await control(hub, token).retry(letter) == {"result": "Blocked", "detail": "audit:snodra.events:0:41"}
-
-    hub.answers[("POST", path)] = (200, {"result": "Retried", "detail": ""})
-    assert await control(hub, token).retry(letter) == {"result": "Retried", "detail": None}
-
-    hub.answers[("POST", path)] = (404, {"result": "NotFound", "detail": ""})
-    assert await control(hub, token).retry(letter) == {"result": "NotFound", "detail": None}
-
-    # A letter of no processor of this service: nothing to ask.
-    assert await control(hub, token).retry("orders:snodra.events:0:1") == {"result": "NotFound", "detail": None}
-
-
-async def test_retry_all_answers_the_counts(hub: FakeHub, token: Path) -> None:
-    hub.answers[("POST", f"{BASE}/audit/dead-letters/retry-all")] = (
-        200,
-        {"service": "example-d", "retried": 1, "failed": 2, "blocked": 3, "skipped": 4},
-    )
-    assert await control(hub, token).retry_all("audit") == {"retried": 1, "failed": 2, "blocked": 3, "skipped": 4}
+async def test_a_retry_always_answers_its_result() -> None:
+    fake = FakeLetters()
+    c = control(fake)
+    cases = {
+        "audit:snodra.events:0:42": {"result": "Failed", "detail": "RuntimeError: again"},
+        "audit:snodra.events:0:43": {"result": "Blocked", "detail": "audit:snodra.events:0:42"},
+        "audit:snodra.events:0:44": {"result": "Retried", "detail": None},
+        "audit:snodra.events:0:45": {
+            "result": "Skipped",
+            "detail": "letter is version 2, the processor consumes version 1",
+        },
+        "default:snodra.events:1:7": {"result": "NotRetriable", "detail": None},
+        "audit:snodra.events:0:99": {"result": "NotFound", "detail": None},
+        "orders:snodra.events:0:1": {"result": "NotFound", "detail": None},
+        "nonsense": {"result": "NotFound", "detail": None},
+    }
+    for letter_id, want in cases.items():
+        assert await c.retry(letter_id) == want
+    assert "retry orders:snodra.events:0:1" not in fake.calls
+    assert "retry nonsense" not in fake.calls
 
 
-async def test_a_discard_says_whether_the_letter_was_there(hub: FakeHub, token: Path) -> None:
-    letter = LETTER["id"]
-    hub.answers[("DELETE", f"{BASE}/audit/dead-letters/{letter}")] = (200, {"discarded": True})
-    assert await control(hub, token).discard(letter) is True
-    hub.answers[("DELETE", f"{BASE}/audit/dead-letters/{letter}")] = (404, {"error": "no such letter"})
-    assert await control(hub, token).discard(letter) is False
+async def test_retry_all_answers_the_counts() -> None:
+    assert await control().retry_all("audit") == {"retried": 1, "failed": 2, "blocked": 3, "skipped": 4}
 
 
-async def test_a_refused_write_is_permission_denied(hub: FakeHub, token: Path) -> None:
-    hub.answers[("POST", f"{BASE}/audit/dead-letters/retry-all")] = (403, {"error": "controls are disabled"})
-    with pytest.raises(ApiError) as e:
-        await control(hub, token).retry_all("audit")
-    assert (e.value.status, e.value.code) == (403, "PERMISSION_DENIED")
-
-
-async def test_the_next_hub_is_tried_when_one_does_not_answer(hub: FakeHub, token: Path) -> None:
-    hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=1")] = (200, {"total": 5, "letters": []})
-    assert await control(hub, token, first="http://127.0.0.1:1").count("audit") == 5
-
-
-async def test_no_hub_answering_is_unavailable(token: Path) -> None:
-    with pytest.raises(ApiError) as e:
-        await HubControl(("http://127.0.0.1:1",), str(token), "example-d").count("audit")
-    assert (e.value.status, e.value.code) == (503, "UNAVAILABLE")
-
-
-@pytest.mark.parametrize(
-    "broken",
-    [
-        b"garbage\r\n\r\n",  # http.client.BadStatusLine
-        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{",  # IncompleteRead
-    ],
-    ids=["bad-status-line", "incomplete-read"],
-)
-async def test_a_broken_answer_is_no_answer_and_the_next_hub_is_tried(hub: FakeHub, token: Path, broken: bytes) -> None:
-    first = BrokenHub(broken)
-    try:
-        hub.answers[("GET", f"{BASE}/audit/dead-letters?limit=1")] = (200, {"total": 4, "letters": []})
-        assert await control(hub, token, first=first.url).count("audit") == 4
-
-        with pytest.raises(ApiError) as e:
-            await HubControl((first.url,), str(token), "example-d").count("audit")
-        assert (e.value.status, e.value.code) == (503, "UNAVAILABLE")
-    finally:
-        first.close()
+async def test_a_discard_says_whether_the_letter_was_there() -> None:
+    c = control()
+    assert await c.discard("audit:snodra.events:0:42") is True
+    assert await c.discard("audit:snodra.events:0:99") is False
+    assert await c.discard("orders:snodra.events:0:1") is False

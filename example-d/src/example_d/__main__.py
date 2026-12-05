@@ -25,7 +25,7 @@ from snodra_mongo import MongoConfig, MongoStore
 
 from example_d.audit import Audit, audit_routes, register_audit
 from example_d.coin import Coin, register_coin
-from example_d.deadletters import HubControl, dead_letter_routes
+from example_d.deadletters import DeadLetterControl, dead_letter_routes
 from example_d.events import EventsSeen, event_routes, register_events
 from example_d.facts import facts_routes, register_facts
 from example_d.http import build_http, partner_routes
@@ -93,7 +93,7 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     seen = EventsSeen()
     audit = Audit()
     shipments = Shipments()
-    control = HubControl(settings.hub_http_urls, settings.hub_token_file, settings.service)
+    control = DeadLetterControl(app.dead_letters)
     register_coin(app, coin)
     register_shared(app, shared)
     register_shipments(app, shipments)

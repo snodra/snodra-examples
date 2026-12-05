@@ -13,8 +13,6 @@ def test_the_defaults() -> None:
     assert settings.neighbour == "example-a"
     assert settings.mongo_uri == "mongodb://localhost:27017/?replicaSet=rs0"
     assert settings.mongo_database == "example-d"
-    assert settings.hub_http_urls == ("http://localhost:7001",)
-    assert settings.hub_token_file is None
     assert settings.otlp_endpoint is None
     assert settings.partner_url == "http://localhost:8095"
     assert settings.partner_webhook_secret == "dev-only-partner-webhook-secret"
@@ -31,8 +29,6 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
             "EXAMPLES_NEIGHBOUR": "example-b",
             "SNODRA_STORE_MONGO_URI": "mongodb://mongodb:27017/?replicaSet=rs0",
             "SNODRA_STORE_MONGO_DATABASE": " ",
-            "HUB_HTTP_URL": "http://hub:7001/, http://hub-2:7001",
-            "HUB_WRITE_TOKEN_FILE": "/run/secrets/token",
             "SNODRA_OTLP_ENDPOINT": "http://otel-lgtm:4317",
             "PARTNER_URL": "http://fake-partner:8080/",
             "PARTNER_WEBHOOK_SECRET": "another-shared-secret",
@@ -45,8 +41,6 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
     assert settings.neighbour == "example-b"
     assert settings.mongo_uri == "mongodb://mongodb:27017/?replicaSet=rs0"
     assert settings.mongo_database == "example-d"
-    assert settings.hub_http_urls == ("http://hub:7001", "http://hub-2:7001")
-    assert settings.hub_token_file == "/run/secrets/token"
     assert settings.otlp_endpoint == "http://otel-lgtm:4317"
     assert settings.partner_url == "http://fake-partner:8080"
     assert settings.partner_webhook_secret == "another-shared-secret"

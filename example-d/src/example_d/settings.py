@@ -10,8 +10,6 @@ store is built from the two variables below, with example-d's own defaults.
 | EXAMPLES_NEIGHBOUR | example-a | the next service in the ring, one of the other three |
 | SNODRA_STORE_MONGO_URI | mongodb://localhost:27017/?replicaSet=rs0 | MongoDB, the message store (a replica set) |
 | SNODRA_STORE_MONGO_DATABASE | example-d | the service's database |
-| HUB_HTTP_URL | http://localhost:7001 | the hubs' HTTP API, comma-separated: the dead-letter administration |
-| HUB_WRITE_TOKEN_FILE | none | the file holding the hubs' write token (read at every call) |
 | PARTNER_URL | http://localhost:8095 | where fake-partner, the carrier, is (a trailing ``/`` is dropped) |
 | PARTNER_WEBHOOK_SECRET | dev-only-partner-webhook-secret | the shared webhook secret: a dev-only value, not a secret |
 | PARTNER_REPLY_WEBHOOK | http://localhost:<SERVER_PORT>/partner/webhook | the service's own webhook, with every job |
@@ -36,8 +34,6 @@ class Settings:
     neighbour: str
     mongo_uri: str
     mongo_database: str
-    hub_http_urls: tuple[str, ...]
-    hub_token_file: str | None
     otlp_endpoint: str | None
     partner_url: str
     partner_webhook_secret: str
@@ -64,9 +60,6 @@ class Settings:
                 f"EXAMPLES_NEIGHBOUR: {neighbour!r} is not one of {', '.join(NEIGHBOURS)} "
                 "(example-d is not its own neighbour)"
             )
-        hubs = tuple(
-            url.strip().rstrip("/") for url in value("HUB_HTTP_URL", "http://localhost:7001").split(",") if url.strip()
-        )
         return cls(
             service=value("SNODRA_SERVICE_NAME", "example-d"),
             instance=value("HOSTNAME", "local"),
@@ -74,8 +67,6 @@ class Settings:
             neighbour=neighbour,
             mongo_uri=value("SNODRA_STORE_MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0"),
             mongo_database=value("SNODRA_STORE_MONGO_DATABASE", "example-d"),
-            hub_http_urls=hubs,
-            hub_token_file=value("HUB_WRITE_TOKEN_FILE", "") or None,
             otlp_endpoint=value("SNODRA_OTLP_ENDPOINT", "") or None,
             partner_url=value("PARTNER_URL", "http://localhost:8095").rstrip("/"),
             partner_webhook_secret=value("PARTNER_WEBHOOK_SECRET", "dev-only-partner-webhook-secret"),

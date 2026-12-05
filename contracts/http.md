@@ -404,7 +404,8 @@ replays nothing (an empty range) is not recorded.
 ### GET /audit/dead-letters?processor=&limit=100
 
 The dead letters of `processor` (optional: of every processor of the service), at most `limit` (at least 1). An
-unknown processor, or a `limit` below 1 or not a number, is a 400.
+unknown processor, or a `limit` below 1 or not a number, is a 400. The whole list is returned however large: no
+service cuts it at 100.
 
 ```json
 [

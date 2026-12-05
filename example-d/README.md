@@ -85,19 +85,13 @@ A shipments command whose event cannot be published takes its change back and fa
 marker (`snodra.Retryable`): the saga's relay that sent it (the fulfilment saga's, or the shipment saga's for
 `shipping.MarkDelivered`) sends it again, and a caller over HTTP gets a 502 `HANDLER_ERROR` and may send it again.
 
-## Dead letters go through the hub
+## Dead letters
 
-The Python library parks the letters in the message store and works them only through the hub's processor control: it
-answers the hub's list, retry, retry-all and discard actions, and has no local administration API. So
-`/audit/dead-letters/**` call the hubs' HTTP API
-(`/api/v1/services/example-d/processors/<processor>/dead-letters...`, see the hub's *Processor control* page) with the
-hubs' write token, which `infra/scripts/dev-hub-pki.sh` writes to `infra/.secrets/hub-control/` and compose mounts
-read-only into the container. The token is read at every call; the hubs in `HUB_HTTP_URL` are tried in order until
-one answers. The answers are the contract's whatever the hub's shape: a retry is always a 200 with its result
-(the hub's 404 and 409 included), a discard of an unknown letter a 404 `NOT_FOUND`, and a processor other than
-`default` and `audit` a 400. The hub lists at most 100 letters of a processor at a time, so a larger `limit` returns
-at most 100 per processor. Without the token the hubs refuse the writes, and the service answers `PERMISSION_DENIED`
-(403).
+The Python library keeps the letters in MongoDB and administers them in this instance (`app.dead_letters`): the same
+code the hub's processor control runs. `/audit/dead-letters/**` call it directly, so they need no hub, no write token
+and no HTTP round trip. The answers are the contract's: a retry is always a 200 with its result, a discard of an
+unknown letter a 404 `NOT_FOUND`, and a processor other than `default` and `audit` a 400. A `limit` larger than 100
+returns the whole list; nothing is cut per processor.
 
 ## Feature → file
 
@@ -106,7 +100,7 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | Feature | File |
 |---|---|
 | Main: the stores, the registrations, the HTTP server, the shutdown | `__main__.py` |
-| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_MONGO_*`, `HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`, `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC`, the host name) | `settings.py` |
+| Settings (`EXAMPLES_NEIGHBOUR`, `SNODRA_STORE_MONGO_*`, `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC`, the host name) | `settings.py` |
 | The message types, with the shared schemas as overrides (`message_type(..., schema=, response_schema=)`) | `messages.py` |
 | The shared schemas: `schemas/`, byte-for-byte copies of `contracts/schemas/`, and `shared_type` | `schemas.py` |
 | The toy: `FlipCoin`, `CountFlips` (`@app.command_handler`, `@app.query_handler`, `app.publish`) | `coin.py` |
@@ -119,7 +113,7 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | `examples.OrderFacts` and `/scatter/order-facts` | `facts.py` |
 | The toy and story events seen by the `default` processor (`@app.event_handler`), and the flags they set; `/events/seen` | `events.py` |
 | The `audit` processor, its replay-free notifier and its resets; `/audit/notes`, `/failing`, `/handled`, `/notified`, `/resets` | `audit.py` |
-| The dead letters through the hubs' HTTP API; `/audit/dead-letters/**` | `deadletters.py` |
+| The dead letters through the library's administration; `/audit/dead-letters/**` | `deadletters.py` |
 | The built-in schedule and `GET /schedule` | `schedule.py` |
 | HTTP: the FastAPI app, `/info`, the partner's webhook route, the parameters, the error answers | `http.py` |
 | Metrics over OTLP | `telemetry.py` |
@@ -150,8 +144,6 @@ uv sync
 SNODRA_SERVER_ADDRESS=localhost:7002,localhost:7012 \
 SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
 SNODRA_STORE_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0' \
-HUB_HTTP_URL=http://localhost:7001,http://localhost:7011 \
-HUB_WRITE_TOKEN_FILE=../infra/.secrets/hub-control/dashboard-write.token \
 PARTNER_URL=http://localhost:8095 \
 PARTNER_WEBHOOK_SECRET=dev-only-partner-webhook-secret \
 PARTNER_REPLY_WEBHOOK=http://localhost:8094/partner/webhook \
@@ -170,8 +162,6 @@ uv run python -m example_d
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `send` and `query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour, one of the other three services |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
-| `HUB_HTTP_URL` | `http://localhost:7001` | the hubs' HTTP API, comma-separated: the dead-letter administration |
-| `HUB_WRITE_TOKEN_FILE` | none | the file holding the hubs' write token |
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the carrier, is (`http://fake-partner:8080` in the sandbox) |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret (a dev-only value, not a secret) |
 | `PARTNER_REPLY_WEBHOOK` | `http://localhost:8094/partner/webhook` | this service's webhook, sent with every job |
@@ -188,8 +178,7 @@ back, the request bodies), the shipment saga on an app started on the in-memory 
 (dispatched then delivered, cancelled meanwhile, unknown outcome, a webhook name not polled), the partner client's
 error classes, the webhook's signature checks and its one-application-per-delivery, the partner topic's translator, the
 order facts,
-the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter
-calls against a fake hub, the ring's by-name messages, the events seen, the error answers and parameters, the settings
+the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter views and outcomes against a fake library, the ring's by-name messages, the events seen, the error answers and parameters, the settings
 and the schedule's, and the schema overrides against `contracts/schemas/`. `uv run ruff check` and
 `uv run ruff format --check` keep it tidy. The behaviour shared with the other services, the schedule's rounds
 included, is tested over HTTP by the suite in [tests/](../tests/).

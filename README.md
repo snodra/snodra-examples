@@ -724,9 +724,8 @@ neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
 - **External source `partner`:** the reply topic `partner.example-c.events` and the webhook `POST /partner/webhook`,
   de-duplicated by `deliveryId`: a notification becomes `payments.GatewayAnswered`. So the payment takes the gateway's
   answer by webhook, by reply topic and by polling.
-- **Dead letters:** the Go library parks them in the message store and works them through the hub's processor
-  control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
-  (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
+- **Dead letters:** the Go library administers them in this instance (`App.DeadLetters`), so the service's
+  `/audit/dead-letters` endpoints need no hub or write token. A list larger than 100 is returned whole.
 
 ### example-d
 
@@ -772,9 +771,8 @@ instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI an
 - **External source `partner`:** the reply topic `partner.example-d.events` and the webhook `POST /partner/webhook`,
   de-duplicated by `deliveryId`: a notification becomes `shipping.LabelReady`. So the shipment takes the carrier's
   answer by webhook, by reply topic and by polling.
-- **Dead letters:** the Python library parks them in the message store and works them through the hub's processor
-  control, so the service's `/audit/dead-letters` endpoints call the hubs' HTTP API with the write token
-  (`HUB_HTTP_URL`, `HUB_WRITE_TOKEN_FILE`).
+- **Dead letters:** the Python library administers them in this instance (`app.dead_letters`), so the service's
+  `/audit/dead-letters` endpoints need no hub or write token. A list larger than 100 is returned whole.
 
 ### fake-partner
 
@@ -891,8 +889,6 @@ runs on the host, as each service's README explains). Every service also reads `
 | `PARTNER_WEBHOOK_SECRET` | all four | `dev-only-partner-webhook-secret` | the same | the webhook secret shared with `fake-partner` (a dev-only value) |
 | `PARTNER_REPLY_WEBHOOK` | all four | `/printer/webhook` on a and b, `/partner/webhook` on c and d, as `http://example-<x>:8080/...` | `http://localhost:<the HTTP port>/printer/webhook` on a and b, `/partner/webhook` on c and d | the service's webhook as the partner reaches it, sent with every job |
 | `PARTNER_TOPIC` | all four | `partner.example-a.events` to `partner.example-d.events` | the same | the service's reply topic, sent with every job and consumed by the service |
-| `HUB_HTTP_URL` | c, d | `http://hub:7001,http://hub-2:7001` | `http://localhost:7001` | the hubs' HTTP API, for the dead-letter administration |
-| `HUB_WRITE_TOKEN_FILE` | c, d | `/run/secrets/hub-control/dashboard-write.token` | none | the file holding the hubs' write token |
 | `SNODRA_OTLP_METRICS_ENABLED` | a | `true` | `false` | metrics over OTLP/HTTP on or off |
 | `SNODRA_OTLP_METRICS_ENDPOINT` | a | `http://otel-lgtm:4318/v1/metrics` | `http://localhost:4318/v1/metrics` | where the metrics go |
 | `SNODRA_OTLP_METRICS_STEP` | a | `5s` | `60s` | how often the metrics are exported |
