@@ -187,7 +187,7 @@ func TestTheListLimitReachesTheLibrary(t *testing.T) {
 	}
 }
 
-func TestALibraryRefusalIsMapped(t *testing.T) {
+func TestALibraryRefusalIsMappedThroughTheRoute(t *testing.T) {
 	cases := []struct {
 		err    error
 		status int
@@ -199,10 +199,19 @@ func TestALibraryRefusalIsMapped(t *testing.T) {
 	for _, tc := range cases {
 		letters := newFakeLetters()
 		letters.listErr = tc.err
-		_, err := control(letters).list(context.Background(), "audit", 10)
-		var api *apiError
-		if !errors.As(err, &api) || api.Status != tc.status || api.Code != tc.code {
-			t.Errorf("%v: %v", tc.err, err)
+		s := &server{letters: control(letters)}
+		mux := http.NewServeMux()
+		s.deadLetterRoutes(mux)
+		request := httptest.NewRequest(http.MethodGet, "/audit/dead-letters?processor=audit", nil)
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+
+		if recorder.Code != tc.status {
+			t.Errorf("%v: status %d, want %d", tc.err, recorder.Code, tc.status)
+		}
+		var body map[string]string
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body["error"] != tc.code {
+			t.Errorf("%v: body %s, want error %s", tc.err, recorder.Body.String(), tc.code)
 		}
 	}
 }

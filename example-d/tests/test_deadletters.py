@@ -199,13 +199,15 @@ def test_the_http_limit_reaches_the_library() -> None:
 @pytest.mark.parametrize(
     ("error", "status", "code"),
     [
-        (ValueError("processor orders does not run here"), 400, "BAD_REQUEST"),
+        (snodra.NotRunHere("processor orders does not run here"), 400, "BAD_REQUEST"),
         (snodra.DeadLettersNotKept("no message store"), 503, "UNAVAILABLE"),
     ],
 )
-async def test_a_library_refusal_is_mapped(error: BaseException, status: int, code: str) -> None:
+def test_a_library_refusal_is_mapped_through_the_route(error: BaseException, status: int, code: str) -> None:
     fake = FakeLetters()
     fake.list_error = error
-    with pytest.raises(ApiError) as e:
-        await control(fake).list("audit", 10)
-    assert (e.value.status, e.value.code) == (status, code)
+    http = build_http(lambda: {}, [dead_letter_routes(control(fake))])
+    with TestClient(http) as client:
+        response = client.get("/audit/dead-letters", params={"processor": "audit"})
+    assert response.status_code == status, response.text
+    assert response.json()["error"] == code
