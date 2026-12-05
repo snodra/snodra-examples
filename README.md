@@ -96,7 +96,7 @@ The pinned versions of what you will see:
 | Component | Version |
 |---|---|
 | Snodra Server (two hubs) | `snodra/snodra-server:0.8.0` |
-| Snodra event browser | `snodra/snodra-event-browser:0.3.4` |
+| Snodra event browser | `snodra/snodra-event-browser:0.4.0` |
 | Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.10.1 |
 | Rust library (`example-b`) | `snodra-messaging` 0.12.0 |
 | Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.22.0 |
@@ -816,7 +816,7 @@ Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
 |---|---|---|---|
 | `hub` | `snodra/snodra-server:0.8.0` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
 | `hub-2` | `snodra/snodra-server:0.8.0` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
-| `snodra-event-browser` | `snodra/snodra-event-browser:0.3.4` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
+| `snodra-event-browser` | `snodra/snodra-event-browser:0.4.0` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
 | `kafka` | `apache/kafka:4.4.0` | Kafka in KRaft mode, one node: the event store of every service and the partner's reply topics. | none |
 | `kafka-init` | `apache/kafka:4.4.0` | One-shot job: creates `snodra.events` (6 partitions, 30 days retention). | none |
 | `partner-topic-init` | `apache/kafka:4.4.0` | One-shot job: creates the partner's reply topics, `partner.example-a.events` to `partner.example-d.events` (1 partition, 1 day retention). | none |

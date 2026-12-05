@@ -220,7 +220,7 @@ services:
   # connects to both hubs and starts without Kafka; an events route answers only while a browser is registered.
   # ---------------------------------------------------------------------------
   snodra-event-browser:
-    image: snodra/snodra-event-browser:0.3.4
+    image: snodra/snodra-event-browser:0.4.0
     environment:
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
       SNODRA_KAFKA_BOOTSTRAP: kafka:19092
