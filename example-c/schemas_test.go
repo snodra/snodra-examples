@@ -40,6 +40,7 @@ func declaredApp(t *testing.T) snodra.Contracts {
 		registerEvents(app, newEventsSeen(), payments),
 		registerAudit(app, newAudit()),
 		registerPayments(app, payments),
+		registerGateway(app, newPartner("http://partner.test", testReplyWebhook, testReplyTopic)),
 		registerPaymentSaga(app, payments),
 		registerFacts(app, "example-c", "test", payments),
 	} {

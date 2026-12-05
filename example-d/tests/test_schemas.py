@@ -1,5 +1,5 @@
 """The shared schemas (contracts/messages.md, "Which types have schema files"): the library's contracts carry the
-checked-in files byte for byte, and every file there is declared."""
+checked-in files structurally, the embedded copies are byte-identical, and every file there is declared."""
 
 import json
 from pathlib import Path
@@ -10,13 +10,30 @@ from example_d.audit import Audit, register_audit
 from example_d.coin import Coin, register_coin
 from example_d.events import EventsSeen, register_events
 from example_d.facts import register_facts
-from example_d.partner import Partner, register_carrier
+from example_d.partner import Partner, register_carrier, register_partner_topic
 from example_d.schemas import DECLARED, SCHEMAS
 from example_d.shared import Shared, register_shared
 from example_d.shipment_saga import register_shipment_saga
 from example_d.shipments import Shipments, register_shipments
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "schemas"
+
+
+class _PartnerTopic:
+    """The provider shape register_partner_topic needs; it is never subscribed."""
+
+    name = "partner"
+
+    @property
+    def source(self) -> str:
+        return "partner.test"
+
+    @property
+    def subscription(self) -> str:
+        return "example-d.external.partner"
+
+    async def subscribe(self) -> None:
+        raise NotImplementedError
 
 
 def declared_app() -> snodra.App:
@@ -31,6 +48,7 @@ def declared_app() -> snodra.App:
     register_shared(app, Shared("example-d", "test"))
     register_shipments(app, shipments)
     register_carrier(app, Partner("http://carrier.test", "http://example-d:8080/partner/webhook", "partner.test"))
+    register_partner_topic(app, _PartnerTopic())
     register_shipment_saga(app, shipments)
     register_facts(app, "example-d", "test", shipments)
     register_events(app, EventsSeen(), shipments)
@@ -52,6 +70,9 @@ def test_schemas_match_contracts() -> None:
             if path is None:
                 continue
             assert path.name == type_name + suffix, path
+            assert (SCHEMAS / path.name).read_bytes() == (CONTRACTS / path.name).read_bytes(), (
+                f"{path.name} differs from the embedded copy"
+            )
             expected = json.loads((CONTRACTS / path.name).read_bytes())
             if type_name in messages:
                 actual = (
