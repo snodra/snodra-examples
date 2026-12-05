@@ -1,6 +1,7 @@
-"""The shipment saga shipping.Shipment (contracts/messages.md, "The story's sagas"), on an app started on the library's
-in-memory stores (its hub is never reached: the saga's own commands are answered in-process), against a fake carrier.
-These tests wait for the saga's real deadlines (the first poll after 2 s, the delivery 3 s after the dispatch)."""
+"""The shipment saga shipping.Shipment (contracts/messages.md, "The story's sagas"): the live-app tests run on the
+library's in-memory stores (its hub is never reached) against a fake carrier and wait for the real deadlines (the
+first poll after 2 s, the delivery 3 s after the dispatch); the pure saga cases use the library's fixture on a fake
+clock."""
 
 import asyncio
 import json
@@ -12,7 +13,6 @@ import httpx2
 import pytest
 import snodra
 from snodra.testing import SagaFixture
-from snodra.testing.saga import FailureReason
 
 from example_d.events import EventsSeen, register_events
 from example_d.partner import Partner, register_carrier
@@ -263,7 +263,7 @@ async def test_a_failed_delivery_cancels_the_shipment() -> None:
     )
     await fixture.when_event(LabelReady(shipment_id="ship-3", customer="webhook-ada"))
     await fixture.when_time_elapses(timedelta(seconds=3))
-    await fixture.when_command_failed(MarkDelivered(shipment_id="ship-3"), FailureReason.FAILED)
+    await fixture.when_command_failed(MarkDelivered(shipment_id="ship-3"), snodra.FailureReason.FAILED)
     fixture.expect_saga_ended()
     assert (shipments.get("ship-3").status, shipments.get("ship-3").reason) == (CANCELLED, "FAILED")
 
