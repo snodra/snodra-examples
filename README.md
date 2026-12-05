@@ -27,7 +27,7 @@ This repository shows that in practice. It holds four example services, `example
 external partner, the message and HTTP contracts they all follow, a Docker Compose sandbox and an end-to-end test
 suite. Every service serves the same HTTP API and the same kinds of messages: a small "toy" of its own (a command, a
 query and an event), calls to its neighbour in a ring, five queries shared by all four services, an audit processor
-with dead letters, and, for `example-a` and `example-b`, a saga that talks to the partner.
+with dead letters, and a partner saga on each of the four services.
 
 On top of that runs an **order story** across the four services. `example-a` takes orders, `example-b` keeps the
 stock, `example-c` takes the payments and `example-d` ships them; each domain has its commands, queries and events, and
@@ -132,11 +132,11 @@ run with the default pace, within 10 minutes of `make up` returning:
   fulfilment saga's `stock.ReserveStock`, `payments.AuthorizePayment`, `payments.CapturePayment` and
   `shipping.CreateShipment` to the other three and its own `orders.ConfirmOrder` and `orders.CompleteOrder`; the
   partner sagas' commands to their own service (`examples.PrintPostcard`, `examples.PrintBanner`,
-  `stock.OrderFromSupplier`, `stock.Restock`, `payments.SubmitToGateway`, `payments.PollGateway`,
-  `shipping.RequestLabel`, `shipping.PollCarrier`, `shipping.MarkDelivered`); and, from the first round whose value has
-  the prefix `poll-` (rounds 1, 5, 9 and so on), the polls of the sagas that poll only for such a value:
-  `examples.PollPrintJob` (`example-a`'s toy), `examples.PollBannerJob` (`example-b`'s toy) and `stock.PollSupplier`
-  (`example-b`'s SKU);
+  `stock.OrderFromSupplier`, `stock.Restock`, `payments.SubmitToGateway`, `shipping.RequestLabel`,
+  `shipping.MarkDelivered`); and,
+  from the first round whose value has the prefix `poll-` (rounds 1, 5, 9 and so on), the polls of the sagas that poll
+  only for such a value: `examples.PollPrintJob` (`example-a`'s toy), `examples.PollBannerJob` (`example-b`'s toy),
+  `stock.PollSupplier` (`example-b`'s SKU), `payments.PollGateway` and `shipping.PollCarrier` (the story customers);
 - **with traffic once an order is cancelled:** `orders.CancelOrder` and `stock.ReleaseStock` from round 2 of
   `example-a` (out of stock), `payments.RefundPayment` from its round 3 (declined). Orders are cancelled in the rounds
   where `r % 6` is 2, 3 and 5 and refunded in 3 and 5, so these types come back several times in every six rounds and
