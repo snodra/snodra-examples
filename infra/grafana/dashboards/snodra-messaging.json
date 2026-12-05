@@ -683,7 +683,7 @@
       "type": "timeseries",
       "id": 12,
       "title": "Lag per processor",
-      "description": "Records behind, summed over the processor's partitions, each partition once: the highest value any instance exports for it. Prometheus keeps a series that stops at its last value for 5 minutes (no staleness over OTLP), so after a rebalance or a restart the old owner's last value may still show next to the new owner's; the libraries export a partition that left an instance as 0 once.",
+      "description": "Records behind, summed over the processor's segments, each segment once: the highest value any instance exports for it. Prometheus keeps a series that stops at its last value for 5 minutes (no staleness over OTLP), so after a rebalance or a restart the old owner's last value may still show next to the new owner's; the libraries export a segment that left an instance as 0 once.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -701,7 +701,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (job, processor) (max by (job, processor, partition) (last_over_time(snodra_processor_lag{job=~\"$job\", instance=~\"$instance\", processor=~\"$processor\"}[$instance_seen])))",
+          "expr": "sum by (job, processor) (max by (job, processor, segment) (last_over_time(snodra_processor_lag{job=~\"$job\", instance=~\"$instance\", processor=~\"$processor\"}[$instance_seen])))",
           "legendFormat": "{{job}} {{processor}}",
           "range": true,
           "instant": false
