@@ -2,9 +2,10 @@
 
 import pytest
 import snodra
+from fastapi.testclient import TestClient
 
-from example_d.deadletters import DeadLetterControl
-from example_d.http import ApiError
+from example_d.deadletters import DeadLetterControl, dead_letter_routes
+from example_d.http import ApiError, build_http
 
 
 def letter(
@@ -78,6 +79,7 @@ class FakeLetters:
         self.retried = snodra.RetryAllOutcome(retried=1, failed=2, blocked=3, skipped=4)
         self.discarded = {"audit:snodra.events:0:42": True}
         self.calls: list[str] = []
+        self.list_error: BaseException | None = None
 
     def _filtered(self, processor: str | None) -> list[snodra.DeadLetter]:
         letters = [item for item in self.all if processor is None or item.processor == processor]
@@ -85,6 +87,8 @@ class FakeLetters:
 
     async def list(self, processor: str | None = None, limit: int = 100) -> list[snodra.DeadLetter]:
         self.calls.append(f"list {processor!r} {limit}")
+        if self.list_error is not None:
+            raise self.list_error
         return self._filtered(processor)[:limit]
 
     async def count(self, processor: str | None = None) -> int:
@@ -181,3 +185,27 @@ async def test_a_discard_says_whether_the_letter_was_there() -> None:
     assert await c.discard("audit:snodra.events:0:42") is True
     assert await c.discard("audit:snodra.events:0:99") is False
     assert await c.discard("orders:snodra.events:0:1") is False
+
+
+def test_the_http_limit_reaches_the_library() -> None:
+    fake = FakeLetters()
+    http = build_http(lambda: {}, [dead_letter_routes(control(fake))])
+    with TestClient(http) as client:
+        response = client.get("/audit/dead-letters", params={"processor": "audit", "limit": 250})
+    assert response.status_code == 200, response.text
+    assert fake.calls[-1] == "list 'audit' 250"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (ValueError("processor orders does not run here"), 400, "BAD_REQUEST"),
+        (snodra.DeadLettersNotKept("no message store"), 503, "UNAVAILABLE"),
+    ],
+)
+async def test_a_library_refusal_is_mapped(error: BaseException, status: int, code: str) -> None:
+    fake = FakeLetters()
+    fake.list_error = error
+    with pytest.raises(ApiError) as e:
+        await control(fake).list("audit", 10)
+    assert (e.value.status, e.value.code) == (status, code)

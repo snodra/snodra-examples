@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"sync"
 	"testing"
@@ -21,6 +23,7 @@ type fakeLetters struct {
 	retries   map[string]snodra.RetryResult
 	retried   snodra.RetryAllResult
 	discarded map[string]bool
+	listErr   error
 }
 
 func (f *fakeLetters) filtered(processor string) []snodra.DeadLetter {
@@ -43,6 +46,9 @@ func (f *fakeLetters) List(_ context.Context, processor string, limit int) ([]sn
 	f.mu.Lock()
 	f.calls = append(f.calls, fmt.Sprintf("list %q %d", processor, limit))
 	f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	letters := f.filtered(processor)
 	if len(letters) > limit {
 		letters = letters[:limit]
@@ -164,6 +170,40 @@ func TestAListLargerThanAHundredIsNotCut(t *testing.T) {
 	}
 	if len(got) != 150 {
 		t.Errorf("%d letters, want all 150", len(got))
+	}
+}
+
+func TestTheListLimitReachesTheLibrary(t *testing.T) {
+	letters := newFakeLetters()
+	s := &server{letters: control(letters)}
+	request := httptest.NewRequest(http.MethodGet, "/audit/dead-letters?processor=audit&limit=250", nil)
+
+	status, _, err := s.listLetters(request)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("%d, %v", status, err)
+	}
+	if got, want := letters.calls[len(letters.calls)-1], `list "audit" 250`; got != want {
+		t.Errorf("last library call %q, want %q", got, want)
+	}
+}
+
+func TestALibraryRefusalIsMapped(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("%w: processor orders does not run here", snodra.ErrInvalid), http.StatusBadRequest, "BAD_REQUEST"},
+		{fmt.Errorf("%w: no message store", snodra.ErrDeadLettersNotKept), http.StatusServiceUnavailable, "UNAVAILABLE"},
+	}
+	for _, tc := range cases {
+		letters := newFakeLetters()
+		letters.listErr = tc.err
+		_, err := control(letters).list(context.Background(), "audit", 10)
+		var api *apiError
+		if !errors.As(err, &api) || api.Status != tc.status || api.Code != tc.code {
+			t.Errorf("%v: %v", tc.err, err)
+		}
 	}
 }
 
