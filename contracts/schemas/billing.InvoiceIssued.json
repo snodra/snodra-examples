@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "billing.InvoiceIssued",
+  "type": "object",
+  "properties": {
+    "invoiceId": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    },
+    "customer": {
+      "type": "string"
+    },
+    "sku": {
+      "type": "string"
+    },
+    "amount": {
+      "type": "integer"
+    },
+    "number": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "amount",
+    "at",
+    "customer",
+    "invoiceId",
+    "number",
+    "orderId",
+    "sku"
+  ]
+}

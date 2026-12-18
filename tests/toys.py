@@ -17,6 +17,7 @@ TOYS = {
     "example-b": Toy("examples.Shout", "examples.Reverse", "text", "examples.TextShouted"),
     "example-c": Toy("examples.RollDice", "examples.CountRolls", "player", "examples.DiceRolled"),
     "example-d": Toy("examples.FlipCoin", "examples.CountFlips", "caller", "examples.CoinFlipped"),
+    "example-e": Toy("examples.CheckPalindrome", "examples.CountPalindromes", "word", "examples.PalindromeChecked"),
 }
 
 
@@ -26,7 +27,7 @@ def upper_ascii(text: str) -> str:
 
 
 def check_command_reply(owner: str, value: str, reply: dict) -> None:
-    """The reply of the owner's toy command for `value`: GreetingAccepted, Shouted, Roll or Flip."""
+    """The reply of the owner's toy command for `value`: GreetingAccepted, Shouted, Roll, Flip or Palindrome."""
     if owner == "example-a":
         assert set(reply) == {"id", "name"}, reply
         assert reply["name"] == value, reply
@@ -35,6 +36,8 @@ def check_command_reply(owner: str, value: str, reply: dict) -> None:
         assert reply == {"text": upper_ascii(value)}
     elif owner == "example-c":
         assert reply == {"player": value, "value": len(value) % 6 + 1}
+    elif owner == "example-e":
+        assert reply == {"word": value, "palindrome": value == value[::-1]}
     else:
         assert reply == {"caller": value, "side": "heads" if len(value) % 2 == 0 else "tails"}
 

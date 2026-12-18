@@ -1,5 +1,5 @@
 """GET /events/seen (contracts/http.md): the toy events a service's `default` processor handled. Every service consumes
-the five toy events, so each one sees its own and, across the ring, everyone else's. The hubs show the same from their
+the six toy events, so each one sees its own and, across the ring, everyone else's. The hubs show the same from their
 side: the service's `default` and `audit` processors (`GET /api/v1/processors`), and the events it publishes, found
 by the event browser (`GET /api/v1/events`)."""
 
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.parity
 
 TOY_EVENTS = {
     "examples.GreetingDelivered", "examples.TextShouted", "examples.TextReversed", "examples.DiceRolled",
-    "examples.CoinFlipped",
+    "examples.CoinFlipped", "examples.PalindromeChecked",
 }
 # What a service's /toy/command and /toy/query publish: its toy's event, and for example-b also TextReversed (the event
 # of its query, Reverse). Every one is keyed by the value sent (contracts/messages.md).
@@ -98,7 +98,7 @@ def test_event_browser_finds_toy_events(service, hub, hub2):
 
 
 @pytest.mark.ring
-@pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all four services")
+@pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all five services")
 def test_every_service_sees_every_story_event(service):
     """One order, placed on example-a for a fresh SKU of which it takes 85 (the stock goes low and is restocked), runs
     to COMPLETED; every service has then seen the nine events of the order and the SKU's low-stock and restock."""

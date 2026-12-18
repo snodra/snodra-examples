@@ -1,4 +1,4 @@
-"""What the story's tests share (contracts/http.md, "The story"): the four domains' resources, one way to create a
+"""What the story's tests share (contracts/http.md, "The story"): the five domains' resources, one way to create a
 record in each, placing an order and waiting for its end, and the waiting and the event browser lookups the tests
 use."""
 
@@ -15,13 +15,14 @@ STORY_EVENTS = [
     "stock.StockReserved", "stock.StockReleased", "stock.StockRestocked", "stock.StockLow",
     "payments.PaymentAuthorized", "payments.PaymentDeclined", "payments.PaymentCaptured", "payments.PaymentRefunded",
     "shipping.ShipmentCreated", "shipping.ShipmentDispatched", "shipping.ShipmentDelivered", "shipping.ShipmentCancelled",
+    "billing.InvoiceIssued", "billing.InvoiceVoided", "billing.CreditNoteIssued",
 ]
 
 
 @dataclass(frozen=True)
 class Domain:
     service: str
-    path: str  # the resource: /orders, /stock, /payments, /shipments
+    path: str  # the resource: /orders, /stock, /payments, /shipments, /invoices
     id_field: str  # the field that names a record in the bodies
     created: int  # the status of a create
     first_event: str  # the event a create publishes first
@@ -36,6 +37,8 @@ DOMAINS = {
                         frozenset({"PENDING", "AUTHORIZED"})),
     "example-d": Domain("example-d", "/shipments", "shipmentId", 202, "shipping.ShipmentCreated",
                         frozenset({"CREATED", "DISPATCHED", "DELIVERED"})),
+    "example-e": Domain("example-e", "/invoices", "invoiceId", 202, "billing.InvoiceIssued",
+                        frozenset({"PENDING", "ISSUED", "VOIDED", "CREDITED", "FAILED"})),
 }
 
 
@@ -50,6 +53,10 @@ def create(client, name: str, ident: str, **fields) -> httpx.Response:
     if name == "example-c":
         body = {"paymentId": ident, "orderId": f"ord-{ident}", "customer": "ada", "amount": 10} | fields
         return client.post("/payments", json=body)
+    if name == "example-e":
+        body = {"invoiceId": ident, "orderId": f"ord-{ident}", "paymentId": f"pay-{ident}", "customer": "ada",
+                "sku": "widget", "amount": 10} | fields
+        return client.post("/invoices", json=body)
     body = {"shipmentId": ident, "orderId": f"ord-{ident}", "customer": "ada", "sku": "widget", "quantity": 1} | fields
     return client.post("/shipments", json=body)
 

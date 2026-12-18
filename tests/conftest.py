@@ -1,8 +1,8 @@
 """Shared fixtures of the sandbox tests. The tests speak HTTP only: to the example services and to the hubs' JSON API.
 
 Environment:
-  EXAMPLE_A_URL ... EXAMPLE_D_URL   the services' base URLs (default http://localhost:8091 ... 8094)
-  EXAMPLES_SERVICES                 the services that run, comma-separated (default all four)
+  EXAMPLE_A_URL ... EXAMPLE_E_URL   the services' base URLs (default http://localhost:8091 ... 8094, 8096)
+  EXAMPLES_SERVICES                 the services that run, comma-separated (default all five)
   HUB_URL, HUB2_URL                 the hubs' HTTP base URLs (default http://localhost:7001 and 7011)
   GRAFANA_URL                       Grafana's base URL (default http://localhost:<GRAFANA_PORT>, GRAFANA_PORT 3000)
   COMPOSE_PROJECT_NAME              the compose project the sandbox helpers and `test_clean` act on (default
@@ -29,16 +29,20 @@ DEFAULT_URLS = {
     "example-b": "http://localhost:8092",
     "example-c": "http://localhost:8093",
     "example-d": "http://localhost:8094",
+    "example-e": "http://localhost:8096",
 }
 
-NEIGHBOUR = {"example-a": "example-b", "example-b": "example-c", "example-c": "example-d", "example-d": "example-a"}
+NEIGHBOUR = {
+    "example-a": "example-b", "example-b": "example-c", "example-c": "example-d", "example-d": "example-e",
+    "example-e": "example-a",
+}
 
 MARKERS = {
     "parity": "the behaviour every example service has in common",
     "platform": "what the hubs and Grafana show of the running services, checked once for all of them",
     "ring": "calls between neighbours: needs the neighbour running too",
     "sagas": "the sagas that talk to fake-partner",
-    "story": "the order story: the four domains and whole orders",
+    "story": "the order story: the five domains and whole orders",
     "schedule": "the built-in schedule (recreates the example services with a fast schedule, then makes the sandbox quiet)",
     "disruptive": "stops, scales or recreates containers",
     "clean": "brings the sandbox down (make test-clean)",

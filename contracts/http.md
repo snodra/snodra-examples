@@ -1,7 +1,8 @@
 # HTTP contract
 
-The HTTP API that every example service serves, the same in every language: `example-a`, `example-b`, `example-c`
-and `example-d`, on the host ports 8091, 8092, 8093 and 8094 by default (`EXAMPLE_A_PORT` … `EXAMPLE_D_PORT`). The
+The HTTP API that every example service serves, the same in every language: `example-a`, `example-b`, `example-c`,
+`example-d` and `example-e`, on the host ports 8091, 8092, 8093, 8094 and 8096 by default (`EXAMPLE_A_PORT` …
+`EXAMPLE_E_PORT`; 8095 is `fake-partner`'s). The
 message types it sends and answers are in [messages.md](messages.md), the protocol of `fake-partner` in
 [partner.md](partner.md). The tests in `tests/` speak only this API.
 
@@ -20,7 +21,7 @@ integer body field), is a 400. No service converts one JSON type into another. T
 and keep their own rules.
 
 Each service has a **neighbour**, the next one in the ring: `example-a` → `example-b` → `example-c` → `example-d` →
-`example-a`.
+`example-e` → `example-a`.
 
 **`instance`**, wherever a service writes it (`/info`, the replies of the shared queries, counters, rows), is the
 instance's host name: the container's `HOSTNAME`, or `local` when there is none.
@@ -42,7 +43,7 @@ Every error answer has this body, except `POST /printer/webhook` and `POST /part
 | Status | `error` | When |
 |---|---|---|
 | 400 | `BAD_REQUEST` | a parameter or a body the service refuses: missing, blank, negative or not a number where a number is wanted, a body that is not JSON, or a body field of another JSON type than its endpoint names (`value` not a string, `key` given as a number, an integer given as a string, a boolean, `null` or a number with a fractional part) |
-| 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome, an order, payment or shipment the instance does not know) |
+| 404 | `NOT_FOUND` | no such resource (an unknown path, a dead letter, a postcard or banner outcome, an order, payment, shipment or invoice the instance does not know) |
 
 and, when a request through the hub fails, the name of the hub's error code (`ErrorCode` of the hub protocol), or
 `UNAVAILABLE` when the service has no connection to any hub:
@@ -75,8 +76,8 @@ What the service is and how it stands with the hub.
 
 | Field | Value |
 |---|---|
-| `service` | the service's name, `example-a` … `example-d` |
-| `language` | `kotlin`, `rust`, `go` or `python` (table below) |
+| `service` | the service's name, `example-a` … `example-e` |
+| `language` | `kotlin`, `rust`, `go`, `python` or `typescript` (table below) |
 | `library` | the published name of the Snodra library the service is built on (table below) |
 | `libraryVersion` | that library's version as the build resolved it, `MAJOR.MINOR.PATCH` with no leading `v` (Go's `v0.22.0` is written `0.22.0`) |
 | `instance` | this instance's host name (`HOSTNAME`, `local` when there is none) |
@@ -90,6 +91,7 @@ What the service is and how it stands with the hub.
 | example-b | `rust` | `snodra-messaging` (the crate) |
 | example-c | `go` | `github.com/snodra/snodra-messaging-go` (the module path) |
 | example-d | `python` | `snodra-messaging` (the PyPI distribution) |
+| example-e | `typescript` | `snodra-messaging` (the npm package) |
 
 ## The ring and the toy
 
@@ -100,7 +102,8 @@ The toys are in [messages.md, The toys](messages.md#the-toys). Each service send
 | example-a | `examples.Shout`, `examples.Reverse` (`text`) | `examples.SendGreeting`, `examples.CountGreetings` (`name`) |
 | example-b | `examples.RollDice`, `examples.CountRolls` (`player`) | `examples.Shout`, `examples.Reverse` (`text`) |
 | example-c | `examples.FlipCoin`, `examples.CountFlips` (`caller`) | `examples.RollDice`, `examples.CountRolls` (`player`) |
-| example-d | `examples.SendGreeting`, `examples.CountGreetings` (`name`) | `examples.FlipCoin`, `examples.CountFlips` (`caller`) |
+| example-d | `examples.CheckPalindrome`, `examples.CountPalindromes` (`word`) | `examples.FlipCoin`, `examples.CountFlips` (`caller`) |
+| example-e | `examples.SendGreeting`, `examples.CountGreetings` (`name`) | `examples.CheckPalindrome`, `examples.CountPalindromes` (`word`) |
 
 The `value` becomes the one field of the message. A missing or blank `value`, or a `value` that is not a JSON string,
 is a 400 `BAD_REQUEST`; a failed request answers as in [Errors](#errors).
@@ -117,6 +120,7 @@ What a toy query answers, by owner (for `/toy/query` on that service, and `/ring
 | example-b | `examples.Reverse` | `{"text"}`: the value reversed. **No count**: a test of example-b checks the reversed text |
 | example-c | `examples.CountRolls` | `{"player", "count"}`: how many rolls for `player` this instance handled |
 | example-d | `examples.CountFlips` | `{"caller", "count"}`: how many flips for `caller` this instance handled |
+| example-e | `examples.CountPalindromes` | `{"word", "count"}`: how many palindrome checks for `word` this instance handled |
 
 ### POST /ring/command
 
@@ -171,7 +175,7 @@ query to any instance, which answers its own count, as it does for `/ring/query`
 ## GET /events/seen?type=&contains=
 
 The toy events (`examples.GreetingDelivered`, `examples.TextShouted`, `examples.TextReversed`, `examples.DiceRolled`,
-`examples.CoinFlipped`) and the sixteen story events ([messages.md, Plain event handlers](messages.md#plain-event-handlers))
+`examples.CoinFlipped`, `examples.PalindromeChecked`) and the nineteen story events ([messages.md, Plain event handlers](messages.md#plain-event-handlers))
 that this instance's `default` processor handled, newest last. The instance keeps the last 200 in memory; the filters
 apply to those.
 
@@ -325,7 +329,8 @@ sees the value it expects rather than expecting it at once. While one subscripti
   {"service": "example-a", "instance": "1a2b3c4d5e6f", "open": 1},
   {"service": "example-b", "instance": "3f2a9c1d0b7e", "open": 1},
   {"service": "example-c", "instance": "9d8e7f6a5b4c", "open": 1},
-  {"service": "example-d", "instance": "7c6b5a4d3e2f", "open": 1}
+  {"service": "example-d", "instance": "7c6b5a4d3e2f", "open": 1},
+  {"service": "example-e", "instance": "5e4d3c2b1a0f", "open": 1}
 ]
 ```
 
@@ -469,15 +474,15 @@ version):
 
 Discards one letter: 200 with no body; 404 `NOT_FOUND` when there is no such letter.
 
-## Partner sagas (all four)
+## Partner sagas (all five)
 
 Every service takes the partner's answer by webhook, by topic or by poll. `example-a` (the postcard saga) and
-`example-b` (the banner saga) serve `POST /printer/webhook`; `example-c` (the payment saga) and `example-d` (the shipment
-saga) serve `POST /partner/webhook`. The sagas and their message types are in [messages.md, Partner
+`example-b` (the banner saga) serve `POST /printer/webhook`; `example-c` (the payment saga), `example-d` (the shipment
+saga) and `example-e` (the invoicing saga) serve `POST /partner/webhook`. The sagas and their message types are in [messages.md, Partner
 sagas](messages.md#partner-sagas) and [messages.md, The story's sagas](messages.md#the-storys-sagas), the partner's
 side, the settings and the timings in [partner.md](partner.md): a greeting sent to `example-a` gets a postcard, a shout
 sent to `example-b` gets a banner, a payment sent to `example-c` is authorized or declined, a shipment sent to
-`example-d` is dispatched, and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) decides how
+`example-d` is dispatched, an invoice sent to `example-e` is issued, and the prefix of the name (`webhook-`, `topic-`, `poll-`, `silent-`, `crash-`) decides how
 `fake-partner` answers.
 
 ### POST /printer/webhook (example-a, example-b)
@@ -500,13 +505,14 @@ is `name`), or, for a restock job (`jobId` starting with `restock-`), into `stoc
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
 signature, **400** for a body that is no notification, **500** for any other failure (the partner retries).
 
-### POST /partner/webhook (example-c, example-d)
+### POST /partner/webhook (example-c, example-d, example-e)
 
-`fake-partner` tells the service the gateway answered a payment or the carrier made a shipment's label. The request is
-the same notification as `/printer/webhook`'s, verified the same way on the **raw body** before it is read
-([partner.md, The webhook](partner.md#the-webhook)): `example-c` turns it into
+`fake-partner` tells the service the gateway answered a payment, the carrier made a shipment's label or the invoicing
+authority accepted an invoice. The request is the same notification as `/printer/webhook`'s, verified the same way on
+the **raw body** before it is read ([partner.md, The webhook](partner.md#the-webhook)): `example-c` turns it into
 `payments.GatewayAnswered{paymentId: jobId, customer: name}`, `example-d` into
-`shipping.LabelReady{shipmentId: jobId, customer: name}`. `deliveryId` is the partner's id of the delivery: the service
+`shipping.LabelReady{shipmentId: jobId, customer: name}`, `example-e` into
+`billing.InvoiceReady{invoiceId: jobId, customer: name}`. `deliveryId` is the partner's id of the delivery: the service
 applies a delivery once, however often it is sent and whichever way (webhook or topic) it comes.
 
 The answers have no body: **200** for a new and for a repeated delivery, **401** for a missing or wrong secret or
@@ -546,7 +552,8 @@ handled the event; with several instances, ask each.
 ## The story
 
 The order story of [messages.md, The story](messages.md#the-story): `example-a` serves the orders, `example-b` the
-stock, `example-c` the payments, `example-d` the shipments, and all four serve `GET /scatter/order-facts`. What the
+stock, `example-c` the payments, `example-d` the shipments, `example-e` the invoices, and all five serve
+`GET /scatter/order-facts`. What the
 prefixes of `sku` and `customer` decide is in [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix), the
 values (stock, price, deadlines) in [messages.md, The story: values](messages.md#the-story-values).
 
@@ -562,11 +569,15 @@ values (stock, price, deadlines) in [messages.md, The story: values](messages.md
   `partner.example-c.events`.
 - **`example-d`: the partner answers by webhook, by topic or by poll.** A `poll-` customer's job is polled; a
   `webhook-`, `topic-` or unprefixed one's `shipping.LabelReady` arrives on `POST /partner/webhook` or on
-  `partner.example-d.events`.
+  `partner.example-d.events`. A dispatched shipment is delivered once its order is invoiced (`billing.InvoiceIssued`),
+  and cancelled `NOT_INVOICED` when no invoice is issued within `INVOICE_DEADLINE`.
+- **`example-e`: the partner answers by webhook, by topic or by poll.** A `poll-` customer's job is polled; a
+  `webhook-`, `topic-` or unprefixed one's `billing.InvoiceReady` arrives on `POST /partner/webhook` or on
+  `partner.example-e.events`. A `noinvoice-` customer's invoice is never submitted: it stays `PENDING`.
 - **Refused, 400 `BAD_REQUEST`:** a missing or blank string of a body, a blank id in the path, a missing `quantity` or
   `amount` or one below 1, a negative `take`, a `credit` below 1, a negative `updates`, a `timeoutMs` below 1. An
-  optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`) may be left out; given, it is a string
-  that is not blank.
+  optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`, `invoiceId`) may be left out; given,
+  it is a string that is not blank.
 - **Commands answer the handler's reply**, as received. A command the handler refuses (out of stock, a refused
   capture) is a 502 `HANDLER_ERROR`, and so is a command whose event cannot be published (its change taken back,
   [messages.md, A failed publish](messages.md#the-story-values)): sent again, it publishes then. The one exception is a
@@ -575,7 +586,7 @@ values (stock, price, deadlines) in [messages.md, The story: values](messages.md
   request answers as in [Errors](#errors).
 - **Routing keys.** An endpoint sends its command with the order's `orderId` as routing key when the request names it
   or the endpoint learned it (`…/capture` and `…/refund` ask `payments.GetPayment` first); otherwise with the id it has
-  (`sku` for a restock, `shipmentId` for a shipment's cancel or delivery).
+  (`sku` for a restock, `shipmentId` for a shipment's cancel or delivery, `invoiceId` for an invoice's void or credit).
 
 ### POST /orders (example-a)
 
@@ -602,12 +613,17 @@ Sends `orders.CancelOrder{orderId, reason: "REQUESTED", detail: ""}`. No request
 
 ### GET /orders/{orderId} (example-a)
 
-Sends `orders.GetOrder`. Answer, 200, the `Order`; 404 `NOT_FOUND` when its status is `UNKNOWN`:
+Sends `orders.GetOrder`, then `billing.GetInvoice{invoiceId: inv-<orderId>}` (to `example-e`): when the invoice's status
+is not `UNKNOWN`, its `status`, `number` and `creditNoteId` fill `invoiceStatus`, `invoiceNumber` and `creditNoteId`;
+when that query fails, the order keeps the values `example-a` recorded. Answer, 200, the `Order`; 404 `NOT_FOUND` when
+its status is `UNKNOWN`:
 
 ```json
 {"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "quantity": 2,
  "amount": 20, "status": "COMPLETED", "reason": "", "detail": "", "dispatched": true, "refunded": false,
- "stockReleased": false, "shipmentCancelled": false}
+ "stockReleased": false, "shipmentCancelled": false,
+ "invoiced": true, "invoiceStatus": "ISSUED", "invoiceNumber": "INV-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "creditNoteId": ""}
 ```
 
 ### POST /stock/{sku}/reserve (example-b)
@@ -748,10 +764,58 @@ Sends `shipping.GetShipment`. Answer, 200, the `Shipment`; 404 `NOT_FOUND` when 
  "orderCancelled": false}
 ```
 
+### POST /invoices (example-e)
+
+Sends `billing.IssueInvoice`; `invoiceId` is `inv-<orderId>` and `paymentId` `pay-<orderId>` when the request has none.
+`orderId`, `customer` and `sku` are required and not blank, `amount` an integer of at least 1. The handler asks
+`orders.GetOrder` and `payments.GetPayment` first ([messages.md, billing.IssueInvoice](messages.md#billingissueinvoice)),
+so a known order or payment supplies its own values. Request:
+
+```json
+{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue", "amount": 20,
+ "invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17"}
+```
+
+Answer, **202**, the reply (`PENDING`, or the current status of an invoice already known):
+
+```json
+{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "PENDING"}
+```
+
+### POST /invoices/{invoiceId}/void (example-e)
+
+Sends `billing.VoidInvoice{invoiceId, reason: "REQUESTED"}`. No request body. Answer, 200, the reply; 404 `NOT_FOUND`
+when its status is `UNKNOWN`:
+
+```json
+{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "VOIDED"}
+```
+
+### POST /invoices/{invoiceId}/credit (example-e)
+
+Sends `billing.CreditInvoice{invoiceId, reason: "REQUESTED"}`. No request body. Answer, 200, the reply (unchanged
+unless the invoice was `ISSUED`); 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "status": "CREDITED"}
+```
+
+### GET /invoices/{invoiceId} (example-e)
+
+Sends `billing.GetInvoice`. Answer, 200, the `Invoice`; 404 `NOT_FOUND` when its status is `UNKNOWN`:
+
+```json
+{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+ "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
+ "amount": 20, "status": "ISSUED", "number": "INV-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "reason": "",
+ "creditNoteId": "", "at": "2026-11-30T12:00:04.345Z"}
+```
+
 ### Lists: GET R?prefix=&take=0&credit=64
 
 Each service serves one on its resource `R`: `/orders` (`orders.ListOrders`), `/stock` (`stock.ListStock`),
-`/payments` (`payments.ListPayments`), `/shipments` (`shipping.ListShipments`). It streams the type with `{prefix}`
+`/payments` (`payments.ListPayments`), `/shipments` (`shipping.ListShipments`), `/invoices` (`billing.ListInvoices`).
+It streams the type with `{prefix}`
 (`prefix` optional, `""`: all) and collects the stream, then answers **200** `{"items": […], "count": n}`, the items in
 the order they arrived. `credit` is the credit window, as in `/stream/rows`; `take` above 0 stops the collector after
 that many items and cancels the stream (a normal end: 200 with at most `take` items). The stream's idle timeout is
@@ -762,7 +826,8 @@ that many items and cancels the stream (a normal end: 200 with at most `take` it
 ```json
 {"items": [{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
             "quantity": 2, "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false,
-            "refunded": false, "stockReleased": false, "shipmentCancelled": false}],
+            "refunded": false, "stockReleased": false, "shipmentCancelled": false,
+            "invoiced": false, "invoiceStatus": "", "invoiceNumber": "", "creditNoteId": ""}],
  "count": 1}
 ```
 
@@ -790,24 +855,36 @@ that many items and cancels the stream (a normal end: 200 with at most `take` it
  "count": 1}
 ```
 
+### GET /invoices?prefix=inv-&take=0&credit=64 (example-e)
+
+```json
+{"items": [{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+            "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+            "customer": "webhook-ada", "sku": "mug-blue", "amount": 20, "status": "PENDING",
+            "number": "", "reason": "", "creditNoteId": "", "at": "2026-11-30T12:00:03.345Z"}],
+ "count": 1}
+```
+
 ### Watches: GET R/{id}/watch?updates=1&timeoutMs=10000
 
 Each service serves one on its resource `R`: `/orders/{orderId}/watch` (`orders.WatchOrder`), `/stock/{sku}/watch`
 (`stock.WatchStockLevel`), `/payments/{paymentId}/watch` (`payments.WatchPayment`), `/shipments/{shipmentId}/watch`
-(`shipping.WatchShipment`). It subscribes to the type with the id, collects the initial result and then up to
-`updates` updates, and cancels the subscription, exactly as `/subscribe/counter`: the same parameters, refusals and
-answers, **200** `{"initial", "updates", "complete"}` or an error. An unknown order, payment or shipment is a 200 whose
-`initial.status` is `UNKNOWN`; an SKU never touched is a 200 whose `initial` is its initial level.
+(`shipping.WatchShipment`), `/invoices/{invoiceId}/watch` (`billing.WatchInvoice`). It subscribes to the type with
+the id, collects the initial result and then up to `updates` updates, and cancels the subscription, exactly as
+`/subscribe/counter`: the same parameters, refusals and answers, **200** `{"initial", "updates", "complete"}` or an
+error. An unknown order, payment, shipment or invoice is a 200 whose `initial.status` is `UNKNOWN`; an SKU never touched is a 200 whose `initial` is its initial level.
 
 ### GET /orders/{orderId}/watch?updates=1&timeoutMs=10000 (example-a)
 
 ```json
 {"initial": {"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
              "quantity": 2, "amount": 20, "status": "PLACED", "reason": "", "detail": "", "dispatched": false,
-             "refunded": false, "stockReleased": false, "shipmentCancelled": false},
+             "refunded": false, "stockReleased": false, "shipmentCancelled": false,
+             "invoiced": false, "invoiceStatus": "", "invoiceNumber": "", "creditNoteId": ""},
  "updates": [{"orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "customer": "webhook-ada", "sku": "mug-blue",
               "quantity": 2, "amount": 20, "status": "CONFIRMED", "reason": "", "detail": "", "dispatched": false,
-              "refunded": false, "stockReleased": false, "shipmentCancelled": false}],
+              "refunded": false, "stockReleased": false, "shipmentCancelled": false,
+              "invoiced": false, "invoiceStatus": "", "invoiceNumber": "", "creditNoteId": ""}],
  "complete": true}
 ```
 
@@ -843,14 +920,28 @@ answers, **200** `{"initial", "updates", "complete"}` or an error. An unknown or
  "complete": true}
 ```
 
-### GET /scatter/order-facts?orderId=ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17 (all four)
+### GET /invoices/{invoiceId}/watch?updates=1&timeoutMs=10000 (example-e)
+
+```json
+{"initial": {"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+             "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+             "customer": "webhook-ada", "sku": "mug-blue", "amount": 20, "status": "PENDING",
+             "number": "", "reason": "", "creditNoteId": "", "at": "2026-11-30T12:00:03.345Z"},
+ "updates": [{"invoiceId": "inv-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+              "orderId": "ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "paymentId": "pay-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17",
+              "customer": "webhook-ada", "sku": "mug-blue", "amount": 20, "status": "ISSUED",
+              "number": "INV-ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17", "reason": "", "creditNoteId": "", "at": "2026-11-30T12:00:04.345Z"}],
+ "complete": true}
+```
+
+### GET /scatter/order-facts?orderId=ord-5b0c2a1e-7d3f-4c9a-8e21-3f6b9a0d4c17 (all five)
 
 `examples.OrderFacts` `{orderId}` as a scatter-gather to every live instance of every service that serves it, with a
 deadline of 3 seconds for the whole gather; it ends when every target answered, or at the deadline. A missing or blank
 `orderId` is a 400. The answer is exactly as `/scatter/inventory`'s, **200** `{"parts", "failed", "timedOut"}`, each
 part's `result` an `OrderFactsAnswer` exactly as the handler wrote it
 ([messages.md, examples.OrderFacts](messages.md#examplesorderfacts)); a gather with no target at all is a 503
-`NO_HANDLER`. The example shows two of the four parts:
+`NO_HANDLER`. The example shows two of the five parts:
 
 ```json
 {
@@ -913,23 +1004,26 @@ the values of its earlier runs: example-b's banners and their outcomes are keyed
 
 The story steps place each domain's traffic of [The story](#the-story), every id built from `v`. `s` is the story
 value: `webhook-<v>` when `r % 4 == 0`, `poll-<v>` when `r % 4 == 1`, `topic-<v>` when `r % 4 == 2`, `v` otherwise.
-No round makes a `crash-` value, and the only `silent-` one is `example-a`'s customer of `r % 6 == 5`:
+No round makes a `crash-` value, and the only `silent-` one is `example-a`'s customer of `r % 7 == 5`:
 
 | Service | `story.command` | `story.query` |
 |---|---|---|
-| `example-a` | `POST /orders` with `orderId` `v`, `quantity` 1, and by `r % 6`: 0 and 1, customer `v` and SKU `sku-<v>` (paid and delivered); 2, customer `v` and SKU `out-<v>` (out of stock); 3, customer `declined-<v>` (declined); 4, customer `poll-<v>` (the slow partner); 5, customer `silent-<v>` (the silent partner: the order ends on its payment deadline); the SKU `sku-<v>` unless said | `GET /orders/<v>` |
+| `example-a` | `POST /orders` with `orderId` `v`, `quantity` 1, and by `r % 7`: 1 and 6, customer `v` and SKU `sku-<v>` (paid, invoiced and delivered); 2, customer `v` and SKU `out-<v>` (out of stock); 3, customer `declined-<v>` (declined); 4, customer `poll-<v>` (the slow partner; completes); 5, customer `silent-<v>` (the silent partner: the order ends on its payment deadline); 0, customer `noinvoice-<v>` (never invoiced: the order ends `CANCELLED`, `SHIPMENT_CANCELLED`, detail `NOT_INVOICED`, its invoice `VOIDED`); the SKU `sku-<v>` unless said | `GET /orders/<v>` |
 | `example-b` | `POST /stock/<s>/reserve` `{"orderId": v, "quantity": 85}`: a fresh SKU falls to the low level, so every round starts a restock saga, the supplier answering by the SKU's prefix | `GET /stock/<s>` |
 | `example-c` | `POST /payments` `{"paymentId": "pay-<v>", "orderId": v, "customer": s, "amount": 10}` | `GET /payments/pay-<v>` |
 | `example-d` | `POST /shipments` `{"shipmentId": "ship-<v>", "orderId": v, "customer": s, "sku": "widget", "quantity": 1}` | `GET /shipments/ship-<v>` |
+| `example-e` | `POST /invoices` `{"invoiceId": "inv-<v>", "orderId": v, "paymentId": "pay-<v>", "customer": s, "sku": "widget", "amount": 10}` | `GET /invoices/inv-<v>` |
 
-`example-a`'s orders walk the outcomes of [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix); the
-sixth outcome, a failing `audit` handler, is `audit.note`'s `fail-<v>` of `r % 6 == 0`.
+`example-a`'s orders walk the outcomes of [messages.md, Outcomes by prefix](messages.md#outcomes-by-prefix); a
+failing `audit` handler, the other outcome a round makes, is `audit.note`'s `fail-<v>` of `r % 6 == 0`, which parks a
+dead letter on each of the five services. A shipment `example-d`'s schedule creates for an order nobody invoices
+(`v` is no order of `example-a`'s) waits `INVOICE_DEADLINE` after its dispatch and is cancelled `NOT_INVOICED`.
 
 A step is ok when the call succeeds as the endpoint would answer 200 (or 202): an order that the story cancels later
-(out of stock, declined, the deadline) is an ok `story.command`. In the sandbox `story.command` and `story.query` both
+(out of stock, declined, the deadlines) is an ok `story.command`. In the sandbox `story.command` and `story.query` both
 go through a hub. With one instance of a service both reach it; with several (`make scale`) the command reaches the
-instance of its routing key and the query any instance, so a `story.query` of `example-a`, `example-c` or `example-d`
-may fail with 404 `NOT_FOUND`, and one of `example-b` may answer another instance's level, when the hub sends it
+instance of its routing key and the query any instance, so a `story.query` of `example-a`, `example-c`, `example-d` or
+`example-e` may fail with 404 `NOT_FOUND`, and one of `example-b` may answer another instance's level, when the hub sends it
 elsewhere. Each round logs one line, `schedule round=<r> outcome=<ok|failed> failed=<the failed steps, comma-separated>`
 (nothing after `failed=` when none failed). The service stops its schedule before it stops its hub connections: a round
 in flight when the service stops is dropped, neither recorded nor logged.

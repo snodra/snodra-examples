@@ -13,7 +13,7 @@ STABLE_FIELDS = ("instanceId", "clientVersion", "commandTypes", "queryTypes", "s
 
 def declared_by(service: str) -> list[str]:
     """The types `service` declares to the hub: the commands and queries it handles, the events it consumes."""
-    return [row.type for row in type_rows() if row.declared_by in (service, "all four")]
+    return [row.type for row in type_rows() if row.declared_by in (service, "all five")]
 
 
 @pytest.mark.parity
@@ -35,7 +35,7 @@ def test_catalogue_lists_every_contract(service, hub, hub2):
 
 
 @pytest.mark.platform
-def test_shared_types_have_four_owners(hub, hub2):
+def test_shared_types_have_five_owners(hub, hub2):
     shared = [row.type for row in type_rows() if row.kind.startswith("shared ")]
     assert len(shared) == 5, shared
 

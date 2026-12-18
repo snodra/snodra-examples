@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.PalindromeChecked",
+  "type": "object",
+  "properties": {
+    "word": {
+      "type": "string"
+    },
+    "palindrome": {
+      "type": "boolean"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "at",
+    "palindrome",
+    "word"
+  ]
+}

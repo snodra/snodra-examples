@@ -1,7 +1,7 @@
 # Partner protocol
 
 `fake-partner` is the sandbox's external partner: a fake printer, not a Snodra service (it has no Snodra library and
-never talks to a hub). One partner protocol serves four roles, and "printed" reads "done" in all of them:
+never talks to a hub). One partner protocol serves five roles, and "printed" reads "done" in all of them:
 
 | Role | Customer | Job |
 |---|---|---|
@@ -10,23 +10,25 @@ never talks to a hub). One partner protocol serves four roles, and "printed" rea
 | supplier | `example-b` (the restock saga, [messages.md](messages.md#the-storys-sagas)) | `{jobId: restock-<restockId>, name: <sku>}` |
 | payment gateway | `example-c` (the payment saga) | `{jobId: <paymentId>, name: <customer>}` |
 | carrier | `example-d` (the shipment saga) | `{jobId: <shipmentId>, name: <customer>}` |
+| invoicing/tax authority | `example-e` (the invoicing saga) | `{jobId: <invoiceId>, name: <customer>}` |
 
 This page fixes its HTTP API, how it answers, and what the services send and accept. The sagas' message types are in
 [messages.md, Partner sagas](messages.md#partner-sagas) and [The story's sagas](messages.md#the-storys-sagas), the
-services' endpoints in [http.md, Partner sagas](http.md#partner-sagas-all-four).
+services' endpoints in [http.md, Partner sagas](http.md#partner-sagas-all-five).
 
 `fake-partner` listens on the host port 8095 and, inside the sandbox network, at `http://fake-partner:8080`.
 
 ## Settings of the services
 
-All four services read the same partner variables: `example-a` and `example-b` (the printer's customers) and
-`example-c` and `example-d` (the gateway and the carrier), which take the answer the same three ways:
+All five services read the same partner variables: `example-a` and `example-b` (the printer's customers) and
+`example-c`, `example-d` and `example-e` (the gateway, the carrier and the invoicing authority), which take the answer
+the same three ways:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner` is (`http://fake-partner:8080` in the sandbox) |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret: a dev-only value shared with `fake-partner`, not a secret |
-| `PARTNER_REPLY_WEBHOOK` | `http://localhost:<the service's HTTP port>/partner/webhook` (`/printer/webhook` on `example-a` and `example-b`) | the service's own webhook as the partner reaches it, sent with every job (`http://example-a:<port>/printer/webhook` in the sandbox) |
+| `PARTNER_REPLY_WEBHOOK` | `http://localhost:<the service's HTTP port>/partner/webhook` (`/printer/webhook` on `example-a` and `example-b`) | the service's own webhook as the partner reaches it, sent with every job (`http://example-a:<port>/printer/webhook` in the sandbox; `http://example-e:8080/partner/webhook` for `example-e`) |
 | `PARTNER_TOPIC` | `partner.<service>.events` | the service's own reply topic, sent with every job and consumed by the service |
 
 ## The partner's API
@@ -43,9 +45,9 @@ submitted under it. Request:
 
 | Field | Value |
 |---|---|
-| `jobId` | the customer's id of the job: the greeting's `id` (postcards), `banner-<text>` (banners), `restock-<restockId>` (restocks), the `paymentId` (payments), the `shipmentId` (shipments) |
+| `jobId` | the customer's id of the job: the greeting's `id` (postcards), `banner-<text>` (banners), `restock-<restockId>` (restocks), the `paymentId` (payments), the `shipmentId` (shipments), the `invoiceId` (invoices) |
 | `name` | what is printed, and what decides how the partner answers (its prefix, below) |
-| `replyWebhook` | optional: where to post the notification. It must be an absolute `http` or `https` URL whose host is one of the partner's customers (the partner's setting `PARTNER_REPLY_HOSTS`, default `localhost`; in the sandbox `example-a`, `example-b`, `example-c` and `example-d`); any other is refused with 400 before anything is accepted |
+| `replyWebhook` | optional: where to post the notification. It must be an absolute `http` or `https` URL whose host is one of the partner's customers (the partner's setting `PARTNER_REPLY_HOSTS`, default `localhost`; in the sandbox `example-a`, `example-b`, `example-c`, `example-d` and `example-e`); any other is refused with 400 before anything is accepted |
 | `replyTopic` | optional: the topic to produce the notification to |
 
 **No reply target means no notification.** A job with no `replyWebhook` (a `webhook-` or unprefixed name) or no
@@ -61,6 +63,7 @@ What each customer sends:
 | `example-b`, restocks | `restock-<restockId>` | the SKU | `replyWebhook` and `replyTopic`, always |
 | `example-c` | the `paymentId` | the customer | `replyWebhook` and `replyTopic`, always |
 | `example-d` | the `shipmentId` | the customer | `replyWebhook` and `replyTopic`, always |
+| `example-e` | the `invoiceId` | the customer | `replyWebhook` and `replyTopic`, always |
 
 Answer, **200**:
 
@@ -113,7 +116,7 @@ its banner ended) gets a new one. The customer applies a delivery once by this i
 
 `POST <replyWebhook>` with the notification as the body, `Content-Type: application/json`, and the header
 `X-Snodra-Signature: sha256=<hex>`: the HMAC-SHA256 of the raw body bytes, keyed by the shared secret, in lowercase
-hexadecimal. `example-a` and `example-b` serve it at `/printer/webhook`, `example-c` and `example-d` at
+hexadecimal. `example-a` and `example-b` serve it at `/printer/webhook`, `example-c`, `example-d` and `example-e` at
 `/partner/webhook`.
 
 The service verifies it with its library's webhook verifier, on the raw body before reading it. Either header
@@ -134,31 +137,31 @@ tries again 2 seconds later, at most 10 tries in all, then gives up.
 On `replyTopic`, a Kafka record with the key `jobId`, the notification as its value (UTF-8 JSON) and no headers. The
 partner retries a failed produce like a webhook call. The service consumes its topic as an external source and turns
 each record into its answer event: `examples.PostcardPrinted`, `examples.BannerPrinted`, `stock.SupplierDelivered`,
-`payments.GatewayAnswered` or `shipping.LabelReady`, with `deliveryId` as the de-duplication key. The webhook and the
+`payments.GatewayAnswered`, `shipping.LabelReady` or `billing.InvoiceReady`, with `deliveryId` as the de-duplication key. The webhook and the
 topic feed one external source of the service, named `partner`, so one delivery applies once over both. That event is
 handed to the service's own handlers and saga inside the service and is not published to the event store; only the poll
 handler publishes its `…Printed`, `…Answered` or `…Ready` event ([messages.md](messages.md#examplespostcardprinted)).
 
 ## The saga's side
 
-Applies to the print, restock, payment and shipment sagas alike; all four submit with the service's reply webhook and
-reply topic, and poll a `poll-` job.
+Applies to the print, restock, payment, shipment and invoicing sagas alike; all of them submit with the service's
+reply webhook and reply topic, and poll a `poll-` job.
 
 - **Submit.** The saga's submit command (`examples.PrintPostcard`, `examples.PrintBanner`, `stock.OrderFromSupplier`,
-  `payments.SubmitToGateway`, `shipping.RequestLabel`) is handled by an idempotent handler of the service that calls
+  `payments.SubmitToGateway`, `shipping.RequestLabel`, `billing.SubmitInvoice`) is handled by an idempotent handler of the service that calls
   `POST /jobs` with `Idempotency-Key` set to the command's `idempotency-key` header (`<sagaId>:<seq>`, given by the
   library's saga relay), so a command the relay sends twice prints once. The job names the service's `replyWebhook`
   and `replyTopic`, whatever the name's prefix: the partner chooses the target by the prefix, not the customer.
 - **Poll.** For a `poll-` name the saga sends its poll command (`examples.PollPrintJob`, `examples.PollBannerJob`,
-  `stock.PollSupplier`, `payments.PollGateway`, `shipping.PollCarrier`) every 2 seconds with `attempt` 1, 2, …, and
-  its handler calls `GET /jobs/{jobId}` once per attempt (idempotent by `jobId` and `attempt`) and publishes the
-  saga's answer event (`…Printed`, `stock.SupplierDelivered`, `payments.GatewayAnswered`, `shipping.LabelReady`) when
-  the status is `DONE`. A 404 does nothing. A `webhook-`, `topic-` or unprefixed job is not polled: its answer arrives
-  on the webhook or the reply topic.
+  `stock.PollSupplier`, `payments.PollGateway`, `shipping.PollCarrier`, `billing.PollInvoice`) every 2 seconds with
+  `attempt` 1, 2, …, and its handler calls `GET /jobs/{jobId}` once per attempt (idempotent by `jobId` and `attempt`)
+  and publishes the saga's answer event (`…Printed`, `stock.SupplierDelivered`, `payments.GatewayAnswered`,
+  `shipping.LabelReady`, `billing.InvoiceReady`) when the status is `DONE`. A 404 does nothing. A `webhook-`, `topic-`
+  or unprefixed job is not polled: its answer arrives on the webhook or the reply topic.
 - **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes its failure (the `…Failed`
-  event, `stock.RestockFailed`, `payments.PaymentDeclined`, `shipping.ShipmentCancelled`) with `reason` `TIMEOUT` and
-  ends ([messages.md, The story's sagas](messages.md#the-storys-sagas) for the story's three). The answer event ends it
-  earlier and cancels its deadlines.
+  event, `stock.RestockFailed`, `payments.PaymentDeclined`, `shipping.ShipmentCancelled`, `billing.InvoiceFailed`) with
+  `reason` `TIMEOUT` and ends ([messages.md, The story's sagas](messages.md#the-storys-sagas) for the story's four). The
+  answer event ends it earlier and cancels its deadlines.
 - **The partner's errors**, as the handler classifies them: the connection was never made (refused, connect timeout,
   unknown host), a 5xx or a 429 are retryable (the saga relay sends the command again later); another 4xx is a
   permanent failure; a connection that broke **after** the submit went out (a `crash-` job) leaves the outcome unknown,

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "billing.CreditNoteIssued",
+  "type": "object",
+  "properties": {
+    "creditNoteId": {
+      "type": "string"
+    },
+    "invoiceId": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    },
+    "amount": {
+      "type": "integer"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "amount",
+    "at",
+    "creditNoteId",
+    "invoiceId",
+    "orderId",
+    "reason"
+  ]
+}
