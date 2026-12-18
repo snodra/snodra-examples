@@ -1,4 +1,4 @@
-# The Snodra examples sandbox: two hubs, the event browser, Kafka, MongoDB, PostgreSQL and Grafana (otel-lgtm).
+# The Snodra examples sandbox: two hubs, the event browser, Kafka, MongoDB, PostgreSQL, MySQL and Grafana (otel-lgtm).
 #
 # Use it through the Makefile at the repository root (`make up`, `make down`, ...), which runs
 # scripts/dev-hub-pki.sh first and always names the compose project `snodra-examples`:
@@ -6,8 +6,8 @@
 #   docker compose -p snodra-examples -f infra/compose.yaml up -d --build --wait
 #
 # Containers are named snodra-examples-<service>-<n>. Every published port comes from an environment variable with
-# the default shown next to it; set the variable when the port is taken on the host. Kafka, MongoDB, PostgreSQL and
-# the OTLP receiver are reached inside the compose network only.
+# the default shown next to it; set the variable when the port is taken on the host. Kafka, MongoDB, PostgreSQL, MySQL
+# and the OTLP receiver are reached inside the compose network only.
 
 name: snodra-examples
 
@@ -15,6 +15,7 @@ volumes:
   kafka-data:
   mongodb-data:
   postgres-data:
+  mysql-data:
   otel-lgtm-data:
 
 services:
@@ -80,7 +81,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        for service in example-a example-b example-c example-d; do
+        for service in example-a example-b example-c example-d example-e; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 \
             --create --if-not-exists --topic "partner.$$service.events" \
             --partitions 1 --replication-factor 1 \
@@ -132,6 +133,27 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
+  # MySQL 8.4, the message store of example-e: the image creates its database example_e on the first start.
+  # Dev-only credentials (examples/examples), never used anywhere else:
+  # mysql://examples:examples@mysql:3306/example_e.
+  # ---------------------------------------------------------------------------
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: example_e
+      MYSQL_USER: examples
+      MYSQL_PASSWORD: examples
+      MYSQL_ROOT_PASSWORD: examples
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uexamples --password=examples"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
   # Grafana LGTM all-in-one: OTLP receiver (otel-lgtm:4317 gRPC, otel-lgtm:4318 HTTP), Tempo, Loki, Prometheus and
   # Grafana on 3000. Anonymous access is on, as Admin: a dev stack. The Snodra dashboards (Overview, Server,
   # Messaging) are provisioned from ./grafana into the folder "Snodra"; Grafana re-reads them every 30 s.
@@ -161,7 +183,7 @@ services:
   # never the token. Without it the hubs start with the controls disabled (403).
   # ---------------------------------------------------------------------------
   hub:
-    image: snodra/snodra-server:0.8.0
+    image: snodra/snodra-server:0.8.1
     hostname: snodra-server
     ports:
       - "${HUB_GRPC_PORT:-7002}:7000"
@@ -192,7 +214,7 @@ services:
     restart: unless-stopped
 
   hub-2:
-    image: snodra/snodra-server:0.8.0
+    image: snodra/snodra-server:0.8.1
     hostname: snodra-server-2
     ports:
       - "${HUB2_GRPC_PORT:-7012}:7000"
@@ -220,10 +242,10 @@ services:
   # connects to both hubs and starts without Kafka; an events route answers only while a browser is registered.
   # ---------------------------------------------------------------------------
   snodra-event-browser:
-    image: snodra/snodra-event-browser:0.4.0
+    image: snodra/snodra-event-browser:0.5.0
     environment:
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
-      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       SNODRA_EVENT_BROWSER_SOURCES: snodra.events
       SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
     # Stopping ends every open tail (up to 5 s), then lets calls in flight finish (up to 10 s) before the hub
@@ -240,7 +262,8 @@ services:
 
   # ---------------------------------------------------------------------------
   # fake-partner: the sandbox's external partner, a fake printer (not a Snodra service; contracts/partner.md). The
-  # four services reach it at http://fake-partner:8080 (as printer, supplier, payment gateway and carrier); it answers
+  # five services reach it at http://fake-partner:8080 (as printer, supplier, payment gateway, carrier and invoicing
+  # authority); it answers
   # on the webhook and the reply topic a job names, signed with the dev-only shared secret, and every printed job also
   # reads DONE when polled. A job naming no reply target is notified to nobody. A `crash-` job stops its process on
   # purpose: the restart policy brings it back.
@@ -253,7 +276,7 @@ services:
       - "${FAKE_PARTNER_PORT:-8095}:8080"
     environment:
       SERVER_PORT: "8080"
-      PARTNER_REPLY_HOSTS: example-a,example-b,example-c,example-d
+      PARTNER_REPLY_HOSTS: example-a,example-b,example-c,example-d,example-e
       PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
       KAFKA_BOOTSTRAP: kafka:19092
     # Both one-shot jobs as `service_completed_successfully`: `up --wait` then expects them to exit, instead of failing
@@ -293,12 +316,12 @@ services:
     environment:
       SERVER_PORT: "8080"
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
-      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
-      SNODRA_MONGODB_URI: mongodb://mongodb:27017/example-a?replicaSet=rs0
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      SNODRA_STORE_MONGO_URI: mongodb://mongodb:27017/example-a?replicaSet=rs0
       # Every command and query through a hub, its own types' too, so the dashboards show every type's traffic: the
-      # library's `snodra.messaging.hub.always-route-through-hub`, off by default. EXAMPLES_THROUGH_HUB=false brings
-      # back the library's default: a command, or a point query not shared, to its own type is answered in-process.
-      SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB: ${EXAMPLES_THROUGH_HUB:-true}
+      # library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB, off by default. EXAMPLES_THROUGH_HUB=false brings back the
+      # library's default: a command, or a point query not shared, to its own type is answered in-process.
+      SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB: ${EXAMPLES_THROUGH_HUB:-true}
       EXAMPLES_NEIGHBOUR: example-b
       # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
       # it off (compose.quiet.yaml).
@@ -357,7 +380,7 @@ services:
       SNODRA_SERVICE_NAME: example-b
       SERVER_PORT: "8080"
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
-      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       DATABASE_URL: postgres://examples:examples@postgres:5432/example_b
       # Every command and query through a hub, its own types' too (the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB,
       # off by default), as for example-a.
@@ -423,7 +446,7 @@ services:
       SNODRA_SERVICE_NAME: example-c
       SERVER_PORT: "8080"
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
-      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       SNODRA_STORE_SQL_URL: postgres://examples:examples@postgres:5432/example_c
       # Every command and query through a hub, its own types' too (the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB,
       # off by default), as for example-a.
@@ -471,7 +494,7 @@ services:
   # by topic or by poll.
   # Connected to both hubs; Kafka is its event store (and carries its partner reply topic), MongoDB its message store
   # (database example-d).
-  # Its ring neighbour is example-a, which closes the ring. The Python library administers dead letters in-process
+  # Its ring neighbour is example-e. The Python library administers dead letters in-process
   # (app.dead_letters), so the service's /audit/dead-letters endpoints need no hub or write token. Metrics go to
   # otel-lgtm over OTLP/gRPC every 5 s.
   # ---------------------------------------------------------------------------
@@ -485,13 +508,13 @@ services:
       SNODRA_SERVICE_NAME: example-d
       SERVER_PORT: "8080"
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
-      SNODRA_KAFKA_BOOTSTRAP: kafka:19092
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       SNODRA_STORE_MONGO_URI: mongodb://mongodb:27017/?replicaSet=rs0
       SNODRA_STORE_MONGO_DATABASE: example-d
       # Every command and query through a hub, its own types' too (the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB,
       # off by default), as for example-a.
       SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB: ${EXAMPLES_THROUGH_HUB:-true}
-      EXAMPLES_NEIGHBOUR: example-a
+      EXAMPLES_NEIGHBOUR: example-e
       # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
       # it off (compose.quiet.yaml).
       EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
@@ -526,6 +549,74 @@ services:
         - python
         - -c
         - "import sys, urllib.request; sys.exit(urllib.request.urlopen('http://127.0.0.1:8080/info', timeout=3).status != 200)"
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # example-e, the TypeScript example service (example-e/README.md): the palindrome toy, its share of the shared
+  # queries and of the audit, and the invoices of the order story, whose saga takes fake-partner's (the invoicing
+  # authority's) answer by webhook, by topic or by poll.
+  # Connected to both hubs; Kafka is its event store (and carries its partner reply topic), MySQL its message store
+  # (database example_e).
+  # Its ring neighbour is example-a, which closes the ring. Metrics go to otel-lgtm over OTLP/gRPC every 5 s.
+  # ---------------------------------------------------------------------------
+  example-e:
+    build:
+      context: ..
+      dockerfile: example-e/Dockerfile
+    ports:
+      - "${EXAMPLE_E_PORT:-8096}:8080"
+    environment:
+      SNODRA_SERVICE_NAME: example-e
+      SERVER_PORT: "8080"
+      SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
+      SNODRA_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # allowPublicKeyRetrieval: MySQL 8.4's caching_sha2_password over a plaintext connection needs the server's key.
+      SNODRA_STORE_SQL_URL: mysql://examples:examples@mysql:3306/example_e?allowPublicKeyRetrieval=true
+      SNODRA_STORE_SQL_DIALECT: mysql
+      # Every command and query through a hub, its own types' too (the library's SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB,
+      # off by default), as for example-a.
+      SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB: ${EXAMPLES_THROUGH_HUB:-true}
+      EXAMPLES_NEIGHBOUR: example-a
+      # The built-in schedule (contracts/http.md, "GET /schedule"): on, a round every 30 s to 1 min; `make quiet` turns
+      # it off (compose.quiet.yaml).
+      EXAMPLES_SCHEDULE: ${EXAMPLES_SCHEDULE:-on}
+      EXAMPLES_SCHEDULE_MIN: ${EXAMPLES_SCHEDULE_MIN:-30s}
+      EXAMPLES_SCHEDULE_MAX: ${EXAMPLES_SCHEDULE_MAX:-60s}
+      # The invoicing authority: the saga sends each job this service's reply webhook and reply topic, and polls only a
+      # poll- customer's job.
+      PARTNER_URL: http://fake-partner:8080
+      PARTNER_WEBHOOK_SECRET: dev-only-partner-webhook-secret
+      PARTNER_REPLY_WEBHOOK: http://example-e:8080/partner/webhook
+      PARTNER_TOPIC: partner.example-e.events
+      SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
+      OTEL_METRIC_EXPORT_INTERVAL: "5000"
+    # The one-shot jobs as `service_completed_successfully`, as for fake-partner: `up --wait` expects them to exit.
+    depends_on:
+      hub:
+        condition: service_healthy
+      hub-2:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      partner-topic-init:
+        condition: service_completed_successfully
+      otel-lgtm:
+        condition: service_started
+    # The slim image has no curl: Node asks GET /info.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/info').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
       interval: 5s
       timeout: 3s
       retries: 24

@@ -22,3 +22,6 @@ services:
   example-d:
     environment:
       EXAMPLES_SCHEDULE: "off"
+  example-e:
+    environment:
+      EXAMPLES_SCHEDULE: "off"

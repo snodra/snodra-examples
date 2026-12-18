@@ -17,6 +17,7 @@ EXAMPLE_A_PORT ?= 8091
 EXAMPLE_B_PORT ?= 8092
 EXAMPLE_C_PORT ?= 8093
 EXAMPLE_D_PORT ?= 8094
+EXAMPLE_E_PORT ?= 8096
 FAKE_PARTNER_PORT ?= 8095
 
 # What the tests reach, derived from the ports unless set.
@@ -27,10 +28,11 @@ EXAMPLE_A_URL ?= http://localhost:$(EXAMPLE_A_PORT)
 EXAMPLE_B_URL ?= http://localhost:$(EXAMPLE_B_PORT)
 EXAMPLE_C_URL ?= http://localhost:$(EXAMPLE_C_PORT)
 EXAMPLE_D_URL ?= http://localhost:$(EXAMPLE_D_PORT)
+EXAMPLE_E_URL ?= http://localhost:$(EXAMPLE_E_PORT)
 
 export HUB_HTTP_PORT HUB_GRPC_PORT HUB2_HTTP_PORT HUB2_GRPC_PORT GRAFANA_PORT
-export EXAMPLE_A_PORT EXAMPLE_B_PORT EXAMPLE_C_PORT EXAMPLE_D_PORT FAKE_PARTNER_PORT
-export HUB_URL HUB2_URL GRAFANA_URL EXAMPLE_A_URL EXAMPLE_B_URL EXAMPLE_C_URL EXAMPLE_D_URL
+export EXAMPLE_A_PORT EXAMPLE_B_PORT EXAMPLE_C_PORT EXAMPLE_D_PORT EXAMPLE_E_PORT FAKE_PARTNER_PORT
+export HUB_URL HUB2_URL GRAFANA_URL EXAMPLE_A_URL EXAMPLE_B_URL EXAMPLE_C_URL EXAMPLE_D_URL EXAMPLE_E_URL
 
 .PHONY: help up quiet scale down test test-all test-clean logs ps secrets addresses
 
@@ -62,7 +64,7 @@ quiet: secrets
 # EXAMPLES_THROUGH_HUB when it is given; otherwise false when example-a's container has its library's setting false,
 # and true when it has it true or no sandbox runs.
 define through-hub-mode
-$${EXAMPLES_THROUGH_HUB:-$$($(COMPOSE) ps -q example-a 2>/dev/null | head -n 1 | xargs docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -qx 'SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB=false' && echo false || echo true)}
+$${EXAMPLES_THROUGH_HUB:-$$($(COMPOSE) ps -q example-a 2>/dev/null | head -n 1 | xargs docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -qx 'SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB=false' && echo false || echo true)}
 endef
 
 # The usage is checked before anything else runs (the secrets included). The sandbox keeps its through-hub mode.

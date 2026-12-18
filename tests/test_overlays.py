@@ -38,13 +38,13 @@ def test_every_example_service_has_an_entry_in_each_overlay():
     assert not problems, "\n".join(problems)
 
 
-# The library setting behind EXAMPLES_THROUGH_HUB, by service (Spring's environment form for example-a's
-# snodra.messaging.hub.always-route-through-hub).
+# The library setting behind EXAMPLES_THROUGH_HUB, by service: every library reads the same name.
 THROUGH_HUB = {
-    "example-a": "SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB",
+    "example-a": "SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB",
     "example-b": "SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB",
     "example-c": "SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB",
     "example-d": "SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB",
+    "example-e": "SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB",
 }
 
 
