@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { HandlerError } from 'snodra-messaging';
-import { orderFactsOf } from '../dist/facts.js';
 import { INVENTORY_COUNT, Shared } from '../dist/shared.js';
 
 function schema(file) {
@@ -110,10 +109,4 @@ test('open subscriptions counts what the instance serves', () => {
   const count = shared.openSubscriptions();
   assert.equal(count.open, 3);
   assertFits(count, schema('examples.OpenSubscriptions.response.json'), 'SubscriptionCount');
-});
-
-test('the order facts know nothing yet: UNKNOWN and no facts', () => {
-  const answer = orderFactsOf('example-e', 'host-1', 'o-1');
-  assert.deepEqual(answer, { service: 'example-e', instance: 'host-1', orderId: 'o-1', status: 'UNKNOWN', facts: [] });
-  assertFits(answer, schema('examples.OrderFacts.response.json'), 'OrderFactsAnswer');
 });

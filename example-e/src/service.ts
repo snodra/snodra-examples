@@ -7,9 +7,10 @@ import { readFileSync } from 'node:fs';
 import { App, type AppOptions, type AppSettingsInput } from 'snodra-messaging';
 import { Audit, auditRoutes, registerAudit } from './audit.js';
 import { DeadLetterControl, deadLetterRoutes } from './deadletters.js';
-import { EventsSeen, eventRoutes, type Reaction, registerEvents } from './events.js';
+import { EventsSeen, eventRoutes, registerEvents } from './events.js';
 import { factsRoutes, registerFacts } from './facts.js';
 import { partnerRoutes, type Route, route } from './http.js';
+import { invoiceReactions, Invoices, invoiceRoutes, registerInvoices } from './invoices.js';
 import { Palindromes, registerPalindromes } from './palindrome.js';
 import { RingCaller, ringRoutes } from './ring.js';
 import { Schedule, scheduleRoutes } from './schedule.js';
@@ -31,6 +32,7 @@ export interface Service {
   readonly shared: Shared;
   readonly seen: EventsSeen;
   readonly audit: Audit;
+  readonly invoices: Invoices;
   readonly schedule: Schedule;
   readonly routes: readonly Route[];
 }
@@ -60,11 +62,12 @@ export function build(settings: Settings, library: AppSettingsInput, options: Ap
   const shared = new Shared(settings.service, settings.instance);
   const seen = new EventsSeen();
   const audit = new Audit();
-  const reactions = new Map<string, Reaction>();
+  const invoices = new Invoices(app);
   registerPalindromes(app, new Palindromes(app));
   registerShared(app, shared);
-  registerFacts(app, settings.service, settings.instance);
-  registerEvents(app, seen, reactions);
+  registerInvoices(app, invoices);
+  registerFacts(app, settings.service, settings.instance, invoices);
+  registerEvents(app, seen, invoiceReactions(invoices));
   registerAudit(app, audit);
   const ring = new RingCaller(app, settings.service, settings.neighbour);
   const schedule = new Schedule(settings.schedule, app, ring, shared);
@@ -77,10 +80,11 @@ export function build(settings: Settings, library: AppSettingsInput, options: Ap
     ...ringRoutes(ring),
     ...eventRoutes(seen),
     ...sharedRoutes(app, shared),
+    ...invoiceRoutes(app),
     ...partnerRoutes(settings.partnerWebhookSecret, undefined),
     ...factsRoutes(app),
     ...auditRoutes(app, audit),
     ...deadLetterRoutes(new DeadLetterControl(app.deadLetters)),
   ];
-  return { app, shared, seen, audit, schedule, routes };
+  return { app, shared, seen, audit, invoices, schedule, routes };
 }

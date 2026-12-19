@@ -2,25 +2,28 @@
  * The order facts (contracts/messages.md, examples.OrderFacts; contracts/http.md, GET /scatter/order-facts): the
  * shared query every service serves, and the scatter-gather that asks every instance of every service.
  *
- * This instance answers what it knows of the order. Until the invoices are in (they own the status and the facts),
- * it knows nothing: `status` `UNKNOWN` and no facts.
+ * This instance answers what it knows of the order from its invoices: the status of the order's invoice
+ * (`inv-<orderId>`, or the last invoice recorded for the order; `UNKNOWN` when none) and the shared billing events it
+ * published for the order, oldest first.
  */
 
 import type { App, t } from 'snodra-messaging';
 import { queryParams, type Route, route } from './http.js';
+import type { Invoices } from './invoices.js';
 import { OrderFacts, OrderFactsAnswer } from './messages.js';
 import { type GatherView, gatherView } from './shared.js';
 
 type Answer = t.Infer<typeof OrderFactsAnswer>;
 
 /** The handler's answer for this instance: what it knows of the order. */
-export function orderFactsOf(service: string, instance: string, orderId: string): Answer {
-  return OrderFactsAnswer({ service, instance, orderId, status: 'UNKNOWN', facts: [] });
+export function orderFactsOf(service: string, instance: string, orderId: string, invoices: Invoices): Answer {
+  const { status, facts } = invoices.facts(orderId);
+  return OrderFactsAnswer({ service, instance, orderId, status, facts });
 }
 
 /** Registers the shared query's handler. */
-export function registerFacts(app: App, service: string, instance: string): void {
-  app.queryHandler(OrderFacts, OrderFactsAnswer, (query) => orderFactsOf(service, instance, query.orderId), {
+export function registerFacts(app: App, service: string, instance: string, invoices: Invoices): void {
+  app.queryHandler(OrderFacts, OrderFactsAnswer, (query) => orderFactsOf(service, instance, query.orderId, invoices), {
     shared: true,
   });
 }

@@ -96,10 +96,11 @@ test('a round runs every step in order and goes on after a failed one', { timeou
   assert.equal(result.outcome, 'failed');
   assert.equal(result.steps.length, 11);
   const ok = Object.fromEntries(result.steps.map((step) => [step.step, step.ok]));
-  // Without a hub only the in-process toy and the audit note succeed; the story steps wait for the invoices.
+  // Without a hub only what this instance answers in-process succeeds: the invoice (its lookups unanswered, the
+  // command's own values are used), the toy and the audit note.
   assert.deepEqual(ok, {
-    'story.command': false,
-    'story.query': false,
+    'story.command': true,
+    'story.query': true,
     'toy.command': true,
     'toy.query': true,
     'ring.command': false,

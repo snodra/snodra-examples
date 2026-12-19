@@ -9,9 +9,9 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { App } from 'snodra-messaging';
 import { publishNote } from './audit.js';
-import { invoices } from './billing-stub.js';
 import { orderFacts } from './facts.js';
 import { ApiError, type Route, route, toApiError } from './http.js';
+import { callGet, callIssue } from './invoices.js';
 import { now } from './messages.js';
 import type { RingCaller } from './ring.js';
 import type { ScheduleSettings } from './settings.js';
@@ -220,7 +220,7 @@ export class Schedule {
 
     const calls: Record<StepName, () => Promise<unknown>> = {
       'story.command': () =>
-        invoices.resolve({
+        callIssue(this.app, {
           invoiceId,
           orderId: v,
           paymentId: `pay-${v}`,
@@ -229,7 +229,7 @@ export class Schedule {
           amount: 10,
         }),
       'story.query': async () => {
-        if (invoices.get(invoiceId).status === 'UNKNOWN') {
+        if ((await callGet(this.app, invoiceId)).status === 'UNKNOWN') {
           throw ApiError.notFound(`no invoice ${invoiceId}`);
         }
       },

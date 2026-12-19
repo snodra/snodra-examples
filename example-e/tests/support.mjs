@@ -13,9 +13,13 @@ export function testApp(store = new MemoryStore()) {
   return new App({ serviceName: 'example-e', hubAddress: '127.0.0.1:1' }, { store, eventStore: new MemoryEventStore() });
 }
 
+let claims = 0;
+
 /** The events waiting in the outbox, decoded (claimed for the test, so a second call returns none of them). */
 export async function pendingEvents(store) {
-  const entries = await store.outbox.claim('test', 60_000, 100);
+  // A claim by the same owner renews its lease and returns the entry again: each look claims as a new owner.
+  claims += 1;
+  const entries = await store.outbox.claim(`test-${claims}`, 60_000, 100);
   return entries.map((entry) => ({
     type: entry.type,
     key: entry.key,
