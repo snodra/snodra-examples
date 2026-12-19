@@ -16,8 +16,7 @@
  *   and publishes `billing.InvoiceFailed`; ends;
  * - a command given up for good (`SagaCommandFailed`): when the invoice is still `PENDING`, sets it `FAILED` with
  *   `reason` the failure's name (`UNKNOWN_OUTCOME` for a `crash-` job) and publishes `billing.InvoiceFailed`; ends.
- *   Once the invoice is issued, a failed `billing.PollInvoice` (a poll sent before the answer) changes nothing: the
- *   outcome is known;
+ *   Once the invoice is issued, any failed command changes nothing: the outcome is known;
  * - `billing.InvoiceVoided` (a void on request, or the domain's own): ends without publishing anything, so a late
  *   `InvoiceReady` finds no live saga and cannot issue a voided invoice.
  *
@@ -41,9 +40,6 @@ import {
 } from './billing.js';
 import { type Invoices } from './invoices.js';
 
-/** The shape value of `billing.InvoiceReady`. */
-export type InvoiceReadyValue = ReturnType<typeof InvoiceReady>;
-
 /** The saga's name. */
 export const INVOICING_SAGA = 'billing.Invoicing';
 /** The saga's association key: the invoice's id. */
@@ -59,8 +55,6 @@ export const INVOICE_TIMEOUT = 'invoice-timeout';
 export const POLL_INVOICE = 'poll-invoice';
 /** The reason of a timeout. */
 export const REASON_TIMEOUT = 'TIMEOUT';
-/** The wire name of the poll command, as a `SagaCommandFailed` names it. */
-const POLL_INVOICE_TYPE = 'billing.PollInvoice';
 
 /** The saga's state: the invoice, its order and customer, and the polls sent. */
 export interface InvoicingState {
@@ -136,10 +130,11 @@ export function invoicingSaga(invoices: Invoices): SagaDefinition<InvoicingState
       },
     )
     .commandFailed({ end: true }, (state, notice, ctx) => {
-      if (invoices.get(state.invoiceId).status === ISSUED && notice.commandType === POLL_INVOICE_TYPE) {
-        // A poll recorded before the answer and given up after it: the outcome is known already.
+      if (invoices.get(state.invoiceId).status === ISSUED) {
+        // The invoice is issued already (a command sent before the answer and given up after it): the outcome is
+        // known, so no failure changes anything.
         console.info(
-          `invoice ${state.invoiceId} is issued: a failed poll (${notice.commandType}) changes nothing`,
+          `invoice ${state.invoiceId} is issued: a failed command (${notice.commandType}) changes nothing`,
         );
         return;
       }

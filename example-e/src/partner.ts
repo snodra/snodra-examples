@@ -54,19 +54,43 @@ export function answered(notification: PartnerNotification): InvoiceReadyValue {
   return InvoiceReady({ invoiceId: notification.jobId, customer: notification.name });
 }
 
-/** Whether `error` is one of the failures of a request that never reached the partner. */
+/** The `code`s undici puts on a failure that never reached the partner (refused, DNS, host or network down, timeout). */
+const NEVER_CONNECTED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EADDRNOTAVAIL',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+]);
+
+/**
+ * Whether `error` is one of the failures of a request that never reached the partner. Node's `fetch` wraps the
+ * underlying error in a `TypeError`'s `cause` (an `AggregateError` when several addresses were tried), and a
+ * timeout signal raises a `DOMException` named `TimeoutError`/`AbortError` without a cause.
+ */
 function neverConnected(error: unknown): boolean {
-  const cause = (error as { cause?: unknown } | null | undefined)?.cause ?? error;
-  return (
-    cause instanceof Error &&
-    (cause.name === 'ConnectionRefusedError' ||
-      cause.name === 'ConnectTimeoutError' ||
-      cause.name === 'ENOTFOUND' ||
-      cause.name === 'ECONNREFUSED' ||
-      cause.name === 'EHOSTUNREACH' ||
-      cause.name === 'ENETUNREACH' ||
-      cause.name === 'EAI_AGAIN')
-  );
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) {
+      return false;
+    }
+    seen.add(value);
+    const candidate = value as { name?: unknown; code?: unknown; cause?: unknown; errors?: unknown };
+    if (candidate.name === 'TimeoutError' || candidate.name === 'AbortError') {
+      return true;
+    }
+    if (typeof candidate.code === 'string' && NEVER_CONNECTED_CODES.has(candidate.code)) {
+      return true;
+    }
+    if (Array.isArray(candidate.errors) && candidate.errors.some((nested) => visit(nested))) {
+      return true;
+    }
+    return visit(candidate.cause);
+  };
+  return visit(error);
 }
 
 /**
@@ -109,13 +133,6 @@ export function translatePartner(record: ExternalRecord): TranslatedEvent {
   return { event: answered(notification), dedupeKey: notification.deliveryId };
 }
 
-/** A partner notification's raw body. */
-export function notificationBody(notification: PartnerNotification): Uint8Array {
-  return new TextEncoder().encode(
-    `{"deliveryId": ${JSON.stringify(notification.deliveryId)}, "jobId": ${JSON.stringify(notification.jobId)}, "name": ${JSON.stringify(notification.name)}}`,
-  );
-}
-
 /** The partner's view of a job (`GET /jobs/{jobId}`). */
 export interface PartnerJob {
   readonly jobId: string;
@@ -143,12 +160,31 @@ export class Partner {
     this.transport = transport;
   }
 
-  private async fetch(url: string, init: RequestInit): Promise<Response> {
-    // A connection of its own per call, with the partner's timeouts: keep-alive would let a pooled connection the
-    // partner closed look like a call that broke midway (an unknown outcome).
+  private async request(url: string, init: RequestInit): Promise<Response> {
+    // A connection of its own per call, with the partner's connect timeout: keep-alive would let a pooled
+    // connection the partner closed look like a call that broke midway (an unknown outcome). The read budget
+    // starts when the response headers arrive, in `read`.
     const connect = AbortSignal.timeout(CONNECT_TIMEOUT_MS);
-    const read = AbortSignal.timeout(READ_TIMEOUT_MS);
-    return (this.transport ?? fetch)(url, { ...init, signal: AbortSignal.any([connect, read]) }) as Promise<Response>;
+    return (this.transport ?? fetch)(url, { ...init, signal: connect }) as Promise<Response>;
+  }
+
+  /** Reads a response's body under the partner's read timeout, which starts when this is called. */
+  private async read<T>(response: Response, read: () => Promise<T>): Promise<T> {
+    const budget = AbortSignal.timeout(READ_TIMEOUT_MS);
+    let rejectTimeout: (reason?: unknown) => void = () => {};
+    const timedOut = new Promise<never>((_, reject) => {
+      rejectTimeout = reject;
+    });
+    const onAbort = (): void => {
+      void response.body?.cancel().catch(() => {});
+      rejectTimeout(budget.reason);
+    };
+    budget.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await Promise.race([read(), timedOut]);
+    } finally {
+      budget.removeEventListener('abort', onAbort);
+    }
   }
 
   /**
@@ -161,7 +197,7 @@ export class Partner {
     );
     let response: Response;
     try {
-      response = await this.fetch(`${this.base}/jobs`, {
+      response = await this.request(`${this.base}/jobs`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'Idempotency-Key': idempotencyKey },
         body,
@@ -177,7 +213,7 @@ export class Partner {
     if (status >= 200 && status < 300) {
       return;
     }
-    const text = await response.text().catch(() => '');
+    const text = await this.read(response, () => response.text()).catch(() => '');
     if (status === 429 || status >= 500) {
       throw retryable(new Error(`the partner answered the job ${jobId} ${status}: ${text.slice(0, 1024)}`));
     }
@@ -192,7 +228,7 @@ export class Partner {
     const path = encodeURIComponent(jobId);
     let response: Response;
     try {
-      response = await this.fetch(`${this.base}/jobs/${path}`, { method: 'GET' });
+      response = await this.request(`${this.base}/jobs/${path}`, { method: 'GET' });
     } catch (error) {
       throw retryable(new Error(`polling the job ${jobId}: ${String(error)}`));
     }
@@ -204,7 +240,7 @@ export class Partner {
     }
     let body: unknown;
     try {
-      body = await response.json();
+      body = await this.read(response, () => response.json());
     } catch (error) {
       throw retryable(new Error(`polling the job ${jobId}: an answer that is no job: ${String(error)}`));
     }
@@ -336,7 +372,6 @@ export interface TopicApp {
   externalSource(name: string, provider: unknown, translator: unknown): void;
 }
 
-/** A partner topic source provider, as the Kafka add-on's `kafkaExternalSource` builds one. */
 /** A partner topic source provider, as the Kafka add-on's `kafkaExternalSource` builds one. */
 export type TopicProvider = { readonly name?: string; readonly source: string; readonly subscription: string };
 

@@ -3,18 +3,20 @@
 // the topic alike.
 
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
-import { InvalidRequestError, RetryableError, UnknownOutcomeError } from 'snodra-messaging';
+import { App, InvalidRequestError, MemoryEventStore, MemoryStore, RetryableError, UnknownOutcomeError } from 'snodra-messaging';
 import { InvoiceReady, NoContent, PollInvoice, SubmitInvoice } from '../dist/billing.js';
 import {
   answered,
+  deliverNotification,
   notificationOf,
   Partner,
   PartnerRefused,
   registerPartner,
   translatePartner,
 } from '../dist/partner.js';
-import { encoder, testApp } from './support.mjs';
+import { encoder, pendingEvents, testApp } from './support.mjs';
 
 /** A partner that answers exactly what the test wants and records every request it saw. */
 function stubPartner(answers) {
@@ -61,10 +63,46 @@ test('a submit posts the job with both reply targets under the idempotency key',
 });
 
 test('the submit classifies the partner: never connected and 5xx retryable, another 4xx permanent, broken after send unknown', async () => {
-  // A refused connection: the request never reached the partner.
-  const refused = new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { name: 'ConnectionRefusedError' }) });
-  const never = partnerOf([{ throw: refused }]);
-  await assert.rejects(never.partner.submit('inv-1', 'ada', 'k'), RetryableError);
+  // The shapes Node 24's fetch raises for a connection never made: a TypeError whose cause carries the code, an
+  // AggregateError when several addresses were tried, the DNS code, and the timeout signal's DOMException.
+  const neverConnected = [
+    new TypeError('fetch failed', {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59999'), { code: 'ECONNREFUSED' }),
+    }),
+    new TypeError('fetch failed', {
+      cause: Object.assign(new AggregateError([
+        Object.assign(new Error('connect ECONNREFUSED ::1:59999'), { code: 'ECONNREFUSED' }),
+        Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59999'), { code: 'ECONNREFUSED' }),
+      ], ''), { code: 'ECONNREFUSED' }),
+    }),
+    new TypeError('fetch failed', {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND no-such-host.invalid'), { code: 'ENOTFOUND' }),
+    }),
+    new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+    new DOMException('This operation was aborted', 'AbortError'),
+  ];
+  for (const error of neverConnected) {
+    const never = partnerOf([{ throw: error }]);
+    await assert.rejects(never.partner.submit('inv-1', 'ada', 'k'), RetryableError);
+  }
+
+  // Pin the real shape live: fetch to a closed local port refuses, and that error must classify as retryable.
+  const closedPort = await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+  let refused;
+  try {
+    await fetch(`http://127.0.0.1:${closedPort}/jobs`, { method: 'POST', body: 'x', signal: AbortSignal.timeout(3000) });
+  } catch (error) {
+    refused = error;
+  }
+  assert.equal(refused?.cause?.code, 'ECONNREFUSED');
+  await assert.rejects(partnerOf([{ throw: refused }]).partner.submit('inv-1', 'ada', 'k'), RetryableError);
 
   const server = partnerOf([{ status: 500, body: 'boom' }]);
   await assert.rejects(server.partner.submit('inv-1', 'ada', 'k'), RetryableError);
@@ -76,7 +114,7 @@ test('the submit classifies the partner: never connected and 5xx retryable, anot
   await assert.rejects(refusedJob.partner.submit('inv-1', 'ada', 'k'), PartnerRefused);
 
   // The connection broke after the job went out: the outcome is unknown.
-  const crashed = partnerOf([{ throw: new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { name: 'SocketError' }) }) }]);
+  const crashed = partnerOf([{ throw: new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' }) }) }]);
   await assert.rejects(crashed.partner.submit('inv-1', 'crash-ada', 'k'), UnknownOutcomeError);
 });
 
@@ -131,7 +169,12 @@ test('the translator keeps the deliveryId as the dedupe key, the same over the t
 });
 
 test('the two handlers are idempotent: the submit keeps the command key, the poll keys by job and attempt', async () => {
-  const app = testApp();
+  const store = new MemoryStore();
+  // The outbox relay is off so the test reads the poll's appended event before anything sends it.
+  const app = new App(
+    { serviceName: 'example-e', hubAddress: '127.0.0.1:1', outboxEnabled: false },
+    { store, eventStore: new MemoryEventStore() },
+  );
   const { seen, partner } = partnerOf([
     { status: 200, body: { jobId: 'inv-1', status: 'ACCEPTED', duplicate: false } },
     { status: 200, body: { jobId: 'inv-1', name: 'poll-ada', status: 'DONE' } },
@@ -139,16 +182,21 @@ test('the two handlers are idempotent: the submit keeps the command key, the pol
   registerPartner(app, partner, { SubmitInvoice, PollInvoice, Empty: NoContent });
   await app.start();
   try {
-    await app.commands.send(
-      SubmitInvoice({ jobId: 'inv-1', customer: 'webhook-ada' }),
-      NoContent,
-      { routingKey: 'ord-1', headers: { 'idempotency-key': 'saga-1:0' } },
-    );
-    await app.commands.send(
-      PollInvoice({ jobId: 'inv-1', attempt: 1 }),
-      NoContent,
-      { routingKey: 'ord-1', headers: { 'idempotency-key': 'poll:inv-1:1' } },
-    );
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      await app.commands.send(
+        SubmitInvoice({ jobId: 'inv-1', customer: 'webhook-ada' }),
+        NoContent,
+        { routingKey: 'ord-1', headers: { 'idempotency-key': 'saga-1:0' } },
+      );
+    }
+    for (let repeat = 0; repeat < 2; repeat += 1) {
+      await app.commands.send(
+        PollInvoice({ jobId: 'inv-1', attempt: 1 }),
+        NoContent,
+        { routingKey: 'ord-1', headers: { 'idempotency-key': 'poll:inv-1:1' } },
+      );
+    }
+    // A repeated submit key or poll attempt calls the partner no more.
     assert.deepEqual(
       seen.map((request) => [request.method, request.url, request.body?.jobId]),
       [
@@ -156,6 +204,42 @@ test('the two handlers are idempotent: the submit keeps the command key, the pol
         ['GET', 'http://fake-partner:8080/jobs/inv-1', undefined],
       ],
     );
+    // The poll's DONE answer publishes InvoiceReady once, keyed by the invoice id.
+    assert.deepEqual(await pendingEvents(store), [
+      {
+        type: 'billing.InvoiceReady',
+        key: 'inv-1',
+        payload: { invoiceId: 'inv-1', customer: 'poll-ada' },
+      },
+    ]);
+  } finally {
+    await app.shutdown();
+  }
+});
+
+test('one deliveryId applies once over the webhook and the topic (partner:<deliveryId>)', async () => {
+  const store = new MemoryStore();
+  const app = testApp(store);
+  let applied = 0;
+  app.eventHandler(InvoiceReady, async () => {
+    applied += 1;
+  });
+  await app.start();
+  try {
+    assert.equal(await deliverNotification(app, NOTIFICATION), true);
+    assert.equal(applied, 1);
+    assert.equal(await store.processed.exists('ingress:partner:printed-inv-1-saga-1:0'), true);
+
+    const translated = translatePartner({
+      payload: NOTIFICATION,
+      source: 'partner.example-e.events',
+      key: 'inv-1',
+      headers: {},
+      segment: '0',
+      position: '1',
+    });
+    assert.equal(await app.acceptExternal('partner', translated.dedupeKey, translated.event), 'duplicate');
+    assert.equal(applied, 1);
   } finally {
     await app.shutdown();
   }

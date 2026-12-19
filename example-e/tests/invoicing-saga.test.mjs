@@ -21,6 +21,15 @@ import { encoder, pendingEvents, testApp } from './support.mjs';
 const NOW = SAGA_FIXTURE_DEFAULT_TIME;
 const AT = NOW.toISOString();
 
+/** The key of every event the saga recorded in its transaction (the fixture's dispatch entries carry it). */
+function publishedKeys(fixture) {
+  return fixture
+    .records()
+    .dispatch()
+    .filter((entry) => entry.kind === 'EVENT')
+    .map((entry) => [entry.type, entry.routingKey]);
+}
+
 /** A query bus that answers nothing (the invoices are given directly to the saga). */
 function invoices_() {
   const app = testApp();
@@ -88,6 +97,7 @@ test('the authority answers: the invoice is ISSUED with its number and the event
       at: invoices.get('inv-1').at,
     }),
   );
+  assert.deepEqual(publishedKeys(fixture), [['billing.InvoiceIssued', 'ord-1']]);
   await fixture.expectNoScheduledDeadlines();
   await fixture.expectSagaEnded();
   const invoice = invoices.get('inv-1');
@@ -142,10 +152,11 @@ test('the deadline times out a PENDING invoice as FAILED/TIMEOUT with its event'
   await fixture.expectPublishedEvents(
     InvoiceFailed({ invoiceId: 'inv-1', orderId: 'ord-1', reason: 'TIMEOUT', at: invoice.at }),
   );
+  assert.deepEqual(publishedKeys(fixture), [['billing.InvoiceFailed', 'ord-1']]);
   await fixture.expectSagaEnded();
 });
 
-test('a failed command fails the invoice with the failure\u2019s name, unless the invoice is issued and the command is the poll', async () => {
+test('a failed command fails the invoice with the failure\u2019s name, unless the invoice is issued', async () => {
   const invoices = invoices_();
   const fixture = sagaFixture(invoicingSaga(invoices));
   await pending(invoices, { customer: 'crash-ada' });
@@ -158,6 +169,23 @@ test('a failed command fails the invoice with the failure\u2019s name, unless th
   await fixture.expectPublishedEvents(
     InvoiceFailed({ invoiceId: 'inv-1', orderId: 'ord-1', reason: 'UNKNOWN_OUTCOME', at: invoice.at }),
   );
+  assert.deepEqual(publishedKeys(fixture), [['billing.InvoiceFailed', 'ord-1']]);
+  await fixture.expectSagaEnded();
+});
+
+test('a failed submit on an already issued invoice changes nothing', async () => {
+  const invoices = invoices_();
+  const fixture = sagaFixture(invoicingSaga(invoices));
+  await pending(invoices, { customer: 'crash-ada' });
+  await fixture.whenEvent(
+    InvoiceRequested({ invoiceId: 'inv-1', orderId: 'ord-1', customer: 'crash-ada', sku: 'mug', amount: 20, at: AT }),
+  );
+  // The invoice is issued outside this saga's event while the saga is still live, then the submit is given up.
+  const at = invoices.settle('inv-1', 'ISSUED');
+  assert.notEqual(at, undefined);
+  await fixture.whenCommandFailed(SubmitInvoice({ jobId: 'inv-1', customer: 'crash-ada' }), 'FAILED');
+  await fixture.expectPublishedEvents();
+  assert.deepEqual([invoices.get('inv-1').status, invoices.get('inv-1').at], ['ISSUED', at]);
   await fixture.expectSagaEnded();
 });
 
@@ -195,6 +223,7 @@ test('a poll that fails after the invoice is issued changes nothing', async () =
       at,
     }),
   );
+  assert.deepEqual(publishedKeys(fixture), [['billing.InvoiceIssued', 'ord-1']]);
   assert.deepEqual([invoices.get('inv-1').status, invoices.get('inv-1').at], ['ISSUED', at]);
   await fixture.expectSagaEnded();
 });
