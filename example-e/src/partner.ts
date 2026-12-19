@@ -162,10 +162,19 @@ export class Partner {
 
   private async request(url: string, init: RequestInit): Promise<Response> {
     // A connection of its own per call, with the partner's connect timeout: keep-alive would let a pooled
-    // connection the partner closed look like a call that broke midway (an unknown outcome). The read budget
-    // starts when the response headers arrive, in `read`.
-    const connect = AbortSignal.timeout(CONNECT_TIMEOUT_MS);
-    return (this.transport ?? fetch)(url, { ...init, signal: connect }) as Promise<Response>;
+    // connection the partner closed look like a call that broke midway (an unknown outcome). The connect signal
+    // must be released once the headers arrive: a signal passed to `fetch` stays attached to the response body,
+    // so leaving its timer armed would abort the body at 3 s instead of letting `read`'s 5 s budget decide. The
+    // read budget starts when the response headers arrive, in `read`.
+    const connect = new AbortController();
+    const timer = setTimeout(() => {
+      connect.abort(new DOMException(`the partner did not answer within ${CONNECT_TIMEOUT_MS} ms`, 'TimeoutError'));
+    }, CONNECT_TIMEOUT_MS);
+    try {
+      return await (this.transport ?? fetch)(url, { ...init, signal: connect.signal }) as Response;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Reads a response's body under the partner's read timeout, which starts when this is called. */

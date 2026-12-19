@@ -9,10 +9,12 @@ import { App, InvalidRequestError, MemoryEventStore, MemoryStore, RetryableError
 import { InvoiceReady, NoContent, PollInvoice, SubmitInvoice } from '../dist/billing.js';
 import {
   answered,
+  CONNECT_TIMEOUT_MS,
   deliverNotification,
   notificationOf,
   Partner,
   PartnerRefused,
+  READ_TIMEOUT_MS,
   registerPartner,
   translatePartner,
 } from '../dist/partner.js';
@@ -141,6 +143,47 @@ test('a poll reads the job once; DONE, PENDING and 404 are its three answers, an
   ]) {
     const broken = partnerOf([answer]);
     await assert.rejects(broken.partner.status('inv-1'), RetryableError);
+  }
+});
+
+test('the connect timeout is released at the headers: a body past 3 s but within 5 s is read, and a stalled body fails at 5 s', async () => {
+  // Fast headers, body trickling past the 3 s connect budget but finishing within the 5 s read budget.
+  const job = JSON.stringify({ jobId: 'inv-1', name: 'poll-ada', status: 'DONE' });
+  const trickle = createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.write(job.slice(0, 10));
+    setTimeout(() => response.write(job.slice(10, 20)), 1500);
+    setTimeout(() => response.end(job.slice(20)), CONNECT_TIMEOUT_MS + 200);
+  });
+  await new Promise((resolve) => trickle.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = trickle.address();
+    const partner = new Partner(`http://127.0.0.1:${port}`, 'http://example-e/partner/webhook', 'partner.example-e.events');
+    assert.deepEqual(await partner.status('inv-1'), { jobId: 'inv-1', name: 'poll-ada', status: 'DONE' });
+  } finally {
+    trickle.closeAllConnections();
+    await new Promise((resolve) => trickle.close(resolve));
+  }
+
+  // Fast headers, body never completes: the read budget (5 s), not the connect budget (3 s), ends the call.
+  const stalled = createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.write('{"jobId": "inv-1"');
+  });
+  await new Promise((resolve) => stalled.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = stalled.address();
+    const partner = new Partner(`http://127.0.0.1:${port}`, 'http://example-e/partner/webhook', 'partner.example-e.events');
+    const started = Date.now();
+    await assert.rejects(partner.status('inv-1'), RetryableError);
+    const elapsed = Date.now() - started;
+    assert.ok(
+      elapsed >= READ_TIMEOUT_MS - 400 && elapsed < READ_TIMEOUT_MS + 1500,
+      `expected the read budget (${READ_TIMEOUT_MS} ms) to end the call, took ${elapsed} ms`,
+    );
+  } finally {
+    stalled.closeAllConnections();
+    await new Promise((resolve) => stalled.close(resolve));
   }
 });
 
