@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shipping.ShipmentDelivered",
+  "type": "object",
+  "properties": {
+    "shipmentId": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "at",
+    "orderId",
+    "shipmentId"
+  ]
+}

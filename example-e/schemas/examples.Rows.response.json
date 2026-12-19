@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.Rows.Response",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "n": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "instance",
+    "n",
+    "service"
+  ]
+}

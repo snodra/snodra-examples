@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.DiceRolled",
+  "type": "object",
+  "properties": {
+    "player": {
+      "type": "string"
+    },
+    "value": {
+      "type": "integer"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "at",
+    "player",
+    "value"
+  ]
+}

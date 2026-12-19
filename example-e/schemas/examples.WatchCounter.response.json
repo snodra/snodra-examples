@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "examples.WatchCounter.Response",
+  "type": "object",
+  "$defs": {
+    "initial": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instance",
+        "name",
+        "service",
+        "value"
+      ]
+    },
+    "update": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instance",
+        "name",
+        "service",
+        "value"
+      ]
+    }
+  }
+}

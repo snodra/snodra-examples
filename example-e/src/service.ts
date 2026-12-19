@@ -1,0 +1,86 @@
+/**
+ * example-e built: the app with every handler registered, its HTTP routes and its schedule, on the stores it is given.
+ * `main.ts` runs it on MySQL and Kafka; the tests build it on the library's in-memory stores, never started.
+ */
+
+import { readFileSync } from 'node:fs';
+import { App, type AppOptions, type AppSettingsInput } from 'snodra-messaging';
+import { Audit, auditRoutes, registerAudit } from './audit.js';
+import { DeadLetterControl, deadLetterRoutes } from './deadletters.js';
+import { EventsSeen, eventRoutes, type Reaction, registerEvents } from './events.js';
+import { factsRoutes, registerFacts } from './facts.js';
+import { partnerRoutes, type Route, route } from './http.js';
+import { Palindromes, registerPalindromes } from './palindrome.js';
+import { RingCaller, ringRoutes } from './ring.js';
+import { Schedule, scheduleRoutes } from './schedule.js';
+import type { Settings } from './settings.js';
+import { registerShared, Shared, sharedRoutes } from './shared.js';
+
+/** The library's npm package, its published name. */
+export const LIBRARY = 'snodra-messaging';
+
+/** The installed library's version, from its package manifest. */
+export function libraryVersion(): string {
+  const manifest = new URL('../package.json', import.meta.resolve(LIBRARY));
+  return (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version;
+}
+
+/** What `build()` returns. */
+export interface Service {
+  readonly app: App;
+  readonly shared: Shared;
+  readonly seen: EventsSeen;
+  readonly audit: Audit;
+  readonly schedule: Schedule;
+  readonly routes: readonly Route[];
+}
+
+/**
+ * `GET /info`: `rejection` is the message of the newest refusal of this instance's `Register` by any hub since it
+ * started (the library keeps it after a hub accepts again), or `null`; `throughHub` is the library's
+ * `alwaysRouteThroughHub` (`SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB`).
+ */
+export function info(settings: Settings, app: App, throughHub: boolean, version: string): Record<string, unknown> {
+  const rejection = app.rejection();
+  return {
+    service: settings.service,
+    language: 'typescript',
+    library: LIBRARY,
+    libraryVersion: version,
+    instance: settings.instance,
+    neighbour: settings.neighbour,
+    rejection: rejection === undefined ? null : rejection.message || rejection.code,
+    throughHub,
+  };
+}
+
+/** The app of `settings` on `options`' stores, every handler registered, its routes and its schedule. */
+export function build(settings: Settings, library: AppSettingsInput, options: AppOptions): Service {
+  const app = new App(library, options);
+  const shared = new Shared(settings.service, settings.instance);
+  const seen = new EventsSeen();
+  const audit = new Audit();
+  const reactions = new Map<string, Reaction>();
+  registerPalindromes(app, new Palindromes(app));
+  registerShared(app, shared);
+  registerFacts(app, settings.service, settings.instance);
+  registerEvents(app, seen, reactions);
+  registerAudit(app, audit);
+  const ring = new RingCaller(app, settings.service, settings.neighbour);
+  const schedule = new Schedule(settings.schedule, app, ring, shared);
+  const version = libraryVersion();
+  const throughHub = library.alwaysRouteThroughHub === true;
+
+  const routes: Route[] = [
+    route('GET', '/info', () => info(settings, app, throughHub, version)),
+    ...scheduleRoutes(schedule),
+    ...ringRoutes(ring),
+    ...eventRoutes(seen),
+    ...sharedRoutes(app, shared),
+    ...partnerRoutes(settings.partnerWebhookSecret, undefined),
+    ...factsRoutes(app),
+    ...auditRoutes(app, audit),
+    ...deadLetterRoutes(new DeadLetterControl(app.deadLetters)),
+  ];
+  return { app, shared, seen, audit, schedule, routes };
+}
