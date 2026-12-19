@@ -149,6 +149,16 @@ mod tests {
     }
 
     #[test]
+    fn every_service_of_the_ring_is_accepted_as_a_neighbour() {
+        for owner in ["example-a", "example-c", "example-d", "example-e"] {
+            assert_eq!(
+                settings(&[("EXAMPLES_NEIGHBOUR", owner)]).unwrap().neighbour,
+                owner
+            );
+        }
+    }
+
+    #[test]
     fn a_neighbour_outside_the_ring_or_a_port_that_is_none_is_refused() {
         assert!(settings(&[("EXAMPLES_NEIGHBOUR", "example-z")]).is_err());
         assert!(settings(&[("SERVER_PORT", "eighty")]).is_err());

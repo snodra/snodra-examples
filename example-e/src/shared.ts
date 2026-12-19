@@ -116,7 +116,7 @@ export class Shared {
   }
 }
 
-/** Registers the four shared queries' handlers, all four shared. */
+/** Registers the five shared queries' handlers, all five shared. */
 export function registerShared(app: App, shared: Shared): void {
   app.queryHandler(Inventory, InventoryLevel, (query) => shared.inventory(query), { shared: true });
   app.streamingQueryHandler(Rows, Row, (query) => shared.rows(query), { shared: true });

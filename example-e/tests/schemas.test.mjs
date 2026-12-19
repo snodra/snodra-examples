@@ -82,3 +82,9 @@ test('the app declares exactly the 36 overrides, each byte for byte', () => {
     assert.equal(messages.get(own)?.schemaOverride, false, own);
   }
 });
+
+test('the app declares the handler of billing.InvoiceFailed', () => {
+  const contracts = declaredApp().contracts();
+  const events = contracts.events.map((contract) => contract.type);
+  assert.ok(events.includes('billing.InvoiceFailed'), 'billing.InvoiceFailed is not among the declared events');
+});

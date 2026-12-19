@@ -102,7 +102,7 @@ class Shared:
 
 
 def register_shared(app: snodra.App, shared: Shared) -> None:
-    """Registers the four shared queries' handlers, all shared."""
+    """Registers the five shared queries' handlers, all shared."""
 
     @app.query_handler(shared=True)
     async def inventory(query: Inventory) -> InventoryLevel:

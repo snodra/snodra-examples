@@ -13,7 +13,7 @@ import time
 import httpx
 import pytest
 
-from conftest import SERVICES, eventually, through_hub, unique
+from conftest import SERVICES, eventually, unique
 from storykit import at_post, create, events_of, settled
 
 pytestmark = pytest.mark.sagas
@@ -135,43 +135,9 @@ def _submitted(job_id: str) -> bool:
     return httpx.get(f"{PARTNER_URL}/jobs/{job_id}", timeout=10.0).status_code == 200
 
 
-SUBMIT = {"example-c": "payments.SubmitToGateway", "example-d": "shipping.RequestLabel",
-          "example-e": "billing.SubmitInvoice"}
-"""The submit command each saga sends once it is live (used by `_submit_requests`, the count the scale test rides)."""
-
-
-def _submit_requests(hub, hub2, name: str) -> int:
-    """How many submits of this service's command the hubs have counted: port-independent proof that the saga started."""
-    sender, target = f"service:{name}", f"type:{SUBMIT[name]}"
-    return sum(
-        edge["count"]
-        for h in (hub, hub2)
-        for edge in h.graph()["edges"]
-        if edge["role"] == "send" and edge["from"] == sender and edge["to"] == target
-    )
-
-
-def _submit_requests_before(hub, hub2, name: str) -> int:
-    """The submit count to compare against after the saga starts; capture it before ``_start``."""
-    return _submit_requests(hub, hub2, name) if through_hub() else 0
-
-
-def _await_live(name: str, ident: str, hub, hub2, before: int) -> None:
+def _await_live(ident: str) -> None:
     """Waits until the saga has started: the partner has accepted its job (`jobId` = the payment, shipment or invoice
-    id), or, for example-b, the SKU's restock has been ordered (`GET /stock/{sku}` reads `restockStatus` `ORDERED`).
-    The hub's traffic graph is no evidence here: its counts ride a sliding window (a hub drops its oldest slot every
-    30 s), so a quiet stretch between ``before`` and the submit can eat the head start the snapshot meant to give."""
-    del hub, hub2, before
-
-    if name == "example-b":
-
-        def ordered() -> None:
-            response = httpx.get(f"{SERVICES[name]}/stock/{ident}", timeout=30.0)
-            assert response.status_code == 200, response.text
-            assert response.json()["restockStatus"] == "ORDERED", response.text
-
-        eventually(ordered, timeout=15)
-        return
+    id)."""
 
     def accepted() -> None:
         assert _submitted(ident), "the partner never accepted the job"
@@ -182,11 +148,10 @@ def _await_live(name: str, ident: str, hub, hub2, before: int) -> None:
 RECORD = {"example-c": "/payments", "example-d": "/shipments", "example-e": "/invoices"}
 
 
-def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub, hub2):
+def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub):
     name, client = delivery
-    before = _submit_requests_before(hub, hub2, name)
     ident = _start(name, client, unique("silent"))
-    _await_live(name, ident, hub, hub2, before)
+    _await_live(ident)
     response = _deliver(client, ident, unique("printed"), secret="not-the-partner's-secret")
     assert response.status_code == 401, response.text
     time.sleep(1)
@@ -195,11 +160,10 @@ def test_a_webhook_with_a_wrong_signature_is_refused(delivery, hub, hub2):
                                        "example-e": "PENDING"}[name], record.text
 
 
-def test_the_same_delivery_twice_changes_nothing(delivery, hub, hub2):
+def test_the_same_delivery_twice_changes_nothing(delivery, hub):
     name, client = delivery
-    before = _submit_requests_before(hub, hub2, name)
     ident = _start(name, client, unique("silent"))
-    _await_live(name, ident, hub, hub2, before)
+    _await_live(ident)
     delivery_id = unique("printed")
     for _ in range(2):
         response = _deliver(client, ident, delivery_id, name="silent-ada")

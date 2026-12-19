@@ -15,11 +15,15 @@ class RingTest {
 
     @Test
     fun `the ring has every service and each by-name class carries the wire name of its row`() {
-        assertEquals(setOf("example-a", "example-b", "example-c", "example-d"), RING.keys)
+        assertEquals(setOf("example-a", "example-b", "example-c", "example-d", "example-e"), RING.keys)
         for ((service, toy) in RING) {
             assertEquals(toy.command, resolver.typeNameOf(toy.commandOf(payload(toy.field, "x"))::class), service)
             assertEquals(toy.query, resolver.typeNameOf(toy.queryOf(payload(toy.field, "x"))::class), service)
         }
+        val e = RING.getValue("example-e")
+        assertEquals("examples.CheckPalindrome", e.command)
+        assertEquals("examples.CountPalindromes", e.query)
+        assertEquals("word", e.field)
     }
 
     @Test

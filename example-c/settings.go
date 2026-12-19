@@ -62,7 +62,7 @@ func settingsFrom(lookup func(string) string) (Settings, error) {
 	}
 	neighbour := value("EXAMPLES_NEIGHBOUR", "example-d")
 	if _, ok := toyOf(neighbour); !ok {
-		return Settings{}, fmt.Errorf("EXAMPLES_NEIGHBOUR: %q is not one of example-a, example-b, example-c, example-d",
+		return Settings{}, fmt.Errorf("EXAMPLES_NEIGHBOUR: %q is not one of example-a, example-b, example-c, example-d, example-e",
 			neighbour)
 	}
 	// The library's flag values (true, 1, yes; false, 0, no; case-insensitive); the library refuses any other.

@@ -27,11 +27,12 @@ type Toy struct {
 }
 
 // ring is the five toys, in ring order (example-a → example-b → example-c → example-d → example-e → example-a).
-var ring = [4]Toy{
+var ring = [5]Toy{
 	{Owner: "example-a", Command: "examples.SendGreeting", Query: "examples.CountGreetings", Field: "name"},
 	{Owner: "example-b", Command: "examples.Shout", Query: "examples.Reverse", Field: "text"},
 	{Owner: "example-c", Command: "examples.RollDice", Query: "examples.CountRolls", Field: "player"},
 	{Owner: "example-d", Command: "examples.FlipCoin", Query: "examples.CountFlips", Field: "caller"},
+	{Owner: "example-e", Command: "examples.CheckPalindrome", Query: "examples.CountPalindromes", Field: "word"},
 }
 
 // toyOf is the toy owned by owner.

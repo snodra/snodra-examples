@@ -11,7 +11,7 @@ import com.damoreira.snodra.messaging.api.SubscriptionQuery
  * The message types example-a handles, consumes or publishes, as contracts/messages.md fixes them: wire names, fields and
  * replies. Every class carries an explicit @MessageType, version 1.
  *
- * A type more than one service declares (the shared queries, the five toy events, the audit note) declares the checked-in
+ * A type more than one service declares (the shared queries, the six toy events, the audit note) declares the checked-in
  * schema of contracts/schemas/ as its override: the build copies those files into snodra/schemas/ on the classpath
  * (build.gradle.kts), where the library finds them by name. The other types are this service's own, and the library
  * generates their documents.

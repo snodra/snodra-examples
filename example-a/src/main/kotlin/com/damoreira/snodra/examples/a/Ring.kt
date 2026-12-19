@@ -25,6 +25,7 @@ val RING: Map<String, RingToy> = mapOf(
     "example-b" to RingToy("examples.Shout", "examples.Reverse", "text", ::ShoutByName, ::ReverseByName),
     "example-c" to RingToy("examples.RollDice", "examples.CountRolls", "player", ::RollDiceByName, ::CountRollsByName),
     "example-d" to RingToy("examples.FlipCoin", "examples.CountFlips", "caller", ::FlipCoinByName, ::CountFlipsByName),
+    "example-e" to RingToy("examples.CheckPalindrome", "examples.CountPalindromes", "word", ::CheckPalindromeByName, ::CountPalindromesByName),
 )
 
 /** One row of [RING]: the wire names of a toy's [command] and [query], their value [field], and how to make each. */
@@ -83,3 +84,9 @@ class FlipCoinByName(json: ObjectNode) : ByName(json), Command<JsonReply>
 
 @MessageType("examples.CountFlips")
 class CountFlipsByName(json: ObjectNode) : ByName(json), Query<JsonReply>
+
+@MessageType("examples.CheckPalindrome")
+class CheckPalindromeByName(json: ObjectNode) : ByName(json), Command<JsonReply>
+
+@MessageType("examples.CountPalindromes")
+class CountPalindromesByName(json: ObjectNode) : ByName(json), Query<JsonReply>

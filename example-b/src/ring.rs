@@ -31,7 +31,7 @@ pub struct RingToy {
 }
 
 /// The five toys, in ring order (`example-a` → `example-b` → `example-c` → `example-d` → `example-e` → `example-a`).
-pub const RING: [RingToy; 4] = [
+pub const RING: [RingToy; 5] = [
     RingToy {
         owner: "example-a",
         command: "examples.SendGreeting",
@@ -55,6 +55,12 @@ pub const RING: [RingToy; 4] = [
         command: "examples.FlipCoin",
         query: "examples.CountFlips",
         field: "caller",
+    },
+    RingToy {
+        owner: "example-e",
+        command: "examples.CheckPalindrome",
+        query: "examples.CountPalindromes",
+        field: "word",
     },
 ];
 
@@ -84,6 +90,8 @@ by_name!(RollDiceByName, "examples.RollDice", Command);
 by_name!(CountRollsByName, "examples.CountRolls", Query);
 by_name!(FlipCoinByName, "examples.FlipCoin", Command);
 by_name!(CountFlipsByName, "examples.CountFlips", Query);
+by_name!(CheckPalindromeByName, "examples.CheckPalindrome", Command);
+by_name!(CountPalindromesByName, "examples.CountPalindromes", Query);
 
 /// What the ring and toy endpoints answer: the service that owns the type, the wire name sent, and the reply as
 /// received.
@@ -114,7 +122,8 @@ pub async fn send_command(
         "example-a" => bus.send(&SendGreetingByName(json), options).await,
         "example-b" => bus.send(&ShoutByName(json), options).await,
         "example-c" => bus.send(&RollDiceByName(json), options).await,
-        _ => bus.send(&FlipCoinByName(json), options).await,
+        "example-d" => bus.send(&FlipCoinByName(json), options).await,
+        _ => bus.send(&CheckPalindromeByName(json), options).await,
     }
 }
 
@@ -130,7 +139,8 @@ pub async fn send_query(
         "example-a" => bus.send(&CountGreetingsByName(json), options).await,
         "example-b" => bus.send(&ReverseByName(json), options).await,
         "example-c" => bus.send(&CountRollsByName(json), options).await,
-        _ => bus.send(&CountFlipsByName(json), options).await,
+        "example-d" => bus.send(&CountFlipsByName(json), options).await,
+        _ => bus.send(&CountPalindromesByName(json), options).await,
     }
 }
 
@@ -245,13 +255,31 @@ mod tests {
     use super::{CountRollsByName, RING, RollDiceByName, ShoutByName, payload, toy_of};
 
     #[test]
-    fn the_ring_runs_a_b_c_d_and_names_each_toy() {
+    fn the_ring_runs_a_b_c_d_e_and_names_each_toy() {
         let owners: Vec<_> = RING.iter().map(|t| t.owner).collect();
-        assert_eq!(owners, ["example-a", "example-b", "example-c", "example-d"]);
+        assert_eq!(
+            owners,
+            [
+                "example-a",
+                "example-b",
+                "example-c",
+                "example-d",
+                "example-e"
+            ]
+        );
         let c = toy_of("example-c").unwrap();
         assert_eq!(
             (c.command, c.query, c.field),
             ("examples.RollDice", "examples.CountRolls", "player")
+        );
+        let e = toy_of("example-e").unwrap();
+        assert_eq!(
+            (e.command, e.query, e.field),
+            (
+                "examples.CheckPalindrome",
+                "examples.CountPalindromes",
+                "word"
+            )
         );
         assert!(toy_of("example-z").is_none());
     }
@@ -280,6 +308,8 @@ mod tests {
             CountRollsByName::TYPE,
             FlipCoinByName::TYPE,
             CountFlipsByName::TYPE,
+            CheckPalindromeByName::TYPE,
+            CountPalindromesByName::TYPE,
         ];
         for toy in RING {
             assert!(names.contains(&toy.command), "{}", toy.command);

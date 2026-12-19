@@ -65,6 +65,15 @@ func TestTheVariablesWinAndABlankOneCountsAsUnset(t *testing.T) {
 	}
 }
 
+func TestEveryServiceOfTheRingIsAcceptedAsANeighbour(t *testing.T) {
+	for _, owner := range []string{"example-a", "example-b", "example-d", "example-e"} {
+		s, err := settingsOf(map[string]string{"EXAMPLES_NEIGHBOUR": owner})
+		if err != nil || s.Neighbour != owner {
+			t.Errorf("%s: %+v, %v", owner, s, err)
+		}
+	}
+}
+
 func TestANeighbourOutsideTheRingOrAPortThatIsNoneIsRefused(t *testing.T) {
 	for _, vars := range []map[string]string{
 		{"EXAMPLES_NEIGHBOUR": "example-z"},
