@@ -108,7 +108,7 @@ The toys are in [messages.md, The toys](messages.md#the-toys). Each service send
 The `value` becomes the one field of the message. A missing or blank `value`, or a `value` that is not a JSON string,
 is a 400 `BAD_REQUEST`; a failed request answers as in [Errors](#errors).
 
-The answer of all four endpoints is `{"target", "type", "reply"}`: `target` is the service that owns the type (the
+The answer of these four endpoints is `{"target", "type", "reply"}`: `target` is the service that owns the type (the
 neighbour for `/ring/*`, the service itself for `/toy/*`), `type` the wire name sent, and `reply` the reply exactly as
 received.
 
@@ -573,7 +573,7 @@ values (stock, price, deadlines) in [messages.md, The story: values](messages.md
   and cancelled `NOT_INVOICED` when no invoice is issued within `INVOICE_DEADLINE`.
 - **`example-e`: the partner answers by webhook, by topic or by poll.** A `poll-` customer's job is polled; a
   `webhook-`, `topic-` or unprefixed one's `billing.InvoiceReady` arrives on `POST /partner/webhook` or on
-  `partner.example-e.events`. A `noinvoice-` customer's invoice is never submitted: it stays `PENDING`.
+  `partner.example-e.events`. A `noinvoice-` customer's invoice is never submitted: it stays `PENDING` until it is voided.
 - **Refused, 400 `BAD_REQUEST`:** a missing or blank string of a body, a blank id in the path, a missing `quantity` or
   `amount` or one below 1, a negative `take`, a `credit` below 1, a negative `updates`, a `timeoutMs` below 1. An
   optional id of a body (`orderId` of `POST /orders`, `paymentId`, `shipmentId`, `invoiceId`) may be left out; given,

@@ -853,7 +853,7 @@ on Node 24. Host port 8096 (`EXAMPLE_E_PORT`). Its neighbour is `example-a`, whi
 | `examples.OrderFacts` | shared query | **handles** it: the status of the order's invoice and the billing events published for it; **sends** it to every instance (`/scatter/order-facts`). |
 | `billing.InvoiceIssued`, `billing.InvoiceVoided`, `billing.CreditNoteIssued` | event | **publishes** them from the saga or the commands' handlers (keyed by `orderId`); **consumes** them in `default`. |
 | `billing.InvoiceRequested`, `billing.InvoiceReady`, `billing.InvoiceFailed` | event | **publishes** them (private: declared by `example-e` only); **consumes** them in `default`. |
-| the sixteen story events of `example-a`, `example-b`, `example-c` and `example-d` | event | **consumes** them in `default`; a captured payment issues the order's invoice, a cancelled order voids it, a refunded payment credits or voids it. |
+| the nineteen story events of `example-a`, `example-b`, `example-c` and `example-d` | event | **consumes** them in `default`; a captured payment issues the order's invoice, a cancelled order voids it, a refunded payment credits or voids it. |
 
 - **Processors:** `default`: the six toy events, the nineteen story events, `billing.InvoiceRequested`,
   `billing.InvoiceReady`, `billing.InvoiceFailed` and the library's `SagaCommandFailed` event. `audit`:
