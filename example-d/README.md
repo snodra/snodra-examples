@@ -169,7 +169,7 @@ uv run python -m example_d
 | `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store (a replica set) |
 | `SNODRA_STORE_MONGO_DATABASE` | `example-d` | the service's database |
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `send` and `query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
-| `EXAMPLES_NEIGHBOUR` | `example-e` | the ring neighbour, one of the other four services |
+| `EXAMPLES_NEIGHBOUR` | `example-e` | the ring neighbour, one of the other four services in the five-service ring |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the carrier, is (`http://fake-partner:8080` in the sandbox) |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret (a dev-only value, not a secret) |

@@ -1,7 +1,7 @@
 """The built-in schedule (contracts/http.md, "GET /schedule"): each service sends its own traffic, a round after a wait
 between EXAMPLES_SCHEDULE_MIN and EXAMPLES_SCHEDULE_MAX.
 
-The tests of `TestScheduleOn` recreate the four services once, through `make up`, with a round every 2 to 3 seconds,
+The tests of `TestScheduleOn` recreate the five services once, through `make up`, with a round every 2 to 3 seconds,
 and put the sandbox back under `make quiet` afterwards. Every service consumes every service's audit notes, so the
 `fail-` note of every sixth round parks a dead letter on every service: the letters of the schedule's notes (keyed
 `<service>-<run>-r<round>`) that the run caused are discarded on every service once the schedule is off again; the
@@ -34,8 +34,10 @@ STEPS = [
 ]
 
 # Story types the rounds send across a hub from another service: example-a's fulfilment saga sends the first three to
-# their owners, and every `facts.scatter` is a gather (contracts/http.md, "GET /schedule").
-STORY_TYPES = ["stock.ReserveStock", "payments.AuthorizePayment", "shipping.CreateShipment", "examples.OrderFacts"]
+# their owners, its GET /orders asks billing.GetInvoice, and every `facts.scatter` is a gather (contracts/http.md,
+# "GET /schedule").
+STORY_TYPES = ["stock.ReserveStock", "payments.AuthorizePayment", "shipping.CreateShipment", "billing.GetInvoice",
+               "examples.OrderFacts"]
 
 # What each service's round sends to its own types: its story command and point query, and its toy command and query.
 # In the sandbox every command and query goes through a hub, a service's own types' too (EXAMPLES_THROUGH_HUB), so the
@@ -45,13 +47,14 @@ OWN_TYPES = {
     "example-b": ["stock.ReserveStock", "stock.GetStockLevel"],
     "example-c": ["payments.AuthorizePayment", "payments.GetPayment"],
     "example-d": ["shipping.CreateShipment", "shipping.GetShipment"],
+    "example-e": ["billing.IssueInvoice", "billing.GetInvoice"],
 }
 
 FAST = {"EXAMPLES_SCHEDULE": "on", "EXAMPLES_SCHEDULE_MIN": "2s", "EXAMPLES_SCHEDULE_MAX": "3s"}
 DEFAULTS = dict.fromkeys(FAST)  # unset: compose.yaml's defaults
 
 # The key of a schedule's audit note: `<service>-<run>-r<round>`.
-SCHEDULE_KEY = re.compile(r"example-[a-d]-[0-9a-f]{6}-r[0-9]+")
+SCHEDULE_KEY = re.compile(r"example-[a-e]-[0-9a-f]{6}-r[0-9]+")
 
 # After `make quiet`, a note published just before may still be retried and parked: how long the cleanup keeps looking.
 SETTLE = 20.0
@@ -115,7 +118,7 @@ def _grows(hub, hub2, types: list[str]) -> None:
 
 @pytest.fixture(scope="class")
 def fast_schedule():
-    """The four services with a round every 2 to 3 seconds; the schedule's letters there were before, by service."""
+    """The five services with a round every 2 to 3 seconds; the schedule's letters there were before, by service."""
     before = _letter_ids()
     make("up", **FAST)
     try:
@@ -151,16 +154,22 @@ class TestScheduleOn:
         _grows(hub, hub2, [TOYS[name].command for name in SERVICES])
 
     def test_schedule_walks_the_order_outcomes(self, fast_schedule):
-        # example-a's order of round r ends by r % 6: rounds 1 to 3 complete one, run one out of stock and have one
-        # declined.
+        # example-a's order of round r ends by r % 7: 1 and 6 complete one, 2 runs one out of stock, 3 has one
+        # declined, 4 completes with the poll partner, 5 ends on the payment deadline, 0 is never invoiced and is
+        # cancelled SHIPMENT_CANCELLED / NOT_INVOICED.
         def walked() -> None:
             response = httpx.get(f"{SERVICES['example-a']}/orders", params={"prefix": "example-a-"}, timeout=30.0)
             assert response.status_code == 200, response.text
             orders = response.json()["items"]
-            seen = {(o["status"], o["reason"]) for o in orders}
-            assert {("COMPLETED", ""), ("CANCELLED", "OUT_OF_STOCK"), ("CANCELLED", "PAYMENT_DECLINED")} <= seen, seen
+            seen = {(o["status"], o["reason"], o["detail"]) for o in orders}
+            assert {
+                ("COMPLETED", "", ""),
+                ("CANCELLED", "OUT_OF_STOCK", "stock.ReserveStock: FAILED"),
+                ("CANCELLED", "PAYMENT_DECLINED", "DECLINED"),
+                ("CANCELLED", "SHIPMENT_CANCELLED", "NOT_INVOICED"),
+            } <= seen, seen
 
-        eventually(walked, timeout=90, interval=2)
+        eventually(walked, timeout=120, interval=2)
 
     def test_schedule_story_traffic_reaches_the_hub(self, fast_schedule, hub, hub2):
         # As test_schedule_traffic_reaches_the_hub: the story's commands cross the hub from example-a's fulfilment

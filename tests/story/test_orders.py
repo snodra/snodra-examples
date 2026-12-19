@@ -1,6 +1,7 @@
-"""Whole orders across the four services (contracts/messages.md, "Outcomes by prefix" and "The story's sagas";
+"""Whole orders across the five services (contracts/messages.md, "Outcomes by prefix" and "The story's sagas";
 contracts/http.md, "The story"): an order placed on example-a goes through the stock of example-b, the payment of
-example-c and the shipment of example-d, and ends as the outcome table says. The file needs all four services."""
+example-c, the shipment of example-d and the invoice of example-e, and ends as the outcome table says. The file needs
+all five services."""
 
 import time
 
@@ -13,7 +14,7 @@ from storykit import at, at_post, events_of, order_ended, place
 
 pytestmark = [
     pytest.mark.story,
-    pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all four services"),
+    pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all five services"),
 ]
 
 # The command types the fulfilment saga sends to another service, and their owners.
@@ -51,11 +52,22 @@ def _shipment(order: str, status: str) -> dict:
     return body
 
 
-def _flags(order: str, payment: dict, shipment: dict) -> None:
+def _invoice(order: str, status: str) -> dict:
+    response = at("example-e", f"/invoices/inv-{order}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == status, body
+    return body
+
+
+def _flags(order: str, payment: dict, shipment: dict, invoice: dict | None = None) -> None:
     paid = at("example-c", f"/payments/pay-{order}").json()
     shipped = at("example-d", f"/shipments/ship-{order}").json()
     assert payment.items() <= paid.items(), paid
     assert shipment.items() <= shipped.items(), shipped
+    if invoice is not None:
+        billed = at("example-e", f"/invoices/inv-{order}").json()
+        assert invoice.items() <= billed.items(), billed
 
 
 def _order_flags(order: str, **flags: bool) -> dict:
@@ -85,10 +97,18 @@ def test_an_order_is_paid_shipped_and_completed():
     order = place(unique("ada"), sku, 2)
     body = order_ended(order, "COMPLETED")
     assert (body["amount"], body["reason"], body["dispatched"]) == (20, "", True), body
+    assert (body["invoiced"], body["invoiceNumber"], body["creditNoteId"]) == (True, f"INV-{order}", ""), body
+    eventually(lambda: _order_flags(order, invoiced=True, invoiceStatus="ISSUED",
+                                   invoiceNumber=f"INV-{order}"))
     assert at("example-c", f"/payments/pay-{order}").json()["status"] == "CAPTURED"
-    assert at("example-d", f"/shipments/ship-{order}").json()["status"] == "DELIVERED"
+    shipment = _shipment(order, "DELIVERED")
+    assert shipment["paid"] is True, shipment
+    invoice = _invoice(order, "ISSUED")
+    assert (invoice["invoiceId"], invoice["orderId"], invoice["paymentId"], invoice["number"]) == (
+        f"inv-{order}", order, f"pay-{order}", f"INV-{order}"), invoice
     assert at("example-b", f"/stock/{sku}").json()["level"] == 98
-    eventually(lambda: _flags(order, payment={"settled": True}, shipment={"paid": True}))
+    eventually(lambda: _flags(order, payment={"settled": True}, shipment={"paid": True},
+                              invoice={"number": f"INV-{order}"}))
 
 
 def test_the_order_facts_are_the_timeline():
@@ -105,6 +125,7 @@ def test_the_order_facts_are_the_timeline():
             "example-c": (["payments.PaymentAuthorized", "payments.PaymentCaptured"], "CAPTURED"),
             "example-d": (["shipping.ShipmentCreated", "shipping.ShipmentDispatched", "shipping.ShipmentDelivered"],
                           "DELIVERED"),
+            "example-e": (["billing.InvoiceIssued"], "ISSUED"),
         }, answer
 
     eventually(timeline)
@@ -116,6 +137,7 @@ def test_out_of_stock_cancels_and_releases_nothing(hub):
     assert (body["reason"], body["detail"]) == ("OUT_OF_STOCK", "stock.ReserveStock: FAILED"), body
     assert at("example-c", f"/payments/pay-{order}").status_code == 404
     assert at("example-d", f"/shipments/ship-{order}").status_code == 404
+    assert at("example-e", f"/invoices/inv-{order}").status_code == 404
     # The saga still sends stock.ReleaseStock, which finds no reservation and publishes nothing.
     time.sleep(5)
     types = events_of(hub, "*", order)
@@ -135,6 +157,7 @@ def test_a_declined_payment_cancels_and_releases(hub):
     time.sleep(3)
     _released_once(hub, order)
     assert at("example-d", f"/shipments/ship-{order}").status_code == 404
+    assert at("example-e", f"/invoices/inv-{order}").status_code == 404
 
 
 def _released_once(hub, order: str) -> None:
@@ -144,7 +167,10 @@ def _released_once(hub, order: str) -> None:
 
 @pytest.mark.parametrize("mode", ["webhook", "topic", "poll"])
 def test_an_order_completes_however_the_partners_answer(mode):
-    order_ended(place(unique(mode)), "COMPLETED", within=90)
+    order = place(unique(mode))
+    body = order_ended(order, "COMPLETED", within=90)
+    assert body["invoiced"] is True, body
+    eventually(lambda: _invoice(order, "ISSUED"))
 
 
 def test_payment_deadline_cancels_and_nothing_reopens_it(hub):
@@ -163,6 +189,60 @@ def test_payment_deadline_cancels_and_nothing_reopens_it(hub):
     assert "payments.PaymentDeclined" not in types, types
     final = at("example-a", f"/orders/{order}").json()
     assert (final["status"], final["reason"]) == ("CANCELLED", "PAYMENT_TIMEOUT"), final
+    assert at("example-e", f"/invoices/inv-{order}").status_code == 404
+
+
+def test_a_noinvoice_order_is_cancelled_not_invoiced(hub):
+    sku = _fresh_sku()
+    customer = unique("noinvoice")
+    order = place(customer, sku)
+    body = order_ended(order, "CANCELLED", within=60)
+    assert (body["reason"], body["detail"]) == ("SHIPMENT_CANCELLED", "NOT_INVOICED"), body
+
+    def end_state() -> dict:
+        latest = at("example-a", f"/orders/{order}").json()
+        assert (latest["dispatched"], latest["refunded"], latest["stockReleased"], latest["shipmentCancelled"]) == (
+            True, True, True, True), latest
+        assert (latest["invoiced"], latest["invoiceStatus"], latest["invoiceNumber"], latest["creditNoteId"]) == (
+            False, "VOIDED", "", ""), latest
+        return latest
+
+    eventually(end_state)
+    eventually(lambda: _payment(order, "REFUNDED"))
+    shipment = eventually(lambda: _shipment(order, "CANCELLED"))
+    assert shipment["reason"] == "NOT_INVOICED", shipment
+    invoice = eventually(lambda: _invoice(order, "VOIDED"))
+    assert (invoice["invoiceId"], invoice["orderId"], invoice["customer"], invoice["reason"], invoice["number"],
+            invoice["creditNoteId"]) == (f"inv-{order}", order, customer, "ORDER_CANCELLED", "", ""), invoice
+    eventually(lambda: _level(sku, 100))
+    # Billing never asked the partner for a noinvoice- invoice: no InvoiceIssued (InvoiceRequested is private).
+    def billing_events() -> None:
+        types = events_of(hub, "billing.*", order)
+        assert "billing.InvoiceVoided" in types, types
+        assert "billing.InvoiceIssued" not in types, types
+        assert "billing.InvoiceRequested" not in types, types
+
+    eventually(billing_events)
+
+
+def test_a_refunded_invoice_gets_a_credit_note(hub):
+    order = place(unique("ada"))
+    order_ended(order, "COMPLETED")
+    eventually(lambda: _invoice(order, "ISSUED"))
+    response = at_post("example-c", f"/payments/pay-{order}/refund")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"paymentId": f"pay-{order}", "status": "REFUNDED"}, response.text
+    invoice = eventually(lambda: _invoice(order, "CREDITED"))
+    assert (invoice["creditNoteId"], invoice["reason"]) == (f"cn-{order}", "PAYMENT_REFUNDED"), invoice
+    body = eventually(lambda: _order_flags(order, refunded=True, invoiceStatus="CREDITED",
+                                           creditNoteId=f"cn-{order}"))
+    assert body["status"] == "COMPLETED", body
+
+    def credited() -> None:
+        types = events_of(hub, "billing.*", order)
+        assert types.count("billing.CreditNoteIssued") == 1, types
+
+    eventually(credited)
 
 
 def test_late_refusal_compensates_everything():

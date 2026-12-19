@@ -30,7 +30,7 @@ pub struct RingToy {
     pub field: &'static str,
 }
 
-/// The four toys, in ring order (`example-a` → `example-b` → `example-c` → `example-d` → `example-a`).
+/// The five toys, in ring order (`example-a` → `example-b` → `example-c` → `example-d` → `example-e` → `example-a`).
 pub const RING: [RingToy; 4] = [
     RingToy {
         owner: "example-a",

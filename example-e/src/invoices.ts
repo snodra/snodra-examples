@@ -30,6 +30,7 @@ import {
   GetOrder,
   GetPayment,
   Invoice,
+  InvoiceFailed,
   InvoiceIssued,
   InvoiceRequested,
   InvoiceStatus,
@@ -418,6 +419,19 @@ export function registerInvoices(app: App, invoices: Invoices): void {
 type Captured = t.Infer<typeof PaymentCaptured>;
 type Cancelled = t.Infer<typeof OrderCancelled>;
 type Refunded = t.Infer<typeof PaymentRefunded>;
+
+/**
+ * The default processor's handler of `billing.InvoiceFailed` (contracts/messages.md, "Plain event handlers" notes that
+ * example-e declares the type): the saga already settled the invoice before it published this, so nothing is applied
+ * here — but the handler is what makes the hub's catalogue list the type, as every other saga-failure event is
+ * handled by its own publisher (examples.PostcardFailed by example-a, stock.RestockFailed by example-b).
+ */
+export function registerInvoiceFailed(app: App): void {
+  app.eventHandler(InvoiceFailed as unknown as MessageDefinition<t.AnyJsonShape>, async (event) => {
+    const invoice = event as { invoiceId?: unknown; reason?: unknown } | null;
+    console.info(`invoice ${invoice?.invoiceId ?? '?'} failed: ${invoice?.reason ?? '?'}`);
+  });
+}
 
 /**
  * What example-e does with a story event besides recording it: a captured payment issues the order's invoice

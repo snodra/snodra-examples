@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | `SERVER_PORT` | `8092` | the HTTP port (`8080` in the sandbox) |
 //! | `HOSTNAME` | `local` | this instance's host name, the `instance` it writes |
-//! | `EXAMPLES_NEIGHBOUR` | `example-c` | the next service in the ring, one of the four |
+//! | `EXAMPLES_NEIGHBOUR` | `example-c` | the next service in the ring, one of the five |
 //! | `DATABASE_URL` | `postgres://examples:examples@localhost:5432/example_b` | PostgreSQL, the message store |
 //! | `PARTNER_URL` | `http://localhost:8095` | where the partner is |
 //! | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret (a dev-only value) |

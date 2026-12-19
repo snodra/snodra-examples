@@ -87,7 +87,7 @@ type WatchPayment struct {
 
 func (WatchPayment) MessageType() string { return "payments.WatchPayment" }
 
-// ---- The payments' events, published by example-c and consumed by all four (shared schemas) ---------------------
+// ---- The payments' events, published by example-c and consumed by all five (shared schemas) ---------------------
 
 // PaymentAuthorized is published by the payment saga when the gateway authorized the payment, keyed by orderId.
 type PaymentAuthorized struct {

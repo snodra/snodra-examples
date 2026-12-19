@@ -8,7 +8,7 @@ from conftest import NEIGHBOUR, SERVICES, eventually
 pytestmark = pytest.mark.parity
 
 # InventoryLevel.count is fixed per service (contracts/messages.md, examples.Inventory).
-COUNT = {"example-a": 7, "example-b": 3, "example-c": 5, "example-d": 9}
+COUNT = {"example-a": 7, "example-b": 3, "example-c": 5, "example-d": 9, "example-e": 4}
 
 
 def _check_level(level: dict, service: str) -> None:

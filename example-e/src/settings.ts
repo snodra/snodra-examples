@@ -8,7 +8,7 @@
  * | SNODRA_SERVICE_NAME | example-e | the service's name (the library reads it too) |
  * | SERVER_PORT | 8096 | the HTTP port (8080 in the image) |
  * | HOSTNAME | local | this instance's host name, the `instance` it writes |
- * | EXAMPLES_NEIGHBOUR | example-a | the next service in the ring, one of the other four |
+ * | EXAMPLES_NEIGHBOUR | example-a | the next service in the ring, one of the five |
  * | PARTNER_URL | http://localhost:8095 | where fake-partner, the invoicing authority, is (a trailing `/` is dropped) |
  * | PARTNER_WEBHOOK_SECRET | dev-only-partner-webhook-secret | the shared webhook secret: a dev-only value, not a secret |
  * | PARTNER_REPLY_WEBHOOK | http://localhost:<SERVER_PORT>/partner/webhook | the service's own webhook, with every job |

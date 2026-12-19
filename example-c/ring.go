@@ -26,7 +26,7 @@ type Toy struct {
 	Field   string
 }
 
-// ring is the four toys, in ring order (example-a → example-b → example-c → example-d → example-a).
+// ring is the five toys, in ring order (example-a → example-b → example-c → example-d → example-e → example-a).
 var ring = [4]Toy{
 	{Owner: "example-a", Command: "examples.SendGreeting", Query: "examples.CountGreetings", Field: "name"},
 	{Owner: "example-b", Command: "examples.Shout", Query: "examples.Reverse", Field: "text"},

@@ -1,4 +1,4 @@
-//! The order facts (contracts/messages.md, "The order facts"): the shared query `examples.OrderFacts`, which all four
+//! The order facts (contracts/messages.md, "The order facts"): the shared query `examples.OrderFacts`, which all five
 //! services serve, and its caller `GET /scatter/order-facts` (contracts/http.md). example-b answers with the status of
 //! the order's reservation and the story events it published for the order (`stock.StockReserved`,
 //! `stock.StockReleased`), as its [`Stock`] recorded them.

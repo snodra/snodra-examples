@@ -1,6 +1,6 @@
-"""The story's four domains (contracts/http.md, "The story"): creating, reading, listing and watching an order
-(example-a), an SKU (example-b), a payment (example-c) and a shipment (example-d), the refusals, and each domain's own
-commands. A test runs for the domains of the services that run."""
+"""The story's five domains (contracts/http.md, "The story"): creating, reading, listing and watching an order
+(example-a), an SKU (example-b), a payment (example-c), a shipment (example-d) and an invoice (example-e), the refusals,
+and each domain's own commands. A test runs for the domains of the services that run."""
 
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -47,6 +47,11 @@ def shipments():
     yield from _client_of("example-d")
 
 
+@pytest.fixture
+def invoices():
+    yield from _client_of("example-e")
+
+
 def test_create_and_get(domain):
     d, client = domain
     ident = unique("dom")
@@ -60,7 +65,8 @@ def test_create_and_get(domain):
     if d.service == "example-b":
         assert (body["level"], body["reserved"], body["restockStatus"]) == (105, 0, "NONE"), body
     else:
-        initial = {"example-a": "PLACED", "example-c": "PENDING", "example-d": "CREATED"}[d.service]
+        initial = {"example-a": "PLACED", "example-c": "PENDING", "example-d": "CREATED",
+                   "example-e": "PENDING"}[d.service]
         assert response.json() == {d.id_field: ident, "status": initial}
         assert body["status"] in d.statuses, body
 
@@ -130,7 +136,7 @@ def test_watch_sees_the_change(domain):
     else:
         assert body["initial"]["status"] == "UNKNOWN", body
         assert body["updates"][0]["status"] == {"example-a": "PLACED", "example-c": "PENDING",
-                                                "example-d": "CREATED"}[d.service], body
+                                                "example-d": "CREATED", "example-e": "PENDING"}[d.service], body
     assert body["complete"] is True, body
     eventually(lambda: _assert_open_is(client, d.service, before), timeout=30)
 
@@ -172,7 +178,8 @@ def test_a_repeated_command_changes_nothing(domain, hub):
 
 
 # The integer field of each domain's create (contracts/http.md, head of the page).
-INTEGER_FIELD = {"example-a": "quantity", "example-b": "quantity", "example-c": "amount", "example-d": "quantity"}
+INTEGER_FIELD = {"example-a": "quantity", "example-b": "quantity", "example-c": "amount", "example-d": "quantity",
+                 "example-e": "amount"}
 
 
 def test_an_integer_field_takes_an_integral_number(domain):
@@ -213,6 +220,15 @@ ERRORS = [
     ("example-d", "shipment without fields", "POST", "/shipments", {}, 400, "BAD_REQUEST"),
     ("example-d", "cancel of an unknown shipment", "POST", "/shipments/{u}/cancel", None, 404, "NOT_FOUND"),
     ("example-d", "delivery of an unknown shipment", "POST", "/shipments/{u}/delivered", None, 404, "NOT_FOUND"),
+    ("example-e", "invoice without fields", "POST", "/invoices", {}, 400, "BAD_REQUEST"),
+    ("example-e", "invoice of amount 0", "POST", "/invoices",
+     {"orderId": "{u}", "customer": "a-{u}", "sku": "widget", "amount": 0}, 400, "BAD_REQUEST"),
+    ("example-e", "invoice with a string as amount", "POST", "/invoices",
+     {"orderId": "{u}", "customer": "a-{u}", "sku": "widget", "amount": "10"}, 400, "BAD_REQUEST"),
+    ("example-e", "invoice with a blank customer", "POST", "/invoices",
+     {"orderId": "{u}", "customer": " ", "sku": "widget", "amount": 10}, 400, "BAD_REQUEST"),
+    ("example-e", "void of an unknown invoice", "POST", "/invoices/{u}/void", None, 404, "NOT_FOUND"),
+    ("example-e", "credit of an unknown invoice", "POST", "/invoices/{u}/credit", None, 404, "NOT_FOUND"),
 ]
 for _name, _domain in DOMAINS.items():
     ERRORS.append((_name, "order facts without orderId", "GET", "/scatter/order-facts", None, 400, "BAD_REQUEST"))
@@ -287,17 +303,23 @@ def test_capture_refused(payments):
     assert get(client, name, ident).json()["status"] == "AUTHORIZED"
 
 
-def test_shipment_is_dispatched_then_delivered(shipments, hub):
+def test_shipment_is_dispatched_then_delivered(shipments, invoices, hub):
     name, client = "example-d", shipments
     ident = unique("ship")
-    assert create(client, name, ident).status_code == 202
-    settled(client, name, ident, {"status": "DELIVERED"})
     order = f"ord-{ident}"
+    assert create(client, name, ident).status_code == 202
+    # The shipment waits for billing.InvoiceIssued (keyed by the order): issue the order's invoice first.
+    invoice = create(invoices, "example-e", ident, customer="ada")
+    assert invoice.status_code == 202, invoice.text
+    settled(client, name, ident, {"status": "DELIVERED"})
+    settled(invoices, "example-e", ident, {"status": "ISSUED"})
 
     def once() -> None:
         types = events_of(hub, "shipping.*", order)
         for event in ("shipping.ShipmentCreated", "shipping.ShipmentDispatched", "shipping.ShipmentDelivered"):
             assert types.count(event) == 1, f"{event} keyed {order}: {types}"
+        billing = events_of(hub, "billing.*", order)
+        assert billing.count("billing.InvoiceIssued") == 1, f"billing.InvoiceIssued keyed {order}: {billing}"
 
     eventually(once)
 

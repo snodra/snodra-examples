@@ -8,12 +8,15 @@ from conftest import NEIGHBOUR
 
 pytestmark = pytest.mark.parity
 
-LANGUAGE = {"example-a": "kotlin", "example-b": "rust", "example-c": "go", "example-d": "python"}
+LANGUAGE = {
+    "example-a": "kotlin", "example-b": "rust", "example-c": "go", "example-d": "python", "example-e": "typescript",
+}
 LIBRARY = {
     "example-a": "com.damoreira.snodra:snodra-messaging",
     "example-b": "snodra-messaging",
     "example-c": "github.com/snodra/snodra-messaging-go",
     "example-d": "snodra-messaging",
+    "example-e": "snodra-messaging",
 }
 
 

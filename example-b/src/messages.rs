@@ -1,7 +1,7 @@
 //! The message types example-b handles, consumes, publishes or sends, as contracts/messages.md fixes them: wire
 //! names, fields and replies, every one version 1.
 //!
-//! A type more than one service declares (the five shared queries, the five toy events, the audit note) declares the
+//! A type more than one service declares (the five shared queries, the six toy events, the audit note) declares the
 //! checked-in schema of `contracts/schemas/` as its override, byte for byte: `schema = include_str!(..)` for the
 //! payload or the event, `response_schema = include_str!(..)` on the request type for the whole response (its reply,
 //! item or initial and update types have no wire name of their own). The other types are this service's own, and the

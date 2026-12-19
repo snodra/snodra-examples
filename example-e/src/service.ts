@@ -11,7 +11,7 @@ import { DeadLetterControl, deadLetterRoutes } from './deadletters.js';
 import { EventsSeen, eventRoutes, registerEvents } from './events.js';
 import { factsRoutes, registerFacts } from './facts.js';
 import { partnerRoutes, type Route, route } from './http.js';
-import { invoiceReactions, Invoices, invoiceRoutes, registerInvoices } from './invoices.js';
+import { invoiceReactions, Invoices, invoiceRoutes, registerInvoices, registerInvoiceFailed } from './invoices.js';
 import { invoicingSaga } from './invoicing-saga.js';
 import { Palindromes, registerPalindromes } from './palindrome.js';
 import { deliverNotification, Partner, registerPartner, registerPartnerTopic } from './partner.js';
@@ -83,6 +83,7 @@ export function build(
   registerPalindromes(app, new Palindromes(app));
   registerShared(app, shared);
   registerInvoices(app, invoices);
+  registerInvoiceFailed(app);
   registerFacts(app, settings.service, settings.instance, invoices);
   const partner = new Partner(settings.partnerUrl, settings.replyWebhook, settings.partnerTopic);
   registerPartner(app, partner, { SubmitInvoice, PollInvoice, Empty: NoContent });

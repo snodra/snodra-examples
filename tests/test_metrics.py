@@ -17,7 +17,7 @@ EXPORT_WAIT = 90.0
 
 # A service whose library's instrumentation records only the hub client's instruments (none of the event processing
 # ones: `snodra_events_consumed_total`, `snodra_event_handler_duration_seconds`, `snodra_processor_*`,
-# `snodra_dead_letters`, `snodra_outbox_*`) would be a strict xfail here; none of the four does any more.
+# `snodra_dead_letters`, `snodra_outbox_*`) would be a strict xfail here; none of the five does any more.
 
 
 def _names(prometheus, selector: str) -> list[str]:
@@ -58,7 +58,7 @@ def test_event_metrics_reach_grafana(prometheus, name):
 
 
 def _start_partner_saga(name: str, client: httpx.Client, value: str) -> None:
-    """Starts the service's partner saga: its toy on example-a and example-b, its story command on the other two."""
+    """Starts the service's partner saga: its toy on example-a and example-b, its story command on the other three."""
     if name in ("example-a", "example-b"):
         response = client.post("/toy/command", json={"value": f"webhook-{value}"})
         assert response.status_code == 200, response.text
@@ -68,7 +68,7 @@ def _start_partner_saga(name: str, client: httpx.Client, value: str) -> None:
             json={"paymentId": f"pay-{value}", "orderId": f"ord-{value}", "customer": f"webhook-{value}", "amount": 1},
         )
         assert response.status_code == 202, response.text
-    else:
+    elif name == "example-d":
         response = client.post(
             "/shipments",
             json={
@@ -77,6 +77,19 @@ def _start_partner_saga(name: str, client: httpx.Client, value: str) -> None:
                 "customer": f"webhook-{value}",
                 "sku": "widget",
                 "quantity": 1,
+            },
+        )
+        assert response.status_code == 202, response.text
+    else:
+        response = client.post(
+            "/invoices",
+            json={
+                "invoiceId": f"inv-{value}",
+                "orderId": f"ord-{value}",
+                "paymentId": f"pay-{value}",
+                "customer": f"webhook-{value}",
+                "sku": "widget",
+                "amount": 1,
             },
         )
         assert response.status_code == 202, response.text

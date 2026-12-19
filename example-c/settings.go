@@ -8,7 +8,7 @@ package main
 // | SNODRA_SERVICE_NAME | example-c | the service's name (the library reads it too) |
 // | SERVER_PORT | 8093 | the HTTP port (8080 in the image) |
 // | HOSTNAME | local | this instance's host name, the `instance` it writes |
-// | EXAMPLES_NEIGHBOUR | example-d | the next service in the ring, one of the four |
+// | EXAMPLES_NEIGHBOUR | example-d | the next service in the ring, one of the five |
 // | SNODRA_STORE_SQL_URL | postgres://examples:examples@localhost:5432/example_c | PostgreSQL, the message store |
 // | SNODRA_OTLP_ENDPOINT | none | the OTLP/gRPC endpoint of the metrics; none: no metrics |
 // | PARTNER_URL | http://localhost:8095 | where fake-partner, the payment gateway, is (contracts/partner.md) |

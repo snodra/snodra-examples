@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from conftest import DEFAULT_URLS, SERVICES, eventually, unique
-from storykit import STORY_EVENTS, create, settled
+from storykit import STORY_EVENTS, create, events_of, settled
 from toys import TOYS, check_event_payload, event_text
 
 pytestmark = pytest.mark.parity
@@ -99,9 +99,10 @@ def test_event_browser_finds_toy_events(service, hub, hub2):
 
 @pytest.mark.ring
 @pytest.mark.skipif(set(DEFAULT_URLS) - set(SERVICES), reason="needs all five services")
-def test_every_service_sees_every_story_event(service):
+def test_every_service_sees_every_story_event(service, hub):
     """One order, placed on example-a for a fresh SKU of which it takes 85 (the stock goes low and is restocked), runs
-    to COMPLETED; every service has then seen the nine events of the order and the SKU's low-stock and restock."""
+    to COMPLETED and is invoiced; every service has then seen the ten events of the order and the SKU's low-stock and
+    restock. The billing event is keyed by the order's id, like the order's other events."""
     _, client = service
     order, sku = unique("ord"), unique("sku")
     with httpx.Client(base_url=SERVICES["example-a"], timeout=30.0) as placer:
@@ -116,8 +117,12 @@ def test_every_service_sees_every_story_event(service):
 
     of_the_order = ("orders.OrderPlaced", "orders.OrderConfirmed", "orders.OrderCompleted", "stock.StockReserved",
                     "payments.PaymentAuthorized", "payments.PaymentCaptured", "shipping.ShipmentCreated",
-                    "shipping.ShipmentDispatched", "shipping.ShipmentDelivered")
+                    "shipping.ShipmentDispatched", "shipping.ShipmentDelivered", "billing.InvoiceIssued")
     for event in of_the_order:
         eventually(lambda event=event: seen(event, order))
     for event in ("stock.StockLow", "stock.StockRestocked"):
         eventually(lambda event=event: seen(event, sku))
+    def billing_event() -> None:
+        assert "billing.InvoiceIssued" in events_of(hub, "billing.*", order)
+
+    eventually(billing_event, timeout=15)

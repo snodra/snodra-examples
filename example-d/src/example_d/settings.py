@@ -7,7 +7,7 @@ MongoDB store is built from the two variables below, with example-d's own defaul
 | SNODRA_SERVICE_NAME | example-d | the service's name (the library reads it too) |
 | SERVER_PORT | 8094 | the HTTP port (8080 in the image) |
 | HOSTNAME | local | this instance's host name, the ``instance`` it writes |
-| EXAMPLES_NEIGHBOUR | example-e | the next service in the ring, one of the other four |
+| EXAMPLES_NEIGHBOUR | example-e | the next service in the ring, one of the five |
 | SNODRA_STORE_MONGO_URI | mongodb://localhost:27017/?replicaSet=rs0 | MongoDB, the message store (a replica set) |
 | SNODRA_STORE_MONGO_DATABASE | example-d | the service's database |
 | PARTNER_URL | http://localhost:8095 | where fake-partner, the carrier, is (a trailing ``/`` is dropped) |

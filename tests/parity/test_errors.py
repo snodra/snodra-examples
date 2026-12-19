@@ -4,7 +4,7 @@ anything."""
 
 import pytest
 
-from conftest import unique
+from conftest import SERVICES, unique
 
 pytestmark = pytest.mark.parity
 
@@ -24,6 +24,23 @@ CASES = [
     ("unknown path", "GET", "/no/such/path", None, None, 404, "NOT_FOUND"),
 ]
 
+# `POST /invoices` is example-e's only: its bad bodies are tested here for example-e alone.
+EXAMPLE_E_CASES = [
+    ("invoice without fields", "POST", "/invoices", None, {}, 400, "BAD_REQUEST"),
+    ("invoice without a customer", "POST", "/invoices", None,
+     {"orderId": "ord-1", "sku": "widget", "amount": 10}, 400, "BAD_REQUEST"),
+    ("invoice with a blank customer", "POST", "/invoices", None,
+     {"orderId": "ord-1", "customer": " ", "sku": "widget", "amount": 10}, 400, "BAD_REQUEST"),
+    ("invoice without an sku", "POST", "/invoices", None,
+     {"orderId": "ord-1", "customer": "ada", "amount": 10}, 400, "BAD_REQUEST"),
+    ("invoice of amount 0", "POST", "/invoices", None,
+     {"orderId": "ord-1", "customer": "ada", "sku": "widget", "amount": 0}, 400, "BAD_REQUEST"),
+    ("invoice with a string as amount", "POST", "/invoices", None,
+     {"orderId": "ord-1", "customer": "ada", "sku": "widget", "amount": "10"}, 400, "BAD_REQUEST"),
+    ("invoice with a number as customer", "POST", "/invoices", None,
+     {"orderId": "ord-1", "customer": 5, "sku": "widget", "amount": 10}, 400, "BAD_REQUEST"),
+]
+
 
 @pytest.mark.parametrize(
     ("method", "path", "params", "body", "status", "code"),
@@ -39,6 +56,24 @@ def test_error_answer(service, method, path, params, body, status, code):
     assert isinstance(answer["message"], str), answer
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "params", "body", "status", "code"),
+    [case[1:] for case in EXAMPLE_E_CASES],
+    ids=[case[0] for case in EXAMPLE_E_CASES],
+)
+@pytest.mark.skipif("example-e" not in SERVICES, reason="needs example-e")
+def test_invoice_error_answer(service, method, path, params, body, status, code):
+    """The bad bodies of `POST /invoices` (example-e's own endpoint), answered as the other bad bodies."""
+    name, client = service
+    if name != "example-e":
+        pytest.skip("example-e's own endpoint")
+    response = client.request(method, path, params=params, json=body)
+    assert response.status_code == status, response.text
+    answer = response.json()
+    assert answer["error"] == code, answer
+    assert isinstance(answer["message"], str), answer
+
+
 # The integer field of each service's own create endpoint (contracts/http.md, head of the page): a number with a
 # fractional part, and one beyond a 32-bit signed integer, are refused; tests/story/test_domain.py sends 3.0 to the same
 # field, which is accepted.
@@ -47,6 +82,7 @@ INTEGER_FIELDS = {
     "example-b": ("/stock/{u}/restock", {}, "quantity"),
     "example-c": ("/payments", {"orderId": "ord-{u}", "customer": "ada"}, "amount"),
     "example-d": ("/shipments", {"orderId": "ord-{u}", "customer": "ada", "sku": "widget"}, "quantity"),
+    "example-e": ("/invoices", {"orderId": "ord-{u}", "customer": "ada", "sku": "widget"}, "amount"),
 }
 
 
