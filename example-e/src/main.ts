@@ -1,8 +1,9 @@
 /**
  * example-e, the TypeScript example service of the Snodra examples, on the npm package `snodra-messaging`: the
  * palindrome toy (`palindrome.ts`), the invoices of the order story (`billing.ts`, `invoices.ts`), its share of the
- * shared queries (`shared.ts`, `facts.ts`), the events it sees (`events.ts`) and the audit (`audit.ts`, `deadletters.ts`), with the HTTP API every example service serves
- * (`http.ts`, `ring.ts`) and the built-in schedule that calls it (`schedule.ts`). Kafka is its event store; MySQL,
+ * shared queries (`shared.ts`, `facts.ts`), the events it sees (`events.ts`) and the audit (`audit.ts`,
+ * `deadletters.ts`), with the HTTP API every example service serves (`http.ts`, `ring.ts`) and the built-in schedule
+ * that calls it (`schedule.ts`). Kafka is its event store; MySQL,
  * through the SQL add-on, its message store (the outbox, the processed events, the dead letters, the processor
  * control, the sagas, their deadlines and the external calls).
  *
