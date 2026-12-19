@@ -12,13 +12,14 @@ from example_d.messages import CountFlips, Flip, FlipCoin, FlipCount
 from example_d.ring import RING, WIRE_MESSAGES, ring_routes, toy_of, wire_command, wire_query
 
 
-def test_the_ring_is_the_four_toys_in_order() -> None:
-    assert [toy.owner for toy in RING] == ["example-a", "example-b", "example-c", "example-d"]
+def test_the_ring_is_the_five_toys_in_order() -> None:
+    assert [toy.owner for toy in RING] == ["example-a", "example-b", "example-c", "example-d", "example-e"]
     assert toy_of("example-a").command_type == "examples.SendGreeting"
     assert toy_of("example-a").query_type == "examples.CountGreetings"
+    assert toy_of("example-e").field == "word"
     assert toy_of("example-d").field == "caller"
     with pytest.raises(KeyError):
-        toy_of("example-e")
+        toy_of("example-f")
 
 
 def test_a_wire_message_is_its_one_field() -> None:
@@ -34,7 +35,9 @@ def test_a_wire_message_is_its_one_field() -> None:
 
 def test_only_the_other_services_toys_have_wire_name_classes() -> None:
     assert sorted(WIRE_MESSAGES) == [
+        "examples.CheckPalindrome",
         "examples.CountGreetings",
+        "examples.CountPalindromes",
         "examples.CountRolls",
         "examples.Reverse",
         "examples.RollDice",
@@ -65,8 +68,8 @@ async def test_the_own_toy_is_answered_in_process_with_its_dataclasses(
     assert messages.FlipCoin is FlipCoin
     register_coin(app, Coin(app))
 
-    flip = await app.send(FlipCoin(caller="abcd"), Flip)
-    count = await app.query(CountFlips(caller="abcd"), FlipCount)
+    flip = await app.commands.send(FlipCoin(caller="abcd"), Flip)
+    count = await app.queries.send(CountFlips(caller="abcd"), FlipCount)
 
     assert type(flip) is Flip and flip == Flip(caller="abcd", side="heads")
     assert type(count) is FlipCount and count == FlipCount(caller="abcd", count=1)

@@ -1,4 +1,4 @@
-"""The five toy events and the sixteen story events, consumed by this service's ``default`` processor: every service's,
+"""The six toy events and the nineteen story events, consumed by this service's ``default`` processor: every service's,
 so this instance sees its own flips and shipments and, across the ring, everyone else's toys and the whole story. It
 keeps the last :data:`EVENTS_KEPT` in memory, newest last, for ``GET /events/seen?type=&contains=``
 (contracts/http.md); two story events also set flags of the order's shipments.
@@ -80,7 +80,10 @@ def _handler(event_type: type, seen: EventsSeen, react: Callable[[Any], None] | 
 
 
 def register_events(app: snodra.App, seen: EventsSeen, shipments: Shipments) -> None:
-    """Registers one handler per toy and story event in the default processor (21)."""
+    """Registers one handler per toy and story event in the default processor (25). The events the shipment saga also
+    consumes (``shipping.ShipmentCreated``, ``shipping.LabelReady``, the shipment's outcomes) are here as record-only
+    handlers beside their saga handlers, and ``billing.InvoiceIssued`` follows that pattern: its reaction — the
+    delivery wait — is the SAGA's, this one records it only."""
     reactions = _reactions(shipments)
     for event_type in (*TOY_EVENTS, *STORY_EVENTS):
         app.event_handler(_handler(event_type, seen, reactions.get(event_type)))

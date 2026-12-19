@@ -1,9 +1,9 @@
 """The message types of the order story (contracts/messages.md, "The story"): the shipments example-d owns, the
-shipment saga's private types, the sixteen story events every service consumes, and the shared query
+shipment saga's private types, the nineteen story events every service consumes, and the shared query
 ``examples.OrderFacts``.
 
 As in :mod:`example_d.messages`, the library writes the fields in camelCase on the wire (``shipment_id`` is
-``shipmentId``). The sixteen events and ``examples.OrderFacts`` are declared by all four services, so they carry their
+``shipmentId``). The nineteen events and ``examples.OrderFacts`` are declared by all five services, so they carry their
 checked-in schemas as overrides (:func:`example_d.schemas.shared_type`); the shipments' commands and queries and the
 saga's private types are example-d's own, declared by no other service, so the library generates their documents.
 """
@@ -110,7 +110,7 @@ class LabelReady:
     customer: str
 
 
-# --- The sixteen story events, consumed in the default processor -----------------------------------------------------
+# --- The nineteen story events, consumed in the default processor -----------------------------------------------------
 
 
 @shared_type("orders.OrderPlaced")
@@ -255,6 +255,44 @@ class ShipmentCancelled:
     at: str
 
 
+@shared_type("billing.InvoiceIssued")
+@dataclass
+class InvoiceIssued:
+    """Published by example-e's invoicing saga when the invoice of the order is issued, keyed by ``orderId``."""
+
+    invoice_id: str
+    order_id: str
+    customer: str
+    sku: str
+    amount: int
+    number: str
+    at: str
+
+
+@shared_type("billing.InvoiceVoided")
+@dataclass
+class InvoiceVoided:
+    """Published by example-e while handling ``billing.VoidInvoice``, keyed by ``orderId``."""
+
+    invoice_id: str
+    order_id: str
+    reason: str
+    at: str
+
+
+@shared_type("billing.CreditNoteIssued")
+@dataclass
+class CreditNoteIssued:
+    """Published by example-e while handling ``billing.CreditInvoice``, keyed by ``orderId``."""
+
+    credit_note_id: str
+    invoice_id: str
+    order_id: str
+    amount: int
+    reason: str
+    at: str
+
+
 STORY_EVENTS = (
     OrderPlaced,
     OrderConfirmed,
@@ -272,10 +310,13 @@ STORY_EVENTS = (
     ShipmentDispatched,
     ShipmentDelivered,
     ShipmentCancelled,
+    InvoiceIssued,
+    InvoiceVoided,
+    CreditNoteIssued,
 )
-"""The sixteen story events, in the order of the contract's Types table."""
+"""The nineteen story events, in the order of the contract's Types table."""
 
-# --- The order facts, served by all four services --------------------------------------------------------------------
+# --- The order facts, served by all five services --------------------------------------------------------------------
 
 
 @shared_type("examples.OrderFacts", response=True)

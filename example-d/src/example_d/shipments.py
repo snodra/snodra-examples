@@ -261,7 +261,7 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         reply, event = shipments.create(cmd)
         if event is not None:
             try:
-                await app.publish(event, key=event.order_id)
+                await app.events.publish(event, key=event.order_id)
             except Exception as e:
                 shipments.forget(event)
                 raise _retryable(event, e) from e
@@ -273,7 +273,7 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         reply, event = shipments.cancel(cmd.shipment_id)
         if event is not None:
             try:
-                await app.publish(event, key=event.order_id)
+                await app.events.publish(event, key=event.order_id)
             except Exception as e:
                 shipments.undo(event, before.status, before.reason)
                 raise _retryable(event, e) from e
@@ -285,7 +285,7 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
         reply, event = shipments.mark_delivered(cmd.shipment_id)
         if event is not None:
             try:
-                await app.publish(event, key=event.order_id)
+                await app.events.publish(event, key=event.order_id)
             except Exception as e:
                 shipments.undo(event, before.status, before.reason)
                 raise _retryable(event, e) from e
@@ -295,12 +295,12 @@ def register_shipments(app: snodra.App, shipments: Shipments) -> None:
     async def get_shipment(query: GetShipment) -> Shipment:
         return shipments.get(query.shipment_id)
 
-    @app.stream_handler
+    @app.streaming_query_handler
     async def list_shipments(query: ListShipments) -> AsyncIterator[Shipment]:
         for shipment in shipments.list(query.prefix):
             yield shipment
 
-    @app.subscription_handler(update=Shipment)
+    @app.subscription_query_handler(update=Shipment)
     async def watch_shipment(query: WatchShipment) -> Shipment:
         return shipments.get(query.shipment_id)
 
@@ -326,12 +326,12 @@ def shipment_request(body: bytes) -> CreateShipment:
 async def call_create(app: snodra.App, cmd: CreateShipment) -> ShipmentStatus:
     """Sends ``shipping.CreateShipment`` with the order as routing key: ``POST /shipments``, and the built-in
     schedule."""
-    return await app.send(cmd, ShipmentStatus, routing_key=cmd.order_id)
+    return await app.commands.send(cmd, ShipmentStatus, routing_key=cmd.order_id)
 
 
 async def call_get(app: snodra.App, shipment_id: str) -> Shipment:
     """Sends ``shipping.GetShipment``: ``GET /shipments/{shipmentId}``, and the built-in schedule."""
-    return await app.query(GetShipment(shipment_id=shipment_id), Shipment)
+    return await app.queries.send(GetShipment(shipment_id=shipment_id), Shipment)
 
 
 def _known(reply: ShipmentStatus | Shipment) -> Any:
@@ -354,12 +354,16 @@ def story_routes(app: snodra.App) -> APIRouter:
     @router.post("/shipments/{shipment_id}/cancel")
     async def cancel_shipment(shipment_id: str) -> Any:
         shipment_id = path_id(shipment_id, "shipmentId")
-        return _known(await app.send(CancelShipment(shipment_id=shipment_id), ShipmentStatus, routing_key=shipment_id))
+        reply = await app.commands.send(
+            CancelShipment(shipment_id=shipment_id), ShipmentStatus, routing_key=shipment_id
+        )
+        return _known(reply)
 
     @router.post("/shipments/{shipment_id}/delivered")
     async def deliver_shipment(shipment_id: str) -> Any:
         shipment_id = path_id(shipment_id, "shipmentId")
-        return _known(await app.send(MarkDelivered(shipment_id=shipment_id), ShipmentStatus, routing_key=shipment_id))
+        reply = await app.commands.send(MarkDelivered(shipment_id=shipment_id), ShipmentStatus, routing_key=shipment_id)
+        return _known(reply)
 
     @router.get("/shipments")
     async def list_shipments(request: Request) -> dict[str, Any]:

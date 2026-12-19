@@ -3,7 +3,7 @@
 Messages are dataclasses; the library writes their fields in camelCase on the wire (``fail_at`` is ``failAt``). A
 reply, a stream item, a subscription's initial result and its updates have no wire name of their own. Every type that
 more than one service declares carries its checked-in schema as its override (:func:`example_d.schemas.shared_type`):
-the four shared queries, the five toy events and the audit note. The coin toy is example-d's own, declared by no other
+the four shared queries, the six toy events and the audit note. The coin toy is example-d's own, declared by no other
 service, so the library generates its documents.
 
 The neighbour's toy is sent by wire name and is not here: see :mod:`example_d.ring`.
@@ -49,7 +49,7 @@ class FlipCount:
     count: int
 
 
-# --- The five toy events, consumed in the default processor --------------------------------------------------------
+# --- The six toy events, consumed in the default processor --------------------------------------------------------
 
 
 @shared_type("examples.GreetingDelivered")
@@ -90,9 +90,19 @@ class CoinFlipped:
     at: str
 
 
-TOY_EVENTS = (GreetingDelivered, TextShouted, TextReversed, DiceRolled, CoinFlipped)
+@shared_type("examples.PalindromeChecked")
+@dataclass
+class PalindromeChecked:
+    """Published by example-e while handling ``examples.CheckPalindrome``: ``palindrome`` is the reply's."""
 
-# --- The shared queries, served by all four services ---------------------------------------------------------------
+    word: str
+    palindrome: bool
+    at: str
+
+
+TOY_EVENTS = (GreetingDelivered, TextShouted, TextReversed, DiceRolled, CoinFlipped, PalindromeChecked)
+
+# --- The shared queries, served by all five services ---------------------------------------------------------------
 
 
 @shared_type("examples.Inventory", response=True)

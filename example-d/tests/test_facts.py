@@ -51,7 +51,7 @@ async def test_the_answer_is_the_shipments_view_of_the_order() -> None:
 
 @pytest.mark.parametrize("query", ["", "?orderId=", "?orderId=%20"])
 def test_a_missing_or_blank_order_is_a_400(query: str) -> None:
-    app = snodra.App(snodra.Settings(service="example-d", hubs=("localhost:1",)))
+    app = snodra.App(snodra.Settings(service_name="example-d", hub_address=("localhost:1",)))
     with TestClient(build_http(lambda: {}, [facts_routes(app)])) as client:
         response = client.get(f"/scatter/order-facts{query}")
     assert (response.status_code, response.json()["error"]) == (400, "BAD_REQUEST")

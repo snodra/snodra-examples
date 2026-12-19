@@ -99,11 +99,11 @@ class Audit:
 def register_audit(app: snodra.App, audit: Audit) -> None:
     """Registers the audit processor's handler, its replay-free notifier and its reset handler."""
 
-    @app.event_handler(processor=AUDIT_PROCESSOR)
+    @app.event_handler(processing_group=AUDIT_PROCESSOR)
     async def audit_note(note: AuditNote) -> None:
         await audit.handle(note)
 
-    @app.event_handler(processor=AUDIT_PROCESSOR, replay=False)
+    @app.event_handler(processing_group=AUDIT_PROCESSOR, replay=False)
     async def notify_note(note: AuditNote) -> None:
         await audit.notify(note)
 
@@ -116,7 +116,7 @@ async def publish_note(app: snodra.App, key: str, text: str) -> AuditNote:
     """Publishes an ``examples.AuditNote`` with ``at`` now, keyed by ``key``: ``POST /audit/notes``, and the built-in
     schedule."""
     note = AuditNote(key=key, text=text, at=now())
-    await app.publish(note, key=note.key)
+    await app.events.publish(note, key=note.key)
     return note
 
 

@@ -1,10 +1,12 @@
-"""The shared queries (contracts/messages.md, "Shared queries"), which all four services serve, and their caller side
+"""The shared queries (contracts/messages.md, "Shared queries"), which all five services serve, and their caller side
 (contracts/http.md, "Shared queries"):
 
 - ``examples.Inventory`` (``query_handler(shared=True)``): ``GET /inventory`` sends it as a point query,
   ``GET /scatter/inventory`` as a scatter-gather (``gather``) to every live instance of every service;
-- ``examples.Rows`` (``stream_handler(shared=True)``): ``GET /stream/rows`` streams it (``stream``) from one instance;
-- ``examples.WatchCounter`` (``subscription_handler(shared=True)``) on in-memory counters: ``GET /subscribe/counter``
+- ``examples.Rows`` (``streaming_query_handler(shared=True)``): ``GET /stream/rows`` streams it (``stream``) from
+  one instance;
+- ``examples.WatchCounter`` (``subscription_query_handler(shared=True)``) on in-memory counters:
+  ``GET /subscribe/counter``
   subscribes (``subscribe``), ``POST /counters/{name}/increment`` adds one to this instance's counter and emits it;
 - ``examples.OpenSubscriptions`` (``query_handler(shared=True)``): ``GET /subscribe/open`` gathers it.
 
@@ -100,18 +102,18 @@ class Shared:
 
 
 def register_shared(app: snodra.App, shared: Shared) -> None:
-    """Registers the four shared queries' handlers, all four shared."""
+    """Registers the four shared queries' handlers, all shared."""
 
     @app.query_handler(shared=True)
     async def inventory(query: Inventory) -> InventoryLevel:
         return await shared.inventory(query)
 
-    @app.stream_handler(shared=True)
+    @app.streaming_query_handler(shared=True)
     async def rows(query: Rows) -> AsyncIterator[Row]:
         async for row in shared.rows(query):
             yield row
 
-    @app.subscription_handler(update=CounterChanged, shared=True)
+    @app.subscription_query_handler(update=CounterChanged, shared=True)
     async def watch_counter(query: WatchCounter) -> Counter:
         return await shared.counter_initial(query)
 
@@ -141,7 +143,7 @@ async def gather_view[R](app: snodra.App, query: object, result: type[R], max_re
     """``query`` as a scatter-gather to every live instance of every service that serves it, within
     :data:`GATHER_DEADLINE`: ``{"parts", "failed", "timedOut"}``; a gather with no target at all is the hub's
     ``NO_HANDLER``."""
-    gathered = await app.gather(query, result, max_results=max_results, timeout=GATHER_DEADLINE)
+    gathered = await app.queries.scatter_gather(query, result, max_results=max_results, timeout=GATHER_DEADLINE)
     if gathered.targets == 0 and not gathered.parts:
         raise snodra.HubError(snodra.ErrorCode.NO_HANDLER, f"no instance serves {type(query).__name__}")
     return {
@@ -162,7 +164,7 @@ async def collect_rows(
 ) -> dict[str, Any]:
     """Streams ``examples.Rows`` from one instance and collects it: ``GET /stream/rows``, and the built-in schedule."""
     rows: list[dict[str, Any]] = []
-    stream = app.stream(
+    stream = app.queries.stream(
         Rows(count=count_, fail_at=fail_at),
         Row,
         initial_credit=credit,
@@ -182,7 +184,7 @@ async def collect_list[T](app: snodra.App, query: object, item: type[T], take: i
     """Streams ``query`` from one instance and collects the items, as the library writes them: ``{"items", "count"}``.
     ``take`` above 0 stops after that many and cancels the stream (a normal end)."""
     items: list[Any] = []
-    async with app.stream(query, item, initial_credit=credit, timeout=STREAM_IDLE_TIMEOUT) as stream:
+    async with app.queries.stream(query, item, initial_credit=credit, timeout=STREAM_IDLE_TIMEOUT) as stream:
         async for value in stream:
             items.append(wire(value))
             if take > 0 and len(items) >= take:
@@ -204,7 +206,7 @@ async def watch[I, U](
     subscription's timeout. The results are written as the library writes them."""
     updates: list[Any] = []
     # Leaving the block, however it is left, cancels the subscription at the hub.
-    async with app.subscribe(query, initial, update, timeout=wait) as subscription:
+    async with app.queries.subscribe(query, initial, update, timeout=wait) as subscription:
         first = wire(subscription.initial)
         opened()
         if wanted > 0:
@@ -238,7 +240,7 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
     @router.get("/inventory")
     async def point_inventory(request: Request) -> dict[str, Any]:
         item = params(request).text("item", "widget")
-        return asdict(await app.query(Inventory(item=item), InventoryLevel))
+        return asdict(await app.queries.send(Inventory(item=item), InventoryLevel))
 
     @router.get("/scatter/inventory")
     async def scatter_inventory(request: Request) -> dict[str, Any]:
@@ -275,7 +277,9 @@ def shared_routes(app: snodra.App, shared: Shared) -> APIRouter:
     async def subscribe_open() -> list[dict[str, Any]]:
         """The subscriptions every instance serves now: one ``SubscriptionCount`` per instance that answered in
         time."""
-        gathered = await app.gather(OpenSubscriptions(scope="all"), SubscriptionCount, timeout=GATHER_DEADLINE)
+        gathered = await app.queries.scatter_gather(
+            OpenSubscriptions(scope="all"), SubscriptionCount, timeout=GATHER_DEADLINE
+        )
         return [asdict(part.value) for part in gathered.parts if part.error is None and part.value is not None]
 
     return router

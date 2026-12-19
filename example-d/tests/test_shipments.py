@@ -39,7 +39,7 @@ from example_d.story_messages import (
 async def started(store: snodra.MemoryStore) -> AsyncIterator[snodra.App]:
     """An app started on the in-memory stores (an emit needs a started app), its hub never reached and its outbox relay
     off, so the events stay in the outbox for the test to read."""
-    settings = snodra.Settings(service="example-d", hubs=("127.0.0.1:1",), outbox_enabled=False)
+    settings = snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",), outbox_enabled=False)
     app = snodra.App(settings, store=store, event_store=snodra.MemoryEventStore())
     yield app
     await app.shutdown(timeout=5)
@@ -284,8 +284,8 @@ async def test_the_handlers_publish_once(started: snodra.App, store: snodra.Memo
     register_shipments(app, shipments)
     await app.start()
 
-    first = await app.send(command(), ShipmentStatus, routing_key="ord-1")
-    second = await app.send(command(), ShipmentStatus, routing_key="ord-1")
+    first = await app.commands.send(command(), ShipmentStatus, routing_key="ord-1")
+    second = await app.commands.send(command(), ShipmentStatus, routing_key="ord-1")
     assert first == second == ShipmentStatus(shipment_id="ship-ord-1", status=CREATED)
     events = await outbox.new()
     assert [(e.type_name, e.key) for e in events] == [("shipping.ShipmentCreated", "ord-1")]
@@ -297,27 +297,30 @@ async def test_the_handlers_publish_once(started: snodra.App, store: snodra.Memo
         "at": shipments.facts("ord-1")[1][0].at,
     }
 
-    assert await app.send(MarkDelivered(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
+    assert await app.commands.send(MarkDelivered(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
         shipment_id="ship-ord-1", status=CREATED
     )
-    assert await app.send(CancelShipment(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
+    assert await app.commands.send(CancelShipment(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
         shipment_id="ship-ord-1", status=CANCELLED
     )
-    assert await app.send(CancelShipment(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
+    assert await app.commands.send(CancelShipment(shipment_id="ship-ord-1"), ShipmentStatus) == ShipmentStatus(
         shipment_id="ship-ord-1", status=CANCELLED
     )
     assert [(e.type_name, json.loads(e.payload)["reason"]) for e in await outbox.new()] == [
         ("shipping.ShipmentCancelled", "REQUESTED")
     ]
-    got = await app.query(GetShipment(shipment_id="ship-ord-1"), Shipment)
+    got = await app.queries.send(GetShipment(shipment_id="ship-ord-1"), Shipment)
     assert (got.status, got.reason) == (CANCELLED, "REQUESTED")
 
 
-async def test_a_blank_create_is_an_invalid_request(app: snodra.App) -> None:
+async def test_a_blank_create_is_refused_by_the_handler(app: snodra.App) -> None:
     register_shipments(app, Shipments())
     with pytest.raises(snodra.HubError) as e:
-        await app.send(command(customer=" "), ShipmentStatus)
-    assert e.value.code == snodra.ErrorCode.INVALID_REQUEST
+        await app.commands.send(command(customer=" "), ShipmentStatus)
+    # The library writes a handler's snodra.InvalidRequest as HANDLER_ERROR (0.22's shared error mapping): a command
+    # refused by its handler is a 502 to a caller, never a hub protocol refusal.
+    assert e.value.code == snodra.ErrorCode.HANDLER_ERROR
+    assert str(e.value).startswith("shipmentId, orderId, customer and sku must not be blank")
 
 
 async def test_a_failed_publish_takes_the_change_back_and_fails_retryably(
@@ -335,7 +338,7 @@ async def test_a_failed_publish_takes_the_change_back_and_fails_retryably(
 
     monkeypatch.setattr(store.outbox, "append", refused)
     with pytest.raises(snodra.HubError) as failure:
-        await app.send(command(), ShipmentStatus)
+        await app.commands.send(command(), ShipmentStatus)
     # The retryable marker: a saga's relay sends the command again; a caller gets HANDLER_ERROR.
     assert failure.value.code == snodra.ErrorCode.HANDLER_ERROR
     assert snodra.is_retryable(failure.value)
@@ -345,14 +348,14 @@ async def test_a_failed_publish_takes_the_change_back_and_fails_retryably(
 
     # The outbox is back: a repeat creates and publishes.
     monkeypatch.setattr(store.outbox, "append", append)
-    assert (await app.send(command(), ShipmentStatus)).status == CREATED
+    assert (await app.commands.send(command(), ShipmentStatus)).status == CREATED
     assert [e.type_name for e in await outbox.new()] == ["shipping.ShipmentCreated"]
     dispatched(shipments)
 
     monkeypatch.setattr(store.outbox, "append", refused)
     for refused_command in (CancelShipment(shipment_id="ship-ord-1"), MarkDelivered(shipment_id="ship-ord-1")):
         with pytest.raises(snodra.HubError) as failure:
-            await app.send(refused_command, ShipmentStatus)
+            await app.commands.send(refused_command, ShipmentStatus)
         assert snodra.is_retryable(failure.value)
         assert (shipments.get("ship-ord-1").status, shipments.get("ship-ord-1").reason) == (DISPATCHED, "")
         assert [f.type for f in shipments.facts("ord-1")[1]] == [
@@ -371,7 +374,7 @@ async def test_a_failed_publish_takes_the_change_back_and_fails_retryably(
     ]
 
     monkeypatch.setattr(store.outbox, "append", append)
-    assert (await app.send(MarkDelivered(shipment_id="ship-ord-1"), ShipmentStatus)).status == DELIVERED
+    assert (await app.commands.send(MarkDelivered(shipment_id="ship-ord-1"), ShipmentStatus)).status == DELIVERED
     assert [e.type_name for e in await outbox.new()] == ["shipping.ShipmentDelivered"]
 
 

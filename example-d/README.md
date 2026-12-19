@@ -1,7 +1,7 @@
 # example-d
 
 The Python example service: a process on the Snodra library for Python, the PyPI distribution `snodra-messaging`
-0.21.0 (the package `snodra`), with the Kafka event store (`snodra-messaging-kafka`), the MongoDB message store
+0.22.2 (the package `snodra`), with the Kafka event store (`snodra-messaging-kafka`), the MongoDB message store
 (`snodra-messaging-mongo`) and the OpenTelemetry instrumentation (`snodra-messaging-observability`), and an HTTP API on
 FastAPI and uvicorn. It serves the HTTP API of [contracts/http.md](../contracts/http.md) and the message types of
 [contracts/messages.md](../contracts/messages.md), like the other example services, connected to both hubs of the
@@ -17,17 +17,18 @@ PyPI, pinned in `uv.lock`.
   (streaming) and `shipping.WatchShipment` (subscription), and their endpoints under `/shipments`. A shipment is
   `ship-<orderId>` unless the request names one.
 - **The shipment saga `shipping.Shipment`**: it takes each shipment to the partner, `fake-partner` as carrier, and
-  publishes `shipping.ShipmentDispatched` once the label is ready, then `shipping.ShipmentDelivered` 3 seconds later, or
-  `shipping.ShipmentCancelled` (no label within 30 s: `TIMEOUT`; a submit whose outcome is unknown:
-  `UNKNOWN_OUTCOME`). See [The carrier's answer](#the-carriers-answer).
+  publishes `shipping.ShipmentDispatched` once the label is ready — then it waits for the order's invoice:
+  `billing.InvoiceIssued` schedules `shipping.MarkDelivered` 3 seconds later, and no invoice within 15 s
+  (`INVOICE_DEADLINE`) cancels the shipment `NOT_INVOICED`. No label within 30 s: `TIMEOUT`; a submit whose outcome is
+  unknown: `UNKNOWN_OUTCOME`. See [The carrier's answer](#the-carriers-answer).
 - **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 9;
   `examples.OrderFacts` answers the status of the order's shipment and the shipping events it published for it), the
-  five toy events and the sixteen story events in its `default` processor (`payments.PaymentCaptured` and
+  six toy events and the nineteen story events in its `default` processor (`payments.PaymentCaptured` and
   `orders.OrderCancelled` also set the flags `paid` and `orderCancelled` of the order's shipments), the audit notes in
   its `audit` processor and their dead letters.
-- **Its ring neighbour is `example-a`**, which closes the ring: `/ring/command` and `/ring/query` send
-  `examples.SendGreeting` and `examples.CountGreetings` to it by wire name. While no `example-a` runs they answer the
-  hub's `NO_HANDLER` (503).
+- **Its ring neighbour is `example-e`**, which it sends `examples.CheckPalindrome` and `examples.CountPalindromes` to:
+  `/ring/command` and `/ring/query` send them by wire name. While no `example-e` runs they answer the hub's
+  `NO_HANDLER` (503).
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (a shipment to create and its query, the toy, the ring, the shared queries and the order facts, a counter
   subscription, an audit note), so an undriven sandbox shows traffic on the hubs' dashboards. In the sandbox every
@@ -59,10 +60,18 @@ external source `partner` apply each delivery once by its `deliveryId`, and eith
 
 A `poll-` customer's job is polled instead: from the saga's start, every 2 seconds, it sends `shipping.PollCarrier` with
 the attempt number, and that handler (idempotent by `jobId` and `attempt`) calls `GET /jobs/{jobId}` once and, when the
-job reads `DONE`, publishes `shipping.LabelReady`. The saga then stops polling, dispatches the shipment
-(`shipping.ShipmentDispatched`) and, 3 seconds later, sends `shipping.MarkDelivered`; the shipment's
-`shipping.ShipmentDelivered` ends it. A carrier that answers slowly (`poll-`, 5 s) is found by a later poll; one that
+job reads `DONE`, publishes `shipping.LabelReady`. The saga then stops polling and dispatches the shipment
+(`shipping.ShipmentDispatched`). A carrier that answers slowly (`poll-`, 5 s) is found by a later poll; one that
 never answers (`silent-`) leaves the shipment to the saga's 30-second deadline (`TIMEOUT`).
+
+Once dispatched, the shipment waits for the order's invoice: `example-e` publishes `billing.InvoiceIssued` (keyed
+`orderId`) when the invoicing authority has answered, and the saga — associated with the order since its start —
+schedules `shipping.MarkDelivered` 3 seconds later (`DELIVERY_TIME`), cancelling its `invoice-timeout` deadline. An
+invoice that arrives before the label is ready is remembered: the dispatch then schedules the delivery at once. No
+invoice within 15 s (`INVOICE_DEADLINE`) and the shipment is cancelled with `NOT_INVOICED`
+(`shipping.ShipmentCancelled`, keyed `orderId`): the shipment only — `example-a`'s `orders.Fulfilment`, on the
+shipment's own cancellation, cancels the order (`SHIPMENT_CANCELLED`, detail `NOT_INVOICED`) and compensates. A
+shipment delivered or cancelled meanwhile ends without publishing anything.
 
 The partner's errors are classified by the handlers, and the saga relay acts on them: a connection never made, a 5xx
 or a 429 are retryable (the relay sends the command again later, under the same key); a connection that broke after
@@ -105,8 +114,8 @@ The sources are in `src/example_d/`, the tests in `tests/`.
 | The shared schemas: `schemas/`, byte-for-byte copies of `contracts/schemas/`, and `shared_type` | `schemas.py` |
 | The toy: `FlipCoin`, `CountFlips` (`@app.command_handler`, `@app.query_handler`, `app.publish`) | `coin.py` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (`gather`, `stream`, `subscribe`; the scatter-gather, list and watch the story uses too) | `shared.py` |
-| The ring: the toy of every service, the other three sent by wire name (example-d's own by its dataclasses); `/ring/*`, `/toy/*` | `ring.py` |
-| The story's message types: the shipments, the saga's private types, the sixteen story events, `examples.OrderFacts` | `story_messages.py` |
+| The ring: the toy of every service, the others sent by wire name (example-d's own by its dataclasses); `/ring/*`, `/toy/*` | `ring.py` |
+| The story's message types: the shipments, the saga's private types, the nineteen story events, `examples.OrderFacts` | `story_messages.py` |
 | The shipments: the commands, the queries, the watch; `/shipments/**` | `shipments.py` |
 | The shipment saga `shipping.Shipment` (`@app.saga`, `saga_start`, `saga_event`, `saga_deadline`, `saga_command_failed`) | `shipment_saga.py` |
 | The partner as carrier: `POST /jobs`, `GET /jobs/{jobId}`, the two idempotent handlers (`@app.idempotent_command_handler`), the webhook and the reply topic's translator | `partner.py` |
@@ -132,7 +141,7 @@ curl -s -X POST localhost:8094/toy/command -H 'content-type: application/json' -
 curl -s 'localhost:8094/toy/query?value=ada'
 curl -s -X POST localhost:8094/shipments -H 'content-type: application/json' \
   -d '{"orderId":"ord-1","customer":"ada","sku":"mug","quantity":1}'
-curl -s localhost:8094/shipments/ship-ord-1     # DISPATCHED about 2 seconds later, DELIVERED 3 seconds after that
+curl -s localhost:8094/shipments/ship-ord-1     # DISPATCHED about 2 seconds later; DELIVERED 3 seconds after the order's invoice is issued (POST /invoices on example-e), or CANCELLED NOT_INVOICED 15 seconds after the dispatch
 make down
 ```
 
@@ -142,7 +151,7 @@ On the host, with uv, against hubs, Kafka and MongoDB of your own:
 cd example-d
 uv sync
 SNODRA_SERVER_ADDRESS=localhost:7002,localhost:7012 \
-SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
+SNODRA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
 SNODRA_STORE_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0' \
 PARTNER_URL=http://localhost:8095 \
 PARTNER_WEBHOOK_SECRET=dev-only-partner-webhook-secret \
@@ -156,11 +165,11 @@ uv run python -m example_d
 | `SNODRA_SERVICE_NAME` | `example-d` | the service's name |
 | `SERVER_PORT` | `8094` | the HTTP port (`8080` in the image) |
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
-| `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
+| `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/?replicaSet=rs0` | MongoDB, the message store (a replica set) |
 | `SNODRA_STORE_MONGO_DATABASE` | `example-d` | the service's database |
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `send` and `query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
-| `EXAMPLES_NEIGHBOUR` | `example-a` | the ring neighbour, one of the other three services |
+| `EXAMPLES_NEIGHBOUR` | `example-e` | the ring neighbour, one of the other four services |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the carrier, is (`http://fake-partner:8080` in the sandbox) |
 | `PARTNER_WEBHOOK_SECRET` | `dev-only-partner-webhook-secret` | the shared webhook secret (a dev-only value, not a secret) |
@@ -175,7 +184,8 @@ The library's other settings (`SNODRA_*`) are those of its configuration page.
 `uv run pytest` (no Docker): the toy on the library's in-memory stores (the reply, the count, the event in the outbox),
 the shipments (each command's rule, the outcome a saga sets, the facts, the watch's updates, a failed publish taken
 back, the request bodies), the shipment saga on an app started on the in-memory stores against a fake carrier
-(dispatched then delivered, cancelled meanwhile, unknown outcome, a webhook name not polled), the partner client's
+(dispatched then delivered once the invoice is issued, cancelled meanwhile, unknown outcome, a webhook name not
+polled, no invoice within the deadline), the partner client's
 error classes, the webhook's signature checks and its one-application-per-delivery, the partner topic's translator, the
 order facts,
 the story events and their flags, the shared queries' handlers, the audit handler and its resets, the dead-letter views and outcomes against a fake library, the ring's by-name messages, the events seen, the error answers and parameters, the settings

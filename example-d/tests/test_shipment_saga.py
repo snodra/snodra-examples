@@ -18,6 +18,8 @@ from example_d.events import EventsSeen, register_events
 from example_d.partner import Partner, register_carrier
 from example_d.shipment_saga import (
     DELIVER,
+    INVOICE_DEADLINE,
+    INVOICE_TIMEOUT,
     LABEL_TIMEOUT,
     POLL_CARRIER,
     POLL_EVERY,
@@ -28,6 +30,7 @@ from example_d.shipments import CANCELLED, DELIVERED, DISPATCHED, Shipments, reg
 from example_d.story_messages import (
     CancelShipment,
     CreateShipment,
+    InvoiceIssued,
     LabelReady,
     MarkDelivered,
     PollCarrier,
@@ -37,6 +40,19 @@ from example_d.story_messages import (
     ShipmentDelivered,
     ShipmentStatus,
 )
+
+
+def issued(order_id: str) -> InvoiceIssued:
+    """The ``billing.InvoiceIssued`` of an order, as example-e publishes it keyed by ``orderId``."""
+    return InvoiceIssued(
+        invoice_id=f"inv-{order_id}",
+        order_id=order_id,
+        customer="ada",
+        sku="mug",
+        amount=10,
+        number=f"INV-{order_id}",
+        at="2026-12-01T00:00:00Z",
+    )
 
 
 class FakeCarrier:
@@ -77,7 +93,7 @@ class Running:
 async def running() -> AsyncIterator[Running]:
     store = snodra.MemoryStore()
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=store,
         event_store=snodra.MemoryEventStore(),
     )
@@ -119,7 +135,7 @@ async def create(app: snodra.App, shipment_id: str, customer: str = "ada") -> No
     cmd = CreateShipment(
         shipment_id=shipment_id, order_id=f"ord-{shipment_id}", customer=customer, sku="mug", quantity=1
     )
-    reply = await app.send(cmd, ShipmentStatus, routing_key=cmd.order_id)
+    reply = await app.commands.send(cmd, ShipmentStatus, routing_key=cmd.order_id)
     assert reply.status == "CREATED"
 
 
@@ -131,6 +147,21 @@ async def test_a_label_dispatches_then_delivers(running: Running) -> None:
     running.carrier.done = True
     await create(running.app, "ship-1", customer="poll-ada")
 
+    def dispatched() -> None:
+        assert running.shipments.get("ship-1").status == DISPATCHED
+        assert types_seen(running.seen, "ship-1") == [
+            "shipping.ShipmentCreated",
+            "shipping.ShipmentDispatched",
+        ]
+
+    await eventually(dispatched)
+    assert running.carrier.jobs == {"ship-1": "poll-ada"}
+    # No deliver is sent until the order is invoiced: the shipment waits for its invoice.
+    await asyncio.sleep(4.5)
+    assert running.shipments.get("ship-1").status == DISPATCHED
+
+    await running.app.events.publish(issued("ord-ship-1"), key="ord-ship-1")
+
     def delivered() -> None:
         assert running.shipments.get("ship-1").status == DELIVERED
         assert types_seen(running.seen, "ship-1") == [
@@ -140,10 +171,33 @@ async def test_a_label_dispatches_then_delivers(running: Running) -> None:
         ]
 
     await eventually(delivered)
-    assert running.carrier.jobs == {"ship-1": "poll-ada"}
     # A poll recorded before the label was ready may still go out: it publishes nothing more.
     await asyncio.sleep(2.5)
     delivered()
+
+
+async def test_a_shipment_without_an_invoice_is_cancelled_not_invoiced(running: Running) -> None:
+    running.carrier.done = True
+    await create(running.app, "ship-4", customer="poll-ada")
+
+    def dispatched() -> None:
+        assert running.shipments.get("ship-4").status == DISPATCHED
+
+    await eventually(dispatched)
+
+    # INVOICE_DEADLINE (15 s) passes with no billing.InvoiceIssued.
+    def cancelled() -> None:
+        shipment = running.shipments.get("ship-4")
+        assert (shipment.status, shipment.reason) == (CANCELLED, "NOT_INVOICED")
+        events = running.seen.seen("shipping.ShipmentCancelled", "ship-4")
+        assert [event["payload"]["reason"] for event in events] == ["NOT_INVOICED"]
+
+    await eventually(cancelled, within=25.0)
+
+    async def ended() -> None:
+        assert await running.store.sagas.sagas.find_live(SHIPMENT_SAGA, "shipmentId", "ship-4") == []
+
+    await eventually(ended)
 
 
 async def test_a_webhook_name_is_not_polled_and_its_delivery_dispatches(running: Running) -> None:
@@ -172,7 +226,7 @@ async def test_a_cancelled_shipment_is_not_dispatched_later(running: Running) ->
         assert running.carrier.polls >= 1
 
     await eventually(polled)
-    reply = await running.app.send(CancelShipment(shipment_id="ship-2"), ShipmentStatus)
+    reply = await running.app.commands.send(CancelShipment(shipment_id="ship-2"), ShipmentStatus)
     assert reply.status == CANCELLED
 
     async def ended() -> None:
@@ -183,6 +237,12 @@ async def test_a_cancelled_shipment_is_not_dispatched_later(running: Running) ->
     running.carrier.done = True
     await asyncio.sleep(4.5)
 
+    shipment = running.shipments.get("ship-2")
+    assert (shipment.status, shipment.reason) == (CANCELLED, "REQUESTED")
+    assert types_seen(running.seen, "ship-2") == ["shipping.ShipmentCreated", "shipping.ShipmentCancelled"]
+    # An invoice for a shipment that is final changes nothing: no outcome, no event.
+    await running.app.events.publish(issued("ord-ship-2"), key="ord-ship-2")
+    await asyncio.sleep(4.5)
     shipment = running.shipments.get("ship-2")
     assert (shipment.status, shipment.reason) == (CANCELLED, "REQUESTED")
     assert types_seen(running.seen, "ship-2") == ["shipping.ShipmentCreated", "shipping.ShipmentCancelled"]
@@ -209,7 +269,7 @@ async def test_an_unknown_outcome_cancels_the_shipment(running: Running) -> None
 def _saga_fixture() -> tuple[SagaFixture, Shipments]:
     """The pure shipment saga, driven by the library's fixture on the in-memory store (no app traffic)."""
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=snodra.MemoryStore(),
         event_store=snodra.MemoryEventStore(),
     )
@@ -231,7 +291,11 @@ async def test_the_fixture_dispatches_and_delivers_without_the_app() -> None:
     fixture.expect_dispatched_commands(RequestLabel(job_id="ship-1", customer="webhook-ada"))
 
     await fixture.when_event(LabelReady(shipment_id="ship-1", customer="webhook-ada"))
-    fixture.expect_scheduled_deadline(DELIVER, fixture.DEFAULT_TIME + timedelta(seconds=5))
+    # Not invoiced: the dispatch schedules the invoice deadline, never the delivery.
+    fixture.expect_scheduled_deadline(INVOICE_TIMEOUT, SagaFixture.DEFAULT_TIME + timedelta(seconds=17))
+    await fixture.when_event(issued("ord-1"))
+    # The invoice cancels the deadline and schedules the delivery.
+    fixture.expect_scheduled_deadline(DELIVER, SagaFixture.DEFAULT_TIME + timedelta(seconds=5))
     await fixture.when_time_elapses(timedelta(seconds=3))
     fixture.expect_dispatched_commands(
         RequestLabel(job_id="ship-1", customer="webhook-ada"), MarkDelivered(shipment_id="ship-1")
@@ -239,6 +303,43 @@ async def test_the_fixture_dispatches_and_delivers_without_the_app() -> None:
     await fixture.when_event(ShipmentDelivered(shipment_id="ship-1", order_id="ord-1", at="2026-12-01T00:00:06Z"))
     fixture.expect_saga_ended()
     assert shipments.get("ship-1").status == DISPATCHED
+
+
+async def test_the_fixture_cancels_not_invoiced_at_the_deadline() -> None:
+    """The dispatch of a shipment whose invoice never comes: ``invoice-timeout`` settles it ``CANCELLED`` with
+    ``NOT_INVOICED`` and publishes ``shipping.ShipmentCancelled``, and the saga ends. The shipment only: the order's
+    compensation is ``orders.Fulfilment``'s, on the shipment's own ``ShipmentCancelled``."""
+    fixture, shipments = _saga_fixture()
+    shipments.create(
+        CreateShipment(shipment_id="ship-4", order_id="ord-4", customer="webhook-ada", sku="mug", quantity=1)
+    )
+    await fixture.when_event(
+        ShipmentCreated(shipment_id="ship-4", order_id="ord-4", customer="webhook-ada", at="2026-12-01T00:00:00Z")
+    )
+    await fixture.when_event(LabelReady(shipment_id="ship-4", customer="webhook-ada"))
+    await fixture.when_time_elapses(timedelta(seconds=INVOICE_DEADLINE))
+    fixture.expect_saga_ended()
+    shipment = shipments.get("ship-4")
+    assert (shipment.status, shipment.reason) == (CANCELLED, "NOT_INVOICED")
+
+
+async def test_the_fixture_delivers_at_once_when_already_invoiced() -> None:
+    """An invoice that arrives before the label: the dispatch schedules the delivery, never the deadline."""
+    fixture, shipments = _saga_fixture()
+    shipments.create(
+        CreateShipment(shipment_id="ship-5", order_id="ord-5", customer="webhook-ada", sku="mug", quantity=1)
+    )
+    await fixture.when_event(
+        ShipmentCreated(shipment_id="ship-5", order_id="ord-5", customer="webhook-ada", at="2026-12-01T00:00:00Z")
+    )
+    await fixture.when_event(issued("ord-5"))
+    await fixture.when_event(LabelReady(shipment_id="ship-5", customer="webhook-ada"))
+    fixture.expect_scheduled_deadline(DELIVER, SagaFixture.DEFAULT_TIME + timedelta(seconds=3))
+    await fixture.when_time_elapses(timedelta(seconds=3))
+    fixture.expect_dispatched_commands(
+        RequestLabel(job_id="ship-5", customer="webhook-ada"), MarkDelivered(shipment_id="ship-5")
+    )
+    assert shipments.get("ship-5").status == DISPATCHED
 
 
 async def test_the_fixture_schedules_polls_only_for_a_poll_customer() -> None:
@@ -262,6 +363,7 @@ async def test_a_failed_delivery_cancels_the_shipment() -> None:
         ShipmentCreated(shipment_id="ship-3", order_id="ord-1", customer="webhook-ada", at="2026-12-01T00:00:00Z")
     )
     await fixture.when_event(LabelReady(shipment_id="ship-3", customer="webhook-ada"))
+    await fixture.when_event(issued("ord-1"))
     await fixture.when_time_elapses(timedelta(seconds=3))
     await fixture.when_command_failed(MarkDelivered(shipment_id="ship-3"), snodra.FailureReason.FAILED)
     fixture.expect_saga_ended()
@@ -292,7 +394,7 @@ async def test_a_poll_that_fails_after_the_dispatch_changes_nothing() -> None:
     """A poll recorded before the label was ready and given up after it (EXHAUSTED) meets a dispatched shipment: the
     outcome is known, so it neither cancels the shipment nor ends the saga. Another command's failure still cancels."""
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=snodra.MemoryStore(),
         event_store=snodra.MemoryEventStore(),
     )

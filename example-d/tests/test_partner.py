@@ -143,7 +143,7 @@ class Webhook:
 async def webhook() -> AsyncIterator[Webhook]:
     """A started app with the webhook route and a handler counting the LabelReady events it applies."""
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=snodra.MemoryStore(),
         event_store=snodra.MemoryEventStore(),
     )

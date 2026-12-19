@@ -80,7 +80,7 @@ async def run(settings: Settings, schedule_settings: ScheduleSettings, telemetry
     events = KafkaEventStore(KafkaConfig.from_env())
     # The partner's reply topic: a source of its own, read beside the service's event store (contracts/partner.md).
     partner_topic = KafkaExternalSource("partner", settings.service, ExternalSourceConfig(topic=settings.partner_topic))
-    library = snodra.Settings.from_env(service=settings.service)
+    library = snodra.Settings.from_env(service_name=settings.service)
     app = snodra.App(
         library,
         store=store,

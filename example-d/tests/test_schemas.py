@@ -39,7 +39,7 @@ class _PartnerTopic:
 def declared_app() -> snodra.App:
     """Every handler the service has, registered but not started: contracts read the registrations, not a hub."""
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=snodra.MemoryStore(),
         event_store=snodra.MemoryEventStore(),
     )
@@ -85,6 +85,7 @@ def test_schemas_match_contracts() -> None:
             declared_files.append(path.name)
 
     assert sorted(declared_files) == contract_files
-    # The toys' and the shared queries' 14 files, and the order story's 18: the sixteen events and OrderFacts' two.
-    assert len(contract_files) == 32
+    # The toys' and the shared queries' 15 files (the six toy events' and OrderFacts' two among them), and the order
+    # story's 21: the nineteen events and the two invoice queries' none — every story event has one file.
+    assert len(contract_files) == 36
     assert sorted(p.name for p in SCHEMAS.glob("*.json")) == contract_files

@@ -12,7 +12,7 @@ def store() -> snodra.MemoryStore:
 @pytest.fixture
 def app(store: snodra.MemoryStore) -> snodra.App:
     """An app that is never started: a command or a query of its own type is answered in-process, before `start`."""
-    settings = snodra.Settings(service="example-d", hubs=("localhost:1",))
+    settings = snodra.Settings(service_name="example-d", hub_address=("localhost:1",))
     return snodra.App(settings, store=store, event_store=snodra.MemoryEventStore())
 
 

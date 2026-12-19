@@ -183,6 +183,6 @@ def register_carrier(app: snodra.App, partner: Partner) -> None:
             return
         ready = LabelReady(shipment_id=cmd.job_id, customer=job.name)
         try:
-            await app.publish(ready, key=ready.shipment_id)
+            await app.events.publish(ready, key=ready.shipment_id)
         except Exception as error:
             raise snodra.Retryable(f"the label of {cmd.job_id} could not be published: {error!r}") from error

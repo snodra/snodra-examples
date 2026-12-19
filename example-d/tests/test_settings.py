@@ -10,7 +10,7 @@ def test_the_defaults() -> None:
     assert settings.service == "example-d"
     assert settings.instance == "local"
     assert settings.port == 8094
-    assert settings.neighbour == "example-a"
+    assert settings.neighbour == "example-e"
     assert settings.mongo_uri == "mongodb://localhost:27017/?replicaSet=rs0"
     assert settings.mongo_database == "example-d"
     assert settings.otlp_endpoint is None
@@ -53,7 +53,7 @@ def test_the_environment_wins_and_blank_is_unset() -> None:
     [
         ("SERVER_PORT", "eighty"),
         ("SERVER_PORT", "0"),
-        ("EXAMPLES_NEIGHBOUR", "example-e"),
+        ("EXAMPLES_NEIGHBOUR", "example-f"),
         ("EXAMPLES_NEIGHBOUR", "example-d"),
     ],
 )

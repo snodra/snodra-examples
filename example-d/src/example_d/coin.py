@@ -28,7 +28,7 @@ class Coin:
     async def flip(self, command: FlipCoin) -> Flip:
         side = side_of(command.caller)
         # The outbox entry commits on its own (no transaction of the service's is bound): the relay publishes it.
-        await self._app.publish(CoinFlipped(caller=command.caller, side=side, at=now()), key=command.caller)
+        await self._app.events.publish(CoinFlipped(caller=command.caller, side=side, at=now()), key=command.caller)
         self._flips[command.caller] += 1
         return Flip(caller=command.caller, side=side)
 

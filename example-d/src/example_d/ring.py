@@ -38,8 +38,9 @@ RING = (
     Toy("example-b", "examples.Shout", "examples.Reverse", "text"),
     Toy("example-c", "examples.RollDice", "examples.CountRolls", "player"),
     Toy(OWNER, "examples.FlipCoin", "examples.CountFlips", "caller"),
+    Toy("example-e", "examples.CheckPalindrome", "examples.CountPalindromes", "word"),
 )
-"""The four toys, in ring order (example-a → example-b → example-c → example-d → example-a)."""
+"""The five toys, in ring order (example-a → example-b → example-c → example-d → example-e → example-a)."""
 
 
 def toy_of(owner: str) -> Toy:
@@ -59,7 +60,7 @@ def _wire_message(name: str) -> type[snodra.RawJson]:
 WIRE_MESSAGES: dict[str, type[snodra.RawJson]] = {
     name: _wire_message(name) for toy in RING if toy.owner != OWNER for name in (toy.command_type, toy.query_type)
 }
-"""The wire-name classes of the toys of the three other services, by wire name."""
+"""The wire-name classes of the toys of the other services, by wire name."""
 
 
 def wire_command(toy: Toy, value: str) -> snodra.RawJson:
@@ -91,19 +92,19 @@ class RingCaller:
         self._toy = toy_of(neighbour)
 
     async def ring_command(self, value: str) -> dict[str, Any]:
-        reply = await self._app.send(wire_command(self._toy, value), snodra.RawJson)
+        reply = await self._app.commands.send(wire_command(self._toy, value), snodra.RawJson)
         return _answer(self._toy.owner, self._toy.command_type, reply.value)
 
     async def ring_query(self, value: str) -> dict[str, Any]:
-        reply = await self._app.query(wire_query(self._toy, value), snodra.RawJson)
+        reply = await self._app.queries.send(wire_query(self._toy, value), snodra.RawJson)
         return _answer(self._toy.owner, self._toy.query_type, reply.value)
 
     async def toy_command(self, value: str) -> dict[str, Any]:
-        flip = await self._app.send(FlipCoin(caller=value), Flip)
+        flip = await self._app.commands.send(FlipCoin(caller=value), Flip)
         return _answer(self._service, toy_of(OWNER).command_type, asdict(flip))
 
     async def toy_query(self, value: str) -> dict[str, Any]:
-        count = await self._app.query(CountFlips(caller=value), FlipCount)
+        count = await self._app.queries.send(CountFlips(caller=value), FlipCount)
         return _answer(self._service, toy_of(OWNER).query_type, asdict(count))
 
 

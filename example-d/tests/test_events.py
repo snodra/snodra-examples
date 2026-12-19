@@ -6,10 +6,13 @@ import asyncio
 import snodra
 
 from example_d.events import EVENTS_KEPT, EventsSeen, register_events
-from example_d.messages import CoinFlipped, DiceRolled, GreetingDelivered, TextShouted
+from example_d.messages import CoinFlipped, DiceRolled, GreetingDelivered, PalindromeChecked, TextShouted
 from example_d.shipments import Shipments
 from example_d.story_messages import (
     CreateShipment,
+    CreditNoteIssued,
+    InvoiceIssued,
+    InvoiceVoided,
     OrderCancelled,
     OrderCompleted,
     OrderConfirmed,
@@ -46,21 +49,31 @@ STORY_EVENT_NAMES = [
     "shipping.ShipmentDispatched",
     "shipping.ShipmentDelivered",
     "shipping.ShipmentCancelled",
+    "billing.InvoiceIssued",
+    "billing.InvoiceVoided",
+    "billing.CreditNoteIssued",
 ]
 
 
 def test_events_are_filtered_by_type_and_by_any_string_value() -> None:
     seen = EventsSeen()
     seen.add(GreetingDelivered(id="g-1", name="Ada", at="2026-11-30T12:00:00Z"))
+    seen.add(PalindromeChecked(word="racecar", palindrome=True, at="2026-11-30T12:00:03Z"))
     seen.add(DiceRolled(player="Ada", value=4, at="2026-11-30T12:00:01Z"))
     seen.add(TextShouted(text="BOB", at="2026-11-30T12:00:02Z"))
 
     assert [e["type"] for e in seen.seen(None, "Ada")] == ["examples.GreetingDelivered", "examples.DiceRolled"]
+    assert seen.seen("examples.PalindromeChecked", "race") == [
+        {
+            "type": "examples.PalindromeChecked",
+            "payload": {"word": "racecar", "palindrome": True, "at": "2026-11-30T12:00:03Z"},
+        }
+    ]
     assert seen.seen("examples.DiceRolled", None) == [
         {"type": "examples.DiceRolled", "payload": {"player": "Ada", "value": 4, "at": "2026-11-30T12:00:01Z"}}
     ]
     assert seen.seen(None, "ada") == []  # case-sensitive
-    assert len(seen.seen(None, "12:00:0")) == 3  # any string field, `at` included
+    assert len(seen.seen(None, "12:00:0")) == 4  # any string field, `at` included
     assert seen.seen("examples.CoinFlipped", None) == []
 
 
@@ -78,7 +91,7 @@ async def test_the_story_events_are_seen_and_set_the_flags_of_the_order() -> Non
     """On an app started on the in-memory stores: every story event is recorded, and PaymentCaptured and OrderCancelled
     set the flags of the order's shipment (contracts/messages.md, "Plain event handlers")."""
     app = snodra.App(
-        snodra.Settings(service="example-d", hubs=("127.0.0.1:1",)),
+        snodra.Settings(service_name="example-d", hub_address=("127.0.0.1:1",)),
         store=snodra.MemoryStore(),
         event_store=snodra.MemoryEventStore(),
     )
@@ -102,11 +115,18 @@ async def test_the_story_events_are_seen_and_set_the_flags_of_the_order() -> Non
         ShipmentDispatched(shipment_id="ship-ord-9", order_id="ord-9", at=AT),
         ShipmentDelivered(shipment_id="ship-ord-9", order_id="ord-9", at=AT),
         ShipmentCancelled(shipment_id="ship-ord-9", order_id="ord-9", reason="TIMEOUT", at=AT),
+        InvoiceIssued(
+            invoice_id="inv-ord-9", order_id="ord-9", customer="ada", sku="mug", amount=10, number="INV-ord-9", at=AT
+        ),
+        InvoiceVoided(invoice_id="inv-ord-9", order_id="ord-9", reason="ORDER_CANCELLED", at=AT),
+        CreditNoteIssued(
+            credit_note_id="cn-ord-9", invoice_id="inv-ord-9", order_id="ord-9", amount=10, reason="REQUESTED", at=AT
+        ),
     ]
     await app.start()
     try:
         for event in events:
-            await app.publish(event, key="ord-9")
+            await app.events.publish(event, key="ord-9")
         for _ in range(100):
             if len(seen.seen(None, "ord-9")) >= len(events):
                 break
