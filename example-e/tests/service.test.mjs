@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { MemoryEventStore, MemoryStore, settingsFromEnv } from 'snodra-messaging';
 import { buildServer } from '../dist/http.js';
+import { untilAborted } from '../dist/schedule.js';
 import { build, libraryVersion } from '../dist/service.js';
 import { settingsFromEnvironment } from '../dist/settings.js';
 import './support.mjs';
@@ -110,4 +111,35 @@ test('a round runs every step in order and goes on after a failed one', { timeou
     'audit.note': true,
   });
   assert.match(result.steps[4].error, /^UNAVAILABLE: /);
+});
+
+test('an abort ends a pending ready() at once: the schedule and the ready log do not hold a shutdown back', { timeout: 20_000 }, async (t) => {
+  // A hub nothing listens on: the registration is never confirmed, so ready() waits for its own timeout.
+  const settings = settingsFromEnvironment({ HOSTNAME: 'host-1', EXAMPLES_SCHEDULE_MIN: '10ms', EXAMPLES_SCHEDULE_MAX: '10ms' });
+  const library = settingsFromEnv({ SNODRA_SERVICE_NAME: 'example-e', SNODRA_SERVER_ADDRESS: '127.0.0.1:1' });
+  const service = build(settings, library, { store: new MemoryStore(), eventStore: new MemoryEventStore() });
+  await service.app.start();
+  t.after(() => service.app.shutdown());
+
+  const stop = new AbortController();
+  const schedule = service.schedule.start(stop.signal);
+  const ready = untilAborted(service.app.ready(30_000), stop.signal);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const aborted = Date.now();
+  stop.abort();
+  const [scheduleOutcome, readyOutcome] = await Promise.allSettled([schedule, ready]);
+
+  assert.ok(Date.now() - aborted < 500, `the abort took ${Date.now() - aborted} ms`);
+  assert.equal(scheduleOutcome.status, 'fulfilled');
+  assert.deepEqual(readyOutcome, { status: 'fulfilled', value: undefined });
+  assert.equal(service.schedule.view().rounds, 0);
+});
+
+test('untilAborted gives the work its outcome unless the signal is aborted first', async () => {
+  assert.equal(await untilAborted(Promise.resolve(7), new AbortController().signal), 7);
+  await assert.rejects(untilAborted(Promise.reject(new Error('boom')), new AbortController().signal), /boom/);
+  const stop = new AbortController();
+  stop.abort();
+  assert.equal(await untilAborted(Promise.reject(new Error('late')), stop.signal), undefined);
+  assert.equal(await untilAborted(new Promise(() => undefined), stop.signal), undefined);
 });

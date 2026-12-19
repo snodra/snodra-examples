@@ -40,6 +40,32 @@ export const STEPS = [
 export type StepName = (typeof STEPS)[number];
 
 /**
+ * `work`, or `undefined` as soon as `signal` is aborted, whichever comes first: what waits on the library (`ready()`, a
+ * round's calls) must not hold a shutdown back. The abandoned work runs on and its outcome is dropped.
+ */
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) {
+    work.catch(() => undefined);
+    return Promise.resolve(undefined);
+  }
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = () => resolve(undefined);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) resolve(undefined);
+        else reject(error);
+      },
+    );
+  });
+}
+
+/**
  * A run: 6 lower-case hex characters from the OS random source, never from the schedule's generator (seeded by host
  * name, it would repeat after a restart).
  */
@@ -147,7 +173,7 @@ export class Schedule {
     try {
       while (!signal.aborted) {
         try {
-          if (await this.app.ready(REGISTRATION_WAIT_MS)) break;
+          if (await untilAborted(this.app.ready(REGISTRATION_WAIT_MS), signal)) break;
         } catch {
           // A refusal of the registration: the library keeps trying; so does the schedule.
           await sleep(REGISTRATION_WAIT_MS, undefined, { signal });
@@ -159,8 +185,8 @@ export class Schedule {
         const { minMs, maxMs } = this.settings;
         await sleep(minMs + generator() * (maxMs - minMs), undefined, { signal });
         r += 1;
-        const result = await this.round(r);
-        if (signal.aborted) return;
+        const result = await untilAborted(this.round(r), signal);
+        if (result === undefined || signal.aborted) return;
         const failed = result.steps
           .filter((step) => !step.ok)
           .map((step) => step.step)

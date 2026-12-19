@@ -14,6 +14,7 @@ import { settingsFromEnv } from 'snodra-messaging';
 import { kafka, kafkaConfigFromEnv } from 'snodra-messaging-kafka';
 import { sql, sqlConfigFromEnv } from 'snodra-messaging-sql';
 import { buildServer } from './http.js';
+import { untilAborted } from './schedule.js';
 import { build } from './service.js';
 import { type Settings, settingsFromEnvironment } from './settings.js';
 import { initMetrics } from './telemetry.js';
@@ -56,10 +57,13 @@ async function run(settings: Settings, telemetry: Parameters<typeof build>[2]['t
     server.listen(settings.port);
     await once(server, 'listening');
     console.log(`HTTP on port ${settings.port}, neighbour ${settings.neighbour}`);
+    // Both tasks end at the abort: `ready()` settles only on its own, so it is raced against the signal.
     tasks.push(
-      app.ready(30_000).then(
+      untilAborted(app.ready(30_000), stop.signal).then(
         (ready) => {
-          if (!ready) console.warn('no hub confirmed the registration within 30 s; still trying in the background');
+          if (ready === false) {
+            console.warn('no hub confirmed the registration within 30 s; still trying in the background');
+          }
         },
         (error: unknown) => console.warn('a hub refused the registration; still trying:', error),
       ),
