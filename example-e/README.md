@@ -19,7 +19,8 @@ a native module built for glibc).
   `billing.ListInvoices` (streaming) and `billing.WatchInvoice` (subscription), the events
   `billing.InvoiceIssued`, `billing.InvoiceVoided` and `billing.CreditNoteIssued`, and the endpoints under `/invoices`.
   An invoice is `inv-<orderId>` unless the request names one; its number, once issued, is `INV-<orderId>` and its
-  credit note `cn-<orderId>`. A `noinvoice-` customer's invoice is never submitted to the partner: it stays `PENDING`.
+  credit note `cn-<orderId>`. A `noinvoice-` customer's invoice is never submitted to the partner: it stays `PENDING`
+  until it is voided.
 - **The invoicing saga `billing.Invoicing`**: it takes each requested invoice to the partner, `fake-partner` as the
   invoicing/tax authority, and publishes `billing.InvoiceIssued` once the authority answers on
   `POST /partner/webhook`, on the reply topic `partner.example-e.events` or by the poll (`billing.InvoiceReady`);

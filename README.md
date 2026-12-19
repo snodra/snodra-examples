@@ -221,7 +221,7 @@ The story steps build every id from `v`. `s` is the round's story value: `poll-<
 | `example-b` | Reserves 85 of the fresh SKU `s` for the order `v` (`POST /stock/<s>/reserve`). The level falls from 100 to 15, at or under the low level of 20, so every round starts a restock saga, and the supplier answers by the SKU's prefix: on the webhook, on the reply topic or when polled. The SKU ends at 115. | `GET /stock/<s>` |
 | `example-c` | Asks to authorize the payment `pay-<v>` of 10 for the customer `s` (`POST /payments`); the payment saga takes it to the gateway and it ends `AUTHORIZED`. | `GET /payments/pay-<v>` |
 | `example-d` | Creates the shipment `ship-<v>` for the customer `s` (`POST /shipments`); the shipment saga takes it to the carrier, and it ends `DISPATCHED` — and then it waits for an invoice that never comes: `v` is an order nobody placed, so it is cancelled `NOT_INVOICED` 15 seconds after the dispatch. | `GET /shipments/ship-<v>` |
-| `example-e` | Issues the invoice `inv-<v>` of 10 for the order `v`, customer `s`, SKU `widget` (`POST /invoices`); `v` is an order nobody placed, so the invoice is issued from its own values and stays `PENDING`: a `webhook-`, `topic-` or unprefixed customer is issued by the authority's answer, a `poll-` customer's by its poll, and a `silent-` customer's never (the invoice of an order that exists is issued instead by the reaction to its captured payment). | `GET /invoices/inv-<v>` |
+| `example-e` | Issues the invoice `inv-<v>` of 10 for the order `v`, customer `s`, SKU `widget` (`POST /invoices`); `v` is an order nobody placed, so the invoice is issued from its own values and issued by the authority within a second or two: a `webhook-`, `topic-` or unprefixed customer by the authority's answer, a `poll-` customer's by its poll (the invoice of an order that exists is issued instead by the reaction to its captured payment). | `GET /invoices/inv-<v>` |
 
 `example-a`'s orders walk seven outcomes by the round's number `r`, so a few minutes after `make up` the dashboards show
 every way an order can end. The SKU is `sku-<v>` unless the table says otherwise:
@@ -853,7 +853,7 @@ on Node 24. Host port 8096 (`EXAMPLE_E_PORT`). Its neighbour is `example-a`, whi
 | `examples.OrderFacts` | shared query | **handles** it: the status of the order's invoice and the billing events published for it; **sends** it to every instance (`/scatter/order-facts`). |
 | `billing.InvoiceIssued`, `billing.InvoiceVoided`, `billing.CreditNoteIssued` | event | **publishes** them from the saga or the commands' handlers (keyed by `orderId`); **consumes** them in `default`. |
 | `billing.InvoiceRequested`, `billing.InvoiceReady`, `billing.InvoiceFailed` | event | **publishes** them (private: declared by `example-e` only); **consumes** them in `default`. |
-| the nineteen story events of `example-a`, `example-b`, `example-c` and `example-d` | event | **consumes** them in `default`; a captured payment issues the order's invoice, a cancelled order voids it, a refunded payment credits or voids it. |
+| the sixteen story events of `example-a`, `example-b`, `example-c` and `example-d` | event | **consumes** them in `default`; a captured payment issues the order's invoice, a cancelled order voids it, a refunded payment credits or voids it. |
 
 - **Processors:** `default`: the six toy events, the nineteen story events, `billing.InvoiceRequested`,
   `billing.InvoiceReady`, `billing.InvoiceFailed` and the library's `SagaCommandFailed` event. `audit`:
