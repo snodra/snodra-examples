@@ -706,7 +706,8 @@ shipmentCancelled, invoiced, invoiceStatus, invoiceNumber, creditNoteId}` is an 
 is `quantity × UNIT_PRICE`; `reason` and `detail` are those of its cancellation (`""` otherwise); the five flags and
 the three invoice strings are set by `example-a`'s event handlers ([Plain event handlers](#plain-event-handlers)):
 `invoiceStatus` is `""`, `ISSUED`, `VOIDED` or `CREDITED`, `invoiceNumber` the issued invoice's `number`,
-`creditNoteId` its credit note's id. `GET /orders/{orderId}` also asks `billing.GetInvoice{invoiceId: inv-<orderId>}`
+`creditNoteId` its credit note's id (`GET /orders/{orderId}` may fill all three with another status of the invoice,
+`PENDING` or `FAILED` included). `GET /orders/{orderId}` also asks `billing.GetInvoice{invoiceId: inv-<orderId>}`
 and, when its status is not `UNKNOWN`, answers the invoice's `status`, `number` and `creditNoteId` in those three
 fields (on a failure of that query it keeps the recorded values). An order the instance does not know is written with
 the asked `orderId`, `status` `UNKNOWN`, every other string `""`, the numbers 0 and the flags `false`.

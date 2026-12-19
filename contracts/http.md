@@ -55,7 +55,7 @@ and, when a request through the hub fails, the name of the hub's error code (`Er
 | `HANDLER_DISCONNECTED` | 503 | the instance the request went to closed its stream before replying |
 | `HANDLER_ERROR` | 502 | the handler failed |
 | `UNAUTHENTICATED` | 502 | the handling service wanted an authenticated caller and got none |
-| `INVALID_REQUEST` | 502 | the payload could not be read by the handler, or the request does not fit the type |
+| `INVALID_REQUEST` | 502 | the payload could not be read, or the request does not fit the type |
 | `PERMISSION_DENIED` | 403 | access control refused the request |
 | `RESOURCE_EXHAUSTED` | 503 | the target's queue at the hub, or its session buffer, is full |
 | `CANCELLED` | 502 | the hub ended the stream or the subscription (its maximum duration) |

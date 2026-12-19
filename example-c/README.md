@@ -1,7 +1,7 @@
 # example-c
 
 The Go example service: a binary on the Snodra library for Go, the module `github.com/snodra/snodra-messaging-go`
-v0.22.0, with the Kafka event store (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`) and the
+v0.24.1, with the Kafka event store (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`) and the
 OpenTelemetry instrumentation (`.../observability`), and an HTTP API on the standard library's `net/http`. It serves
 the HTTP API of [contracts/http.md](../contracts/http.md) and the message types of
 [contracts/messages.md](../contracts/messages.md), like the other example services, connected to both hubs of the
@@ -152,7 +152,7 @@ go run .
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
 | `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_SQL_URL` | `postgres://examples:examples@localhost:5432/example_c` | PostgreSQL, the message store |
-| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `Send` and `Query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
+| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-d` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL` | `http://localhost:8095` | where `fake-partner`, the payment gateway, is (`http://fake-partner:8080` in the sandbox) |

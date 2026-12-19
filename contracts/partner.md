@@ -160,7 +160,7 @@ reply webhook and reply topic, and poll a `poll-` job.
   or unprefixed job is not polled: its answer arrives on the webhook or the reply topic.
 - **Timeout.** The saga gives the partner 30 seconds from its start; then it publishes its failure (the `…Failed`
   event, `stock.RestockFailed`, `payments.PaymentDeclined`, `shipping.ShipmentCancelled`, `billing.InvoiceFailed`) with
-  `reason` `TIMEOUT` and ends ([messages.md, The story's sagas](messages.md#the-storys-sagas) for the story's four). The
+  `reason` `TIMEOUT` and ends ([messages.md, The story's sagas](messages.md#the-storys-sagas) for the story's sagas). The
   answer event ends it earlier and cancels its deadlines.
 - **The partner's errors**, as the handler classifies them: the connection was never made (refused, connect timeout,
   unknown host), a 5xx or a 429 are retryable (the saga relay sends the command again later); another 4xx is a
