@@ -66,14 +66,14 @@ type RangeView struct {
 
 // registerAudit registers the audit processor's handler, its replay-free notifier and its reset handler.
 func registerAudit(app *snodra.App, audit *Audit) error {
-	if err := snodra.HandleEvent(app, audit.handle, snodra.InProcessor(auditProcessor)); err != nil {
+	if err := snodra.EventHandler(app, audit.handle, snodra.ProcessingGroup(auditProcessor)); err != nil {
 		return err
 	}
-	err := snodra.HandleEvent(app, audit.notify, snodra.InProcessor(auditProcessor), snodra.DisallowReplay())
+	err := snodra.EventHandler(app, audit.notify, snodra.ProcessingGroup(auditProcessor), snodra.DisallowReplay())
 	if err != nil {
 		return err
 	}
-	return snodra.HandleReset(app, auditProcessor, audit.reset)
+	return snodra.ResetHandler(app, auditProcessor, audit.reset)
 }
 
 // handle is the processor's handler: fails a fail- note, and a poison note while the switch is on; records the others.
@@ -214,7 +214,7 @@ func (s *server) publishNote(r *http.Request) (int, any, error) {
 // schedule.
 func (s *server) publishAuditNote(ctx context.Context, key, text string) (AuditNote, error) {
 	note := AuditNote{Key: key, Text: text, At: now()}
-	if err := snodra.Publish(ctx, s.app, note, snodra.Key(note.Key)); err != nil {
+	if err := snodra.Publish(ctx, s.app.Events(), note, snodra.Key(note.Key)); err != nil {
 		return AuditNote{}, err
 	}
 	return note, nil

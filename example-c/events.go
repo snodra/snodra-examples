@@ -1,9 +1,9 @@
 package main
 
-// The events of the default processor: the five toy events, every service's, so this instance sees its own rolls and,
-// across the ring, everyone else's toys; and the sixteen story events (contracts/messages.md, "Plain event handlers"),
-// two of which also set a flag of the order's payments. It keeps the last eventsKept in memory, newest last, for
-// GET /events/seen?type=&contains= (contracts/http.md).
+// The events of the default processor: the six toy events, every service's, so this instance sees its own rolls and,
+// across the ring, everyone else's toys; and the nineteen story events (contracts/messages.md, "Plain event
+// handlers"), two of which also set a flag of the order's payments. It keeps the last eventsKept in memory, newest
+// last, for GET /events/seen?type=&contains= (contracts/http.md).
 
 import (
 	"context"
@@ -90,7 +90,7 @@ func hasStringContaining(v any, text string) bool {
 	return false
 }
 
-// registerEvents registers the handlers of the default processor: the five toy events and the sixteen story events.
+// registerEvents registers the handlers of the default processor: the six toy events and the nineteen story events.
 // Each records the event; orders.OrderCancelled and shipping.ShipmentDelivered then set the flag orderCancelled or
 // settled of the order's payments.
 func registerEvents(app *snodra.App, seen *EventsSeen, payments *Payments) error {
@@ -100,6 +100,7 @@ func registerEvents(app *snodra.App, seen *EventsSeen, payments *Payments) error
 		see[TextReversed](app, seen, nil),
 		see[DiceRolled](app, seen, nil),
 		see[CoinFlipped](app, seen, nil),
+		see[PalindromeChecked](app, seen, nil),
 
 		see[OrderPlaced](app, seen, nil),
 		see[OrderConfirmed](app, seen, nil),
@@ -117,13 +118,16 @@ func registerEvents(app *snodra.App, seen *EventsSeen, payments *Payments) error
 		see[ShipmentDispatched](app, seen, nil),
 		see(app, seen, func(e ShipmentDelivered) { payments.settled(e.OrderID) }),
 		see[ShipmentCancelled](app, seen, nil),
+		see[InvoiceIssued](app, seen, nil),
+		see[InvoiceVoided](app, seen, nil),
+		see[CreditNoteIssued](app, seen, nil),
 	)
 }
 
 // see registers the handler of the event type E in the default processor: it records the event, then reacts to it
 // when react is not nil.
 func see[E snodra.Message](app *snodra.App, seen *EventsSeen, react func(E)) error {
-	return snodra.HandleEvent(app, func(_ context.Context, e E) error {
+	return snodra.EventHandler(app, func(_ context.Context, e E) error {
 		seen.add(e)
 		if react != nil {
 			react(e)

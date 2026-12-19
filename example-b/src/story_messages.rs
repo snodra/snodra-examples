@@ -1,8 +1,8 @@
 //! The order story's message types example-b handles, consumes, publishes or sends (contracts/messages.md, "The
-//! story"): the stock domain it owns, the sixteen story events every service consumes, the shared query
+//! story"): the stock domain it owns, the nineteen story events every service consumes, the shared query
 //! `examples.OrderFacts`, and the restock saga's private types. Every one is version 1.
 //!
-//! The sixteen story events and `examples.OrderFacts` are declared by all four services, so each declares the
+//! The nineteen story events and `examples.OrderFacts` are declared by all five services, so each declares the
 //! checked-in schema of `contracts/schemas/` as its override, byte for byte. The stock's commands and queries are
 //! handled by example-b only and the saga's types are private to it: the library generates their documents.
 //!
@@ -122,7 +122,7 @@ impl SubscriptionQuery for WatchStockLevel {
     type Update = StockLevel;
 }
 
-// ---- The sixteen story events, which every service consumes (shared schemas) -----------------------------------------
+// ---- The nineteen story events, which every service consumes (shared schemas) -----------------------------------------
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
 #[serde(rename_all = "camelCase")]
@@ -287,7 +287,45 @@ pub struct ShipmentCancelled {
 }
 story_event!(ShipmentCancelled, "shipping.ShipmentCancelled");
 
-// ---- The order facts, which all four services serve (shared schemas) ------------------------------------------------
+/// Published by example-e's invoicing saga when the invoice of `orderId` is issued.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceIssued {
+    pub invoice_id: String,
+    pub order_id: String,
+    pub customer: String,
+    pub sku: String,
+    pub amount: i64,
+    pub number: String,
+    pub at: String,
+}
+story_event!(InvoiceIssued, "billing.InvoiceIssued");
+
+/// Published by example-e while handling `billing.VoidInvoice`, keyed by `orderId`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceVoided {
+    pub invoice_id: String,
+    pub order_id: String,
+    pub reason: String,
+    pub at: String,
+}
+story_event!(InvoiceVoided, "billing.InvoiceVoided");
+
+/// Published by example-e while handling `billing.CreditInvoice`, keyed by `orderId`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditNoteIssued {
+    pub credit_note_id: String,
+    pub invoice_id: String,
+    pub order_id: String,
+    pub amount: i64,
+    pub reason: String,
+    pub at: String,
+}
+story_event!(CreditNoteIssued, "billing.CreditNoteIssued");
+
+// ---- The order facts, which all five services serve (shared schemas) ------------------------------------------------
 
 /// Shared query: what the answering instance knows of the order `orderId`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
@@ -407,6 +445,9 @@ mod tests {
             payload::<ShipmentDispatched>(),
             payload::<ShipmentDelivered>(),
             payload::<ShipmentCancelled>(),
+            payload::<InvoiceIssued>(),
+            payload::<InvoiceVoided>(),
+            payload::<CreditNoteIssued>(),
             payload::<OrderFacts>(),
         ];
         for (name, schema) in shared {

@@ -86,8 +86,8 @@ func sagaApp(t *testing.T, gateway *fakeGateway) (*snodra.App, *Payments, *snodr
 	store := snodra.NewMemoryMessageStore()
 	events := snodra.NewMemoryEventStore()
 	app, err := snodra.New(
-		snodra.Service("example-c"),
-		snodra.Hubs("127.0.0.1:1"),
+		snodra.ServiceName("example-c"),
+		snodra.HubAddress("127.0.0.1:1"),
 		snodra.WithStore(store),
 		snodra.WithEventStore(events),
 	)
@@ -140,7 +140,7 @@ func waitFor(t *testing.T, within time.Duration, what string, check func() bool)
 
 func authorize(t *testing.T, app *snodra.App, customer string) string {
 	t.Helper()
-	reply, err := snodra.Send[PaymentStatus](context.Background(), app,
+	reply, err := snodra.Send[PaymentStatus](context.Background(), app.Commands(),
 		AuthorizePayment{PaymentID: "pay-ord-1", OrderID: "ord-1", Customer: customer, Amount: 20})
 	if err != nil || reply.Status != "PENDING" {
 		t.Fatalf("authorize: %+v, %v", reply, err)
@@ -300,7 +300,7 @@ func TestARefundEndsTheSagaAndNothingIsPublishedLater(t *testing.T) {
 	app, payments, events, store := sagaApp(t, gateway)
 	id := authorize(t, app, "poll-ada")
 	waitFor(t, 15*time.Second, "a first poll", func() bool { return gateway.polls.Load() > 0 })
-	refunded, err := snodra.Send[PaymentStatus](context.Background(), app, RefundPayment{PaymentID: id})
+	refunded, err := snodra.Send[PaymentStatus](context.Background(), app.Commands(), RefundPayment{PaymentID: id})
 	if err != nil || refunded.Status != "REFUNDED" {
 		t.Fatalf("refund: %+v, %v", refunded, err)
 	}

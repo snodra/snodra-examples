@@ -33,7 +33,7 @@ pub fn register(
     stock: &Stock,
 ) -> SnodraMessagingBuilder {
     let (service, instance, stock) = (service.to_string(), instance.to_string(), stock.clone());
-    builder.shared_query::<OrderFacts, _, _>(move |q, _ctx| {
+    builder.shared_query_handler::<OrderFacts, _, _>(move |q, _ctx| {
         let answer = answer(&stock, &service, &instance, q.order_id);
         async move { Ok(answer) }
     })

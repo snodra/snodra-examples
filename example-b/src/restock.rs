@@ -120,9 +120,11 @@ pub fn restock_saga(
                     },
                     Some(&e.sku),
                 )?;
-                ctx.schedule_after::<()>(TIMEOUT, TIMEOUT_DEADLINE, None)?;
+                ctx.deadlines()
+                    .schedule::<()>(TIMEOUT, TIMEOUT_DEADLINE, None)?;
                 if e.sku.starts_with(POLL_PREFIX) {
-                    ctx.schedule_after::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
+                    ctx.deadlines()
+                        .schedule::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
                 }
                 Ok(())
             },
@@ -156,7 +158,8 @@ pub fn restock_saga(
                 },
                 Some(&sku),
             )?;
-            ctx.schedule_after::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
+            ctx.deadlines()
+                .schedule::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
             Ok(())
         })
         .on_deadline::<IgnoredAny>(TIMEOUT_DEADLINE, move |s, _, ctx| {
@@ -182,7 +185,7 @@ pub fn register(
     builder
         .saga(SAGA, restock_saga(stock.clone()))
         // The command's `idempotency-key` (`<sagaId>:<seq>`) goes to the partner, which takes one job per key.
-        .idempotent_command::<OrderFromSupplier, _, _>(
+        .idempotent_command_handler::<OrderFromSupplier, _, _>(
             IdempotencyKey::default(),
             false,
             move |cmd, ctx| {
@@ -203,7 +206,7 @@ pub fn register(
             },
         )
         // One call per attempt number, however often the relay sends it.
-        .idempotent_command::<PollSupplier, _, _>(
+        .idempotent_command_handler::<PollSupplier, _, _>(
             IdempotencyKey::From(|cmd, _| format!("poll:{}:{}", cmd.job_id, cmd.attempt)),
             false,
             move |cmd, _ctx| {
@@ -226,7 +229,7 @@ pub fn register(
                 }
             },
         )
-        .event::<RestockFailed, _, _>(|e, _ctx| {
+        .event_handler::<RestockFailed, _, _>(|e, _ctx| {
             // The saga already set the SKU's status (before it published this): nothing to apply here.
             tracing::info!("restock {} of {} failed: {}", e.job_id, e.sku, e.reason);
             async { Ok(()) }

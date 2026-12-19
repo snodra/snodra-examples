@@ -1,7 +1,7 @@
 package main
 
 // The service's own settings, from the environment. The library reads its SNODRA_* variables itself (snodra.FromEnv),
-// the Kafka add-on SNODRA_KAFKA_BOOTSTRAP (kafka.FromEnv) and the SQL add-on its SNODRA_STORE_SQL_* (sql.FromEnv).
+// the Kafka add-on SNODRA_KAFKA_BOOTSTRAP_SERVERS (kafka.FromEnv) and the SQL add-on its SNODRA_STORE_SQL_* (sql.FromEnv).
 //
 // | Variable | Default | Meaning |
 // |---|---|---|

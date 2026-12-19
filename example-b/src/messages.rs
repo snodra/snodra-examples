@@ -1,7 +1,7 @@
 //! The message types example-b handles, consumes, publishes or sends, as contracts/messages.md fixes them: wire
 //! names, fields and replies, every one version 1.
 //!
-//! A type more than one service declares (the four shared queries, the five toy events, the audit note) declares the
+//! A type more than one service declares (the five shared queries, the five toy events, the audit note) declares the
 //! checked-in schema of `contracts/schemas/` as its override, byte for byte: `schema = include_str!(..)` for the
 //! payload or the event, `response_schema = include_str!(..)` on the request type for the whole response (its reply,
 //! item or initial and update types have no wire name of their own). The other types are this service's own, and the
@@ -124,7 +124,21 @@ message_type!(
 );
 impl Event for CoinFlipped {}
 
-// ---- The shared queries, which all four services serve (shared schemas) ---------------------------------------------
+/// Published by example-e while handling `examples.CheckPalindrome`: `palindrome` is the reply's.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, MessageSchema)]
+pub struct PalindromeChecked {
+    pub word: String,
+    pub palindrome: bool,
+    pub at: String,
+}
+message_type!(
+    PalindromeChecked,
+    "examples.PalindromeChecked",
+    schema = include_str!("../../contracts/schemas/examples.PalindromeChecked.json")
+);
+impl Event for PalindromeChecked {}
+
+// ---- The shared queries, which all five services serve (shared schemas) ---------------------------------------------
 
 /// Shared query: how many of `item` the answering instance holds.
 #[derive(Serialize, Deserialize, Debug, Clone, MessageSchema)]
@@ -326,6 +340,7 @@ mod tests {
             payload::<TextReversed>(),
             payload::<DiceRolled>(),
             payload::<CoinFlipped>(),
+            payload::<PalindromeChecked>(),
             payload::<Inventory>(),
             payload::<Rows>(),
             payload::<WatchCounter>(),

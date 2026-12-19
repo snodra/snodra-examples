@@ -81,7 +81,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?;
     let store = SqlxStore::postgres(pool).with_settings(SqlxSettings::from_env()?);
     // The event store: Kafka, which also carries the partner topic.
-    let kafka = KafkaConfig::from_env();
+    let kafka = KafkaConfig::from_env()?;
     let partner_topic = KafkaExternalSource::new(
         partner::SOURCE,
         ExternalSource::new(&settings.partner.topic),

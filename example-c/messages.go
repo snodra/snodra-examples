@@ -3,7 +3,7 @@ package main
 // The message types example-c handles, consumes, publishes or sends, as contracts/messages.md fixes them: wire names,
 // fields and replies, every one version 1.
 //
-// A type more than one service declares (the four shared queries, the five toy events, the audit note) declares the
+// A type more than one service declares (the five shared queries, the six toy events, the audit note) declares the
 // checked-in schema of contracts/schemas/ as its override, byte for byte (schemas.go): JSONSchema() for the payload or
 // the event, ResponseJSONSchema() on the request type for the whole response (its reply, item, or initial and update
 // types are plain structures with no wire name). The toy's own types are example-c's alone, and the library generates
@@ -98,7 +98,19 @@ type CoinFlipped struct {
 func (CoinFlipped) MessageType() string { return "examples.CoinFlipped" }
 func (CoinFlipped) JSONSchema() []byte  { return schema("examples.CoinFlipped.json") }
 
-// ---- The shared queries, which all four services serve (shared schemas) ----------------------------------------
+// PalindromeChecked is published by example-e while handling examples.CheckPalindrome: palindrome is the reply's.
+type PalindromeChecked struct {
+	Word       string `json:"word"`
+	Palindrome bool   `json:"palindrome"`
+	At         string `json:"at"`
+}
+
+func (PalindromeChecked) MessageType() string { return "examples.PalindromeChecked" }
+func (PalindromeChecked) JSONSchema() []byte {
+	return schema("examples.PalindromeChecked.json")
+}
+
+// ---- The shared queries, which all five services serve (shared schemas) ----------------------------------------
 
 // Inventory is a shared query: how many of item the answering instance holds.
 type Inventory struct {

@@ -10,9 +10,9 @@ publish = false
 [dependencies]
 # The Snodra library and its add-ons, released on crates.io: Kafka is the event store (and carries the partner's reply
 # topic), PostgreSQL the message store.
-snodra-messaging = "0.12.0"
-snodra-messaging-kafka = "0.12.0"
-snodra-messaging-sqlx = { version = "0.12.0", default-features = false, features = ["postgres"] }
+snodra-messaging = "0.17.0"
+snodra-messaging-kafka = "0.17.0"
+snodra-messaging-sqlx = { version = "0.17.0", default-features = false, features = ["postgres"] }
 # The pool the SQL store runs on (the version the store is built with).
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres"] }
 tokio = { version = "1.54.1", features = ["full"] }
@@ -34,4 +34,4 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 
 [dev-dependencies]
 # SagaTestFixture (feature `testing`) for the banner saga's unit tests.
-snodra-messaging = { version = "0.12.0", features = ["testing"] }
+snodra-messaging = { version = "0.17.0", features = ["testing"] }

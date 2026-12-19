@@ -14,8 +14,8 @@ func testApp(t *testing.T) (*snodra.App, *snodra.MemoryMessageStore) {
 	t.Helper()
 	store := snodra.NewMemoryMessageStore()
 	app, err := snodra.New(
-		snodra.Service("example-c"),
-		snodra.Hubs("localhost:7000"), // never connected: the app is not started
+		snodra.ServiceName("example-c"),
+		snodra.HubAddress("localhost:7000"), // never connected: the app is not started
 		snodra.WithStore(store),
 		snodra.WithEventStore(snodra.NewMemoryEventStore()),
 	)
@@ -42,7 +42,7 @@ func TestRollDiceReplyAndEvent(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	roll, err := snodra.Send[Roll](ctx, app, RollDice{Player: "abc"})
+	roll, err := snodra.Send[Roll](ctx, app.Commands(), RollDice{Player: "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestCountRolls(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	count, err := snodra.Query[RollCount](ctx, app, CountRolls{Player: "nobody"})
+	count, err := snodra.Send[RollCount](ctx, app.Queries(), CountRolls{Player: "nobody"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +96,14 @@ func TestCountRolls(t *testing.T) {
 		t.Errorf("count %+v, want 0 for a player never seen", count)
 	}
 	for range 2 {
-		if _, err := snodra.Send[Roll](ctx, app, RollDice{Player: "Ada"}); err != nil {
+		if _, err := snodra.Send[Roll](ctx, app.Commands(), RollDice{Player: "Ada"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := snodra.Send[Roll](ctx, app, RollDice{Player: "Bob"}); err != nil {
+	if _, err := snodra.Send[Roll](ctx, app.Commands(), RollDice{Player: "Bob"}); err != nil {
 		t.Fatal(err)
 	}
-	count, err = snodra.Query[RollCount](ctx, app, CountRolls{Player: "Ada"})
+	count, err = snodra.Send[RollCount](ctx, app.Queries(), CountRolls{Player: "Ada"})
 	if err != nil {
 		t.Fatal(err)
 	}

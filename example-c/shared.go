@@ -1,6 +1,6 @@
 package main
 
-// The shared queries (contracts/messages.md, "Shared queries"), which all four services serve, and their caller side
+// The shared queries (contracts/messages.md, "Shared queries"), which all five services serve, and their caller side
 // (contracts/http.md, "Shared queries"):
 //
 //   - examples.Inventory (HandleQuery, Shared): GET /inventory sends it as a point query, GET /scatter/inventory as a
@@ -53,25 +53,25 @@ func newShared(service, instance string) *Shared {
 	return &Shared{service: service, instance: instance, counters: map[string]int64{}}
 }
 
-// registerShared registers the four shared queries' handlers on app, all four shared.
+// registerShared registers the five shared queries' handlers on app, all five shared.
 func registerShared(app *snodra.App, shared *Shared) error {
-	if err := snodra.HandleQuery(app, shared.inventory, snodra.Shared()); err != nil {
+	if err := snodra.QueryHandler(app, shared.inventory, snodra.Shared()); err != nil {
 		return err
 	}
-	err := snodra.HandleStream(app, func(ctx context.Context, q Rows, w *snodra.StreamWriter[Row]) error {
+	err := snodra.StreamingQueryHandler(app, func(ctx context.Context, q Rows, w *snodra.StreamWriter[Row]) error {
 		return streamRows(ctx, shared.service, shared.instance, q, w.Send)
 	}, snodra.Shared())
 	if err != nil {
 		return err
 	}
-	updates, err := snodra.HandleSubscription[WatchCounter, Counter, CounterChanged](app, shared.counterInitial,
+	updates, err := snodra.SubscriptionQueryHandler[WatchCounter, Counter, CounterChanged](app, shared.counterInitial,
 		snodra.Shared())
 	if err != nil {
 		return err
 	}
 	shared.updates = updates
 	shared.served = app.SubscriptionsServed
-	return snodra.HandleQuery(app, shared.openSubscriptions, snodra.Shared())
+	return snodra.QueryHandler(app, shared.openSubscriptions, snodra.Shared())
 }
 
 // inventory answers examples.Inventory.
@@ -145,7 +145,7 @@ func (s *server) pointInventory(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	level, err := snodra.Query[InventoryLevel](r.Context(), s.app, Inventory{Item: item})
+	level, err := snodra.Send[InventoryLevel](r.Context(), s.app.Queries(), Inventory{Item: item})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -203,7 +203,7 @@ type InventoryGather = GatherView[InventoryLevel]
 // gather with no target at all is NO_HANDLER.
 func gather[R any](ctx context.Context, app *snodra.App, q snodra.Message,
 	options ...snodra.SendOption) (GatherView[R], error) {
-	gathered, err := snodra.Gather[R](ctx, app, q, options...)
+	gathered, err := snodra.ScatterGather[R](ctx, app.Queries(), q, options...)
 	if err != nil {
 		return GatherView[R]{}, err
 	}
@@ -293,7 +293,7 @@ func (s *server) collectRows(ctx context.Context, q RowsRequest) (RowsResult, er
 	}
 	rows := []Row{}
 	// Breaking out of the loop (take) cancels the stream at the hub, which cancels the handler.
-	for row, err := range snodra.Stream[Row](ctx, s.app, Rows{Count: q.Count, FailAt: q.FailAt}, options...) {
+	for row, err := range snodra.Stream[Row](ctx, s.app.Queries(), Rows{Count: q.Count, FailAt: q.FailAt}, options...) {
 		if err != nil {
 			return RowsResult{}, err
 		}
@@ -367,7 +367,7 @@ func watch[I, U any](ctx context.Context, app *snodra.App, q snodra.Message, wan
 	opened func()) (Watch[I, U], error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sub, err := snodra.Subscribe[I, U](ctx, app, q, snodra.Timeout(timeout))
+	sub, err := snodra.Subscribe[I, U](ctx, app.Queries(), q, snodra.Timeout(timeout))
 	if err != nil {
 		return Watch[I, U]{}, err
 	}
@@ -443,7 +443,7 @@ func (s *server) incrementCounter(r *http.Request) (int, any, error) {
 // subscribeOpen is the subscriptions every instance serves now: one SubscriptionCount per instance that answered in
 // time.
 func (s *server) subscribeOpen(r *http.Request) (int, any, error) {
-	gathered, err := snodra.Gather[SubscriptionCount](r.Context(), s.app, OpenSubscriptions{Scope: "all"},
+	gathered, err := snodra.ScatterGather[SubscriptionCount](r.Context(), s.app.Queries(), OpenSubscriptions{Scope: "all"},
 		snodra.Timeout(gatherDeadline))
 	if err != nil {
 		return 0, nil, err

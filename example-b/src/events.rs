@@ -1,4 +1,4 @@
-//! The five toy events and the sixteen story events, consumed by this service's `default` processor: every service's,
+//! The six toy events and the nineteen story events, consumed by this service's `default` processor: every service's,
 //! so this instance sees its own shouts, reversals and stock events and, across the ring, everyone else's toys and
 //! story. It keeps the last [`CAPACITY`] in memory, newest last, for `GET /events/seen?type=&contains=`
 //! (contracts/http.md).
@@ -19,12 +19,15 @@ use serde_json::Value;
 use snodra_messaging::{Event, SnodraMessagingBuilder};
 
 use crate::http::{AppState, Params};
-use crate::messages::{CoinFlipped, DiceRolled, GreetingDelivered, TextReversed, TextShouted};
+use crate::messages::{
+    CoinFlipped, DiceRolled, GreetingDelivered, PalindromeChecked, TextReversed, TextShouted,
+};
 use crate::stock::Stock;
 use crate::story_messages::{
-    OrderCancelled, OrderCompleted, OrderConfirmed, OrderPlaced, PaymentAuthorized,
-    PaymentCaptured, PaymentDeclined, PaymentRefunded, ShipmentCancelled, ShipmentCreated,
-    ShipmentDelivered, ShipmentDispatched, StockLow, StockReleased, StockReserved, StockRestocked,
+    CreditNoteIssued, InvoiceIssued, InvoiceVoided, OrderCancelled, OrderCompleted, OrderConfirmed,
+    OrderPlaced, PaymentAuthorized, PaymentCaptured, PaymentDeclined, PaymentRefunded,
+    ShipmentCancelled, ShipmentCreated, ShipmentDelivered, ShipmentDispatched, StockLow,
+    StockReleased, StockReserved, StockRestocked,
 };
 
 /// How many events an instance keeps.
@@ -78,7 +81,7 @@ fn has_string_containing(json: &Value, text: &str) -> bool {
     }
 }
 
-/// The handlers of the `default` processor: the five toy events and the sixteen story events.
+/// The handlers of the `default` processor: the six toy events and the nineteen story events.
 pub fn register(
     builder: SnodraMessagingBuilder,
     seen: &EventsSeen,
@@ -89,7 +92,7 @@ pub fn register(
         seen: &EventsSeen,
     ) -> SnodraMessagingBuilder {
         let seen = seen.clone();
-        builder.event::<E, _, _>(move |e, _ctx| {
+        builder.event_handler::<E, _, _>(move |e, _ctx| {
             seen.add(&e);
             async { Ok(()) }
         })
@@ -99,6 +102,7 @@ pub fn register(
     let builder = handler::<TextReversed>(builder, seen);
     let builder = handler::<DiceRolled>(builder, seen);
     let builder = handler::<CoinFlipped>(builder, seen);
+    let builder = handler::<PalindromeChecked>(builder, seen);
 
     let builder = handler::<OrderPlaced>(builder, seen);
     let builder = handler::<OrderConfirmed>(builder, seen);
@@ -114,12 +118,15 @@ pub fn register(
     let builder = handler::<ShipmentDispatched>(builder, seen);
     let builder = handler::<ShipmentDelivered>(builder, seen);
     let builder = handler::<ShipmentCancelled>(builder, seen);
+    let builder = handler::<InvoiceIssued>(builder, seen);
+    let builder = handler::<InvoiceVoided>(builder, seen);
+    let builder = handler::<CreditNoteIssued>(builder, seen);
 
     let events = builder.events();
     let (cancelled_seen, completed_seen) = (seen.clone(), seen.clone());
     let (releasing, committing) = (stock.clone(), stock.clone());
     builder
-        .event::<OrderCancelled, _, _>(move |e, _ctx| {
+        .event_handler::<OrderCancelled, _, _>(move |e, _ctx| {
             // Whichever comes first, this or stock.ReleaseStock, releases; the other finds nothing.
             let released = releasing.release(&e.order_id);
             let (events, stock, seen) = (events.clone(), releasing.clone(), cancelled_seen.clone());
@@ -135,7 +142,7 @@ pub fn register(
                 Ok(())
             }
         })
-        .event::<OrderCompleted, _, _>(move |e, _ctx| {
+        .event_handler::<OrderCompleted, _, _>(move |e, _ctx| {
             completed_seen.add(&e);
             committing.commit(&e.order_id);
             async { Ok(()) }

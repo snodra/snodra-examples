@@ -267,7 +267,7 @@ func TestTheAuthorizeHandlerPublishesPaymentRequestedOnce(t *testing.T) {
 	}
 	ctx := context.Background()
 	for range 2 {
-		reply, err := snodra.Send[PaymentStatus](ctx, app, authorizeOf("pay-1", "ord-1", "ada"))
+		reply, err := snodra.Send[PaymentStatus](ctx, app.Commands(), authorizeOf("pay-1", "ord-1", "ada"))
 		if err != nil || reply.Status != "PENDING" {
 			t.Fatalf("%+v, %v", reply, err)
 		}
@@ -285,12 +285,12 @@ func TestTheAuthorizeHandlerPublishesPaymentRequestedOnce(t *testing.T) {
 	}
 
 	// A refused capture is a failed handler: HANDLER_ERROR.
-	_, err := snodra.Send[PaymentStatus](ctx, app, CapturePayment{PaymentID: "pay-1"})
+	_, err := snodra.Send[PaymentStatus](ctx, app.Commands(), CapturePayment{PaymentID: "pay-1"})
 	var hub *snodra.Error
 	if !errors.As(err, &hub) || hub.Code != snodra.CodeHandlerError {
 		t.Fatalf("capture of a PENDING payment: %v", err)
 	}
-	refunded, err := snodra.Send[PaymentStatus](ctx, app, RefundPayment{PaymentID: "pay-1"})
+	refunded, err := snodra.Send[PaymentStatus](ctx, app.Commands(), RefundPayment{PaymentID: "pay-1"})
 	if err != nil || refunded.Status != "REFUNDED" {
 		t.Fatalf("refund: %+v, %v", refunded, err)
 	}
@@ -298,7 +298,7 @@ func TestTheAuthorizeHandlerPublishesPaymentRequestedOnce(t *testing.T) {
 	if entries = outbox(t, store); len(entries) != 2 || entries[1].Type != "payments.PaymentRefunded" {
 		t.Fatalf("outbox after the refund %+v", entries)
 	}
-	got, err := snodra.Query[Payment](ctx, app, GetPayment{PaymentID: "pay-1"})
+	got, err := snodra.Send[Payment](ctx, app.Queries(), GetPayment{PaymentID: "pay-1"})
 	if err != nil || got.Status != "REFUNDED" {
 		t.Fatalf("get: %+v, %v", got, err)
 	}
@@ -391,7 +391,7 @@ func (o failingOutbox) Append(ctx context.Context, entry snodra.OutboxEntry) err
 // saga's relay sends again; a caller gets HANDLER_ERROR.
 func TestACommandWhoseEventCannotBePublishedFailsRetryably(t *testing.T) {
 	store := &failingStore{MemoryMessageStore: snodra.NewMemoryMessageStore()}
-	app, err := snodra.New(snodra.Service("example-c"), snodra.Hubs("localhost:7000"), snodra.WithStore(store),
+	app, err := snodra.New(snodra.ServiceName("example-c"), snodra.HubAddress("localhost:7000"), snodra.WithStore(store),
 		snodra.WithEventStore(snodra.NewMemoryEventStore()))
 	if err != nil {
 		t.Fatal(err)
@@ -410,29 +410,29 @@ func TestACommandWhoseEventCannotBePublishedFailsRetryably(t *testing.T) {
 	}
 
 	store.fail.Store(true)
-	_, err = snodra.Send[PaymentStatus](ctx, app, authorizeOf("pay-1", "ord-1", "ada"))
+	_, err = snodra.Send[PaymentStatus](ctx, app.Commands(), authorizeOf("pay-1", "ord-1", "ada"))
 	retryable("authorize", err)
 	if got := payments.get("pay-1").Status; got != "UNKNOWN" {
 		t.Fatalf("after a failed authorize: %s", got)
 	}
 	store.fail.Store(false)
-	if reply, err := snodra.Send[PaymentStatus](ctx, app, authorizeOf("pay-1", "ord-1", "ada")); err != nil ||
+	if reply, err := snodra.Send[PaymentStatus](ctx, app.Commands(), authorizeOf("pay-1", "ord-1", "ada")); err != nil ||
 		reply.Status != "PENDING" {
 		t.Fatalf("authorize again: %+v, %v", reply, err)
 	}
 
 	payments.settle("pay-1", "AUTHORIZED", "")
 	store.fail.Store(true)
-	_, err = snodra.Send[PaymentStatus](ctx, app, CapturePayment{PaymentID: "pay-1"})
+	_, err = snodra.Send[PaymentStatus](ctx, app.Commands(), CapturePayment{PaymentID: "pay-1"})
 	retryable("capture", err)
-	_, err = snodra.Send[PaymentStatus](ctx, app, RefundPayment{PaymentID: "pay-1"})
+	_, err = snodra.Send[PaymentStatus](ctx, app.Commands(), RefundPayment{PaymentID: "pay-1"})
 	retryable("refund", err)
 	status, facts := payments.facts("ord-1")
 	if status != "AUTHORIZED" || len(facts) != 1 || facts[0].Type != "payments.PaymentAuthorized" {
 		t.Fatalf("after a failed capture and refund: %s %+v", status, facts)
 	}
 	store.fail.Store(false)
-	if reply, err := snodra.Send[PaymentStatus](ctx, app, CapturePayment{PaymentID: "pay-1"}); err != nil ||
+	if reply, err := snodra.Send[PaymentStatus](ctx, app.Commands(), CapturePayment{PaymentID: "pay-1"}); err != nil ||
 		reply.Status != "CAPTURED" {
 		t.Fatalf("capture again: %+v, %v", reply, err)
 	}

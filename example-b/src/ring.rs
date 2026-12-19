@@ -15,7 +15,7 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use snodra_messaging::hub::Sender;
+use snodra_messaging::hub::{CommandBus, QueryBus};
 use snodra_messaging::{Command, MessageSchema, MessagingError, Query, SendOptions, message_type};
 
 use crate::http::{ApiError, AppState, Params, body_value};
@@ -104,41 +104,33 @@ fn payload(toy: &RingToy, value: &str) -> Map<String, Value> {
 
 /// Sends `toy`'s command for `value` through the hub; the reply as received.
 pub async fn send_command(
-    sender: &Sender,
+    bus: &CommandBus,
     toy: &RingToy,
     value: &str,
 ) -> Result<Value, MessagingError> {
     let json = payload(toy, value);
     let options = SendOptions::default();
     match toy.owner {
-        "example-a" => {
-            sender
-                .send_command(&SendGreetingByName(json), options)
-                .await
-        }
-        "example-b" => sender.send_command(&ShoutByName(json), options).await,
-        "example-c" => sender.send_command(&RollDiceByName(json), options).await,
-        _ => sender.send_command(&FlipCoinByName(json), options).await,
+        "example-a" => bus.send(&SendGreetingByName(json), options).await,
+        "example-b" => bus.send(&ShoutByName(json), options).await,
+        "example-c" => bus.send(&RollDiceByName(json), options).await,
+        _ => bus.send(&FlipCoinByName(json), options).await,
     }
 }
 
 /// Sends `toy`'s query for `value` through the hub; the reply as received.
 pub async fn send_query(
-    sender: &Sender,
+    bus: &QueryBus,
     toy: &RingToy,
     value: &str,
 ) -> Result<Value, MessagingError> {
     let json = payload(toy, value);
     let options = SendOptions::default();
     match toy.owner {
-        "example-a" => {
-            sender
-                .send_query(&CountGreetingsByName(json), options)
-                .await
-        }
-        "example-b" => sender.send_query(&ReverseByName(json), options).await,
-        "example-c" => sender.send_query(&CountRollsByName(json), options).await,
-        _ => sender.send_query(&CountFlipsByName(json), options).await,
+        "example-a" => bus.send(&CountGreetingsByName(json), options).await,
+        "example-b" => bus.send(&ReverseByName(json), options).await,
+        "example-c" => bus.send(&CountRollsByName(json), options).await,
+        _ => bus.send(&CountFlipsByName(json), options).await,
     }
 }
 
@@ -213,7 +205,7 @@ pub async fn call_toy_command(state: &AppState, value: &str) -> Result<ToyAnswer
     let shouted = state
         .app
         .commands()
-        .send_command(
+        .send(
             &Shout {
                 text: value.to_string(),
             },
@@ -232,7 +224,7 @@ pub async fn call_toy_query(state: &AppState, value: &str) -> Result<ToyAnswer, 
     let reversed = state
         .app
         .queries()
-        .send_query(
+        .send(
             &Reverse {
                 text: value.to_string(),
             },

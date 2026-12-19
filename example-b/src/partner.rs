@@ -319,7 +319,7 @@ pub fn register(
     let poll_events = builder.events();
     builder
         // The command's `idempotency-key` (`<sagaId>:<seq>`) goes to the partner, which prints once per key.
-        .idempotent_command::<PrintBanner, _, _>(
+        .idempotent_command_handler::<PrintBanner, _, _>(
             IdempotencyKey::default(),
             false,
             move |cmd, ctx| {
@@ -340,7 +340,7 @@ pub fn register(
             },
         )
         // One call per attempt number, however often the relay sends it.
-        .idempotent_command::<PollBannerJob, _, _>(
+        .idempotent_command_handler::<PollBannerJob, _, _>(
             IdempotencyKey::From(|cmd, _| format!("poll:{}:{}", cmd.job_id, cmd.attempt)),
             false,
             move |cmd, _ctx| {

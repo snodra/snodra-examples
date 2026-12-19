@@ -1,4 +1,4 @@
-//! The shared queries (contracts/messages.md, "Shared queries"), which all four services serve, and their caller side
+//! The shared queries (contracts/messages.md, "Shared queries"), which all five services serve, and their caller side
 //! (contracts/http.md, "Shared queries"):
 //!
 //! - `examples.Inventory` (`shared_query`): `GET /inventory` sends it as a point query, `GET /scatter/inventory` as a
@@ -122,7 +122,7 @@ impl Counters {
     }
 }
 
-/// The four shared queries' handlers on `builder`. `counters` keeps the counters this instance serves.
+/// The five shared queries' handlers on `builder`. `counters` keeps the counters this instance serves.
 pub fn register(
     builder: SnodraMessagingBuilder,
     service: &str,
@@ -136,7 +136,7 @@ pub fn register(
     let (open_service, open_instance) = (service.to_string(), instance.to_string());
     let counters = Arc::clone(counters);
     builder
-        .shared_query::<Inventory, _, _>(move |q, _ctx| {
+        .shared_query_handler::<Inventory, _, _>(move |q, _ctx| {
             let level = InventoryLevel {
                 service: inventory_service.clone(),
                 instance: inventory_instance.clone(),
@@ -146,15 +146,15 @@ pub fn register(
             };
             async move { Ok(level) }
         })
-        .shared_streaming_query::<Rows, _, _, _>(move |q, _ctx| {
+        .shared_streaming_query_handler::<Rows, _, _, _>(move |q, _ctx| {
             let stream = rows(&rows_service, &rows_instance, q.count, q.fail_at);
             async move { Ok(stream) }
         })
-        .shared_subscription_query::<WatchCounter, _, _>(move |q, _ctx| {
+        .shared_subscription_query_handler::<WatchCounter, _, _>(move |q, _ctx| {
             let counter = counters.current(&q.name);
             async move { Ok(counter) }
         })
-        .shared_query::<OpenSubscriptions, _, _>(move |_q, _ctx| {
+        .shared_query_handler::<OpenSubscriptions, _, _>(move |_q, _ctx| {
             let count = SubscriptionCount {
                 service: open_service.clone(),
                 instance: open_instance.clone(),
@@ -189,7 +189,7 @@ async fn inventory(
     let level = state
         .app
         .queries()
-        .send_query(&Inventory { item }, SendOptions::default())
+        .send(&Inventory { item }, SendOptions::default())
         .await?;
     Ok(Json(level))
 }
@@ -254,6 +254,7 @@ pub async fn gather<Q: Query>(
         timeout: Some(GATHER_DEADLINE),
         max_results,
         priority: None,
+        retry: None,
     };
     let result = state.app.queries().scatter_gather(query, options).await?;
     Ok(Gather {
@@ -331,6 +332,7 @@ pub async fn collect_rows(state: &AppState, request: RowsRequest) -> Result<Rows
         max_results,
         priority: None,
         initial_credit: credit,
+        retry: None,
     };
     let mut stream = state
         .app
@@ -409,7 +411,7 @@ pub async fn watch<Q: SubscriptionQuery>(
         timeout: Some(timeout),
         ..SubscriptionOptions::default()
     };
-    let subscription = state.app.sender().subscribe(query, options).await?;
+    let subscription = state.app.queries().subscribe(query, options).await?;
     let initial = subscription.initial;
     let mut stream = subscription.updates;
     opened();

@@ -95,13 +95,13 @@ func (h paymentSagaHandlers) started(_ context.Context, saga *snodra.SagaContext
 	if err := saga.Send(SubmitToGateway{JobID: e.PaymentID, Customer: e.Customer}, e.OrderID); err != nil {
 		return err
 	}
-	if _, err := saga.Schedule(partnerTimeout, gatewayTimeoutDeadline, nil); err != nil {
+	if _, err := saga.Deadlines().Schedule(partnerTimeout, gatewayTimeoutDeadline, nil); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(e.Customer, pollPrefix) {
 		return nil
 	}
-	_, err := saga.Schedule(pollEvery, pollGatewayDeadline, nil)
+	_, err := saga.Deadlines().Schedule(pollEvery, pollGatewayDeadline, nil)
 	return err
 }
 
@@ -111,7 +111,7 @@ func (h paymentSagaHandlers) poll(_ context.Context, saga *snodra.SagaContext, s
 	if err := saga.Send(PollGateway{JobID: state.PaymentID, Attempt: state.Polls}, state.OrderID); err != nil {
 		return err
 	}
-	_, err := saga.Schedule(pollEvery, pollGatewayDeadline, nil)
+	_, err := saga.Deadlines().Schedule(pollEvery, pollGatewayDeadline, nil)
 	return err
 }
 

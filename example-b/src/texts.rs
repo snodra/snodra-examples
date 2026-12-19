@@ -20,7 +20,7 @@ pub fn reverse(text: &str) -> String {
 pub fn register(builder: SnodraMessagingBuilder) -> SnodraMessagingBuilder {
     let (shout_events, reverse_events) = (builder.events(), builder.events());
     builder
-        .command::<Shout, _, _>(move |cmd, _ctx| {
+        .command_handler::<Shout, _, _>(move |cmd, _ctx| {
             let events = shout_events.clone();
             async move {
                 let text = shout(&cmd.text);
@@ -33,7 +33,7 @@ pub fn register(builder: SnodraMessagingBuilder) -> SnodraMessagingBuilder {
                 Ok(Shouted { text })
             }
         })
-        .query::<Reverse, _, _>(move |q, _ctx| {
+        .query_handler::<Reverse, _, _>(move |q, _ctx| {
             let events = reverse_events.clone();
             async move {
                 let text = reverse(&q.text);

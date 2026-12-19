@@ -318,35 +318,35 @@ func (p *Payments) settled(orderID string) {
 // and the subscription query.
 func registerPayments(app *snodra.App, p *Payments) error {
 	err := errors.Join(
-		snodra.HandleCommand(app, func(ctx context.Context, cmd AuthorizePayment) (PaymentStatus, error) {
+		snodra.CommandHandler(app, func(ctx context.Context, cmd AuthorizePayment) (PaymentStatus, error) {
 			return p.handleAuthorize(ctx, app, cmd)
 		}),
-		snodra.HandleCommand(app, func(ctx context.Context, cmd CapturePayment) (PaymentStatus, error) {
+		snodra.CommandHandler(app, func(ctx context.Context, cmd CapturePayment) (PaymentStatus, error) {
 			reply, event, err := p.capture(cmd.PaymentID)
 			if err != nil || event == nil {
 				return reply, err
 			}
-			if err := snodra.Publish(ctx, app, *event, snodra.Key(event.OrderID)); err != nil {
+			if err := snodra.Publish(ctx, app.Events(), *event, snodra.Key(event.OrderID)); err != nil {
 				p.undo(cmd.PaymentID, event.MessageType(), event.At)
 				return PaymentStatus{}, snodra.Retryable(err)
 			}
 			return reply, nil
 		}),
-		snodra.HandleCommand(app, func(ctx context.Context, cmd RefundPayment) (PaymentStatus, error) {
+		snodra.CommandHandler(app, func(ctx context.Context, cmd RefundPayment) (PaymentStatus, error) {
 			reply, event := p.refund(cmd.PaymentID)
 			if event == nil {
 				return reply, nil
 			}
-			if err := snodra.Publish(ctx, app, *event, snodra.Key(event.OrderID)); err != nil {
+			if err := snodra.Publish(ctx, app.Events(), *event, snodra.Key(event.OrderID)); err != nil {
 				p.undo(cmd.PaymentID, event.MessageType(), event.At)
 				return PaymentStatus{}, snodra.Retryable(err)
 			}
 			return reply, nil
 		}),
-		snodra.HandleQuery(app, func(_ context.Context, q GetPayment) (Payment, error) {
+		snodra.QueryHandler(app, func(_ context.Context, q GetPayment) (Payment, error) {
 			return p.get(q.PaymentID), nil
 		}),
-		snodra.HandleStream(app, func(ctx context.Context, q ListPayments, w *snodra.StreamWriter[Payment]) error {
+		snodra.StreamingQueryHandler(app, func(ctx context.Context, q ListPayments, w *snodra.StreamWriter[Payment]) error {
 			for _, payment := range p.list(q.Prefix) {
 				if err := w.Send(ctx, payment); err != nil {
 					return err
@@ -358,7 +358,7 @@ func registerPayments(app *snodra.App, p *Payments) error {
 	if err != nil {
 		return err
 	}
-	updates, err := snodra.HandleSubscription[WatchPayment, Payment, Payment](app,
+	updates, err := snodra.SubscriptionQueryHandler[WatchPayment, Payment, Payment](app,
 		func(_ context.Context, q WatchPayment) (Payment, error) { return p.get(q.PaymentID), nil })
 	if err != nil {
 		return err
@@ -382,7 +382,7 @@ func (p *Payments) handleAuthorize(ctx context.Context, app *snodra.App, cmd Aut
 	}
 	requested := PaymentRequested{PaymentID: cmd.PaymentID, OrderID: cmd.OrderID, Customer: cmd.Customer,
 		Amount: cmd.Amount, At: now()}
-	if err := snodra.Publish(ctx, app, requested, snodra.Key(cmd.OrderID)); err != nil {
+	if err := snodra.Publish(ctx, app.Events(), requested, snodra.Key(cmd.OrderID)); err != nil {
 		p.forget(cmd.PaymentID)
 		return PaymentStatus{}, snodra.Retryable(err)
 	}
@@ -449,13 +449,13 @@ func (s *server) postPayment(r *http.Request) (int, any, error) {
 // callAuthorize sends payments.AuthorizePayment with the order as routing key: POST /payments, and the built-in
 // schedule.
 func (s *server) callAuthorize(ctx context.Context, cmd AuthorizePayment) (PaymentStatus, error) {
-	return snodra.Send[PaymentStatus](ctx, s.app, cmd, snodra.RoutingKey(cmd.OrderID))
+	return snodra.Send[PaymentStatus](ctx, s.app.Commands(), cmd, snodra.RoutingKey(cmd.OrderID))
 }
 
 // callGetPayment sends payments.GetPayment: GET /payments/{paymentId}, the capture and the refund, and the built-in
 // schedule.
 func (s *server) callGetPayment(ctx context.Context, id string) (Payment, error) {
-	return snodra.Query[Payment](ctx, s.app, GetPayment{PaymentID: id})
+	return snodra.Send[Payment](ctx, s.app.Queries(), GetPayment{PaymentID: id})
 }
 
 // pathID is the path's id name, a 400 when it is blank.
@@ -494,7 +494,7 @@ func (s *server) capturePayment(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return answer(snodra.Send[PaymentStatus](r.Context(), s.app, CapturePayment{PaymentID: payment.PaymentID},
+	return answer(snodra.Send[PaymentStatus](r.Context(), s.app.Commands(), CapturePayment{PaymentID: payment.PaymentID},
 		snodra.RoutingKey(payment.OrderID)))
 }
 
@@ -504,7 +504,7 @@ func (s *server) refundPayment(r *http.Request) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return answer(snodra.Send[PaymentStatus](r.Context(), s.app, RefundPayment{PaymentID: payment.PaymentID},
+	return answer(snodra.Send[PaymentStatus](r.Context(), s.app.Commands(), RefundPayment{PaymentID: payment.PaymentID},
 		snodra.RoutingKey(payment.OrderID)))
 }
 
@@ -536,7 +536,7 @@ func (s *server) listPayments(r *http.Request) (int, any, error) {
 func collectList[T any](ctx context.Context, app *snodra.App, q snodra.Message, take, credit int64) (List[T], error) {
 	items := []T{}
 	options := []snodra.SendOption{snodra.Timeout(streamIdleTimeout), snodra.InitialCredit(clampUint32(credit))}
-	for item, err := range snodra.Stream[T](ctx, app, q, options...) {
+	for item, err := range snodra.Stream[T](ctx, app.Queries(), q, options...) {
 		if err != nil {
 			return List[T]{}, err
 		}

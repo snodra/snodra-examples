@@ -238,18 +238,18 @@ func (p *Partner) Status(ctx context.Context, jobID string) (job PartnerJob, fou
 // publishes nothing more.
 func registerGateway(app *snodra.App, partner *Partner) error {
 	return errors.Join(
-		snodra.HandleIdempotentCommand(app, func(ctx context.Context, cmd SubmitToGateway) (snodra.Empty, error) {
+		snodra.IdempotentCommandHandler(app, func(ctx context.Context, cmd SubmitToGateway) (snodra.Empty, error) {
 			info, _ := snodra.MessageFrom(ctx)
 			// The adapter refused a command without the header before this body runs.
 			return snodra.Empty{}, partner.Submit(ctx, cmd.JobID, cmd.Customer, info.Headers["idempotency-key"])
 		}),
-		snodra.HandleIdempotentCommand(app, func(ctx context.Context, cmd PollGateway) (snodra.Empty, error) {
+		snodra.IdempotentCommandHandler(app, func(ctx context.Context, cmd PollGateway) (snodra.Empty, error) {
 			job, found, err := partner.Status(ctx, cmd.JobID)
 			if err != nil || !found || !job.done() {
 				return snodra.Empty{}, err
 			}
 			answered := GatewayAnswered{PaymentID: cmd.JobID, Customer: job.Name}
-			if err := snodra.Publish(ctx, app, answered, snodra.Key(answered.PaymentID)); err != nil {
+			if err := snodra.Publish(ctx, app.Events(), answered, snodra.Key(answered.PaymentID)); err != nil {
 				return snodra.Empty{}, snodra.Retryable(err)
 			}
 			return snodra.Empty{}, nil

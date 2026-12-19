@@ -25,8 +25,8 @@ func contract(t *testing.T, name string) []byte {
 func declaredApp(t *testing.T) snodra.Contracts {
 	t.Helper()
 	app, err := snodra.New(
-		snodra.Service("example-c"),
-		snodra.Hubs("127.0.0.1:1"),
+		snodra.ServiceName("example-c"),
+		snodra.HubAddress("127.0.0.1:1"),
 		snodra.WithStore(snodra.NewMemoryMessageStore()),
 		snodra.WithEventStore(snodra.NewMemoryEventStore()),
 	)
@@ -60,6 +60,7 @@ func declaredApp(t *testing.T) snodra.Contracts {
 func TestSchemasMatchContracts(t *testing.T) {
 	payloads := []snodra.Message{
 		GreetingDelivered{}, TextShouted{}, TextReversed{}, DiceRolled{}, CoinFlipped{},
+		PalindromeChecked{},
 		Inventory{}, Rows{}, WatchCounter{}, OpenSubscriptions{}, AuditNote{},
 		OrderFacts{},
 	}

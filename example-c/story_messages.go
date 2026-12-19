@@ -1,10 +1,10 @@
 package main
 
 // The order story's message types as example-c sees them (contracts/messages.md, "The story"): the payments it owns,
-// the payment saga's private types, the sixteen story events every service consumes and the shared query
+// the payment saga's private types, the nineteen story events every service consumes and the shared query
 // examples.OrderFacts. Every one is version 1.
 //
-// The sixteen events and examples.OrderFacts are declared by all four services, so they declare the checked-in
+// The nineteen events and examples.OrderFacts are declared by all five services, so they declare the checked-in
 // schemas of contracts/schemas/ as their overrides, byte for byte (schemas.go). The payments' commands and queries and
 // the saga's private types are example-c's alone: the library generates their documents.
 
@@ -300,19 +300,62 @@ type ShipmentCancelled struct {
 }
 
 func (ShipmentCancelled) MessageType() string { return "shipping.ShipmentCancelled" }
-func (ShipmentCancelled) JSONSchema() []byte  { return schema("shipping.ShipmentCancelled.json") }
+func (ShipmentCancelled) JSONSchema() []byte {
+	return schema("shipping.ShipmentCancelled.json")
+}
 
-// storyEvents is one value of each of the sixteen story events, in the order of the Types table.
+// InvoiceIssued is published by example-e's invoicing saga when the invoice of orderId is issued.
+type InvoiceIssued struct {
+	InvoiceID string `json:"invoiceId"`
+	OrderID   string `json:"orderId"`
+	Customer  string `json:"customer"`
+	SKU       string `json:"sku"`
+	Amount    int64  `json:"amount"`
+	Number    string `json:"number"`
+	At        string `json:"at"`
+}
+
+func (InvoiceIssued) MessageType() string { return "billing.InvoiceIssued" }
+func (InvoiceIssued) JSONSchema() []byte  { return schema("billing.InvoiceIssued.json") }
+
+// InvoiceVoided is published by example-e while handling billing.VoidInvoice, keyed by orderId.
+type InvoiceVoided struct {
+	InvoiceID string `json:"invoiceId"`
+	OrderID   string `json:"orderId"`
+	Reason    string `json:"reason"`
+	At        string `json:"at"`
+}
+
+func (InvoiceVoided) MessageType() string { return "billing.InvoiceVoided" }
+func (InvoiceVoided) JSONSchema() []byte  { return schema("billing.InvoiceVoided.json") }
+
+// CreditNoteIssued is published by example-e while handling billing.CreditInvoice, keyed by orderId.
+type CreditNoteIssued struct {
+	CreditNoteID string `json:"creditNoteId"`
+	InvoiceID    string `json:"invoiceId"`
+	OrderID      string `json:"orderId"`
+	Amount       int64  `json:"amount"`
+	Reason       string `json:"reason"`
+	At           string `json:"at"`
+}
+
+func (CreditNoteIssued) MessageType() string { return "billing.CreditNoteIssued" }
+func (CreditNoteIssued) JSONSchema() []byte {
+	return schema("billing.CreditNoteIssued.json")
+}
+
+// storyEvents is one value of each of the nineteen story events, in the order of the Types table.
 func storyEvents() []snodra.Message {
 	return []snodra.Message{
 		OrderPlaced{}, OrderConfirmed{}, OrderCancelled{}, OrderCompleted{},
 		StockReserved{}, StockReleased{}, StockRestocked{}, StockLow{},
 		PaymentAuthorized{}, PaymentDeclined{}, PaymentCaptured{}, PaymentRefunded{},
 		ShipmentCreated{}, ShipmentDispatched{}, ShipmentDelivered{}, ShipmentCancelled{},
+		InvoiceIssued{}, InvoiceVoided{}, CreditNoteIssued{},
 	}
 }
 
-// ---- The order facts, a shared query all four serve (shared schemas) ---------------------------------------------
+// ---- The order facts, a shared query all five serve (shared schemas) ---------------------------------------------
 
 // OrderFacts asks every instance what it knows of the order orderId.
 type OrderFacts struct {

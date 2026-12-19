@@ -21,7 +21,7 @@ sandbox.
   [The gateway's answer](#the-gateways-answer).
 - **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 5;
   `examples.OrderFacts` answers the status of the order's payment and the payment events it published for it), the
-  five toy events and the sixteen story events in its `default` processor (`orders.OrderCancelled` and
+  six toy events and the nineteen story events in its `default` processor (`orders.OrderCancelled` and
   `shipping.ShipmentDelivered` also set the flags `orderCancelled` and `settled` of the order's payments), the audit
   notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-d`**: `/ring/command` and `/ring/query` send `examples.FlipCoin` and
@@ -101,7 +101,7 @@ All sources are in this directory, each with its `_test.go`.
 | The toy: `RollDice`, `CountRolls` | `dice.go` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers (the scatter-gather and the watch the story uses too) | `shared.go` |
 | The ring: the toy of every service, the neighbour's sent by wire name; `/ring/*`, `/toy/*` | `ring.go` |
-| The story's message types: the payments, the saga's private types, the sixteen story events, `examples.OrderFacts` | `story_messages.go` |
+| The story's message types: the payments, the saga's private types, the nineteen story events, `examples.OrderFacts` | `story_messages.go` |
 | The payments: the commands, the queries, the watch; `/payments/**` | `payments.go` |
 | The payment saga `payments.Payment` | `payment_saga.go` |
 | The partner as payment gateway: `POST /jobs`, `GET /jobs/{jobId}`, the two idempotent handlers, the webhook `POST /partner/webhook` and the reply topic | `partner.go` |
@@ -136,7 +136,7 @@ On the host, with Go 1.27, against hubs, Kafka and PostgreSQL of your own:
 ```sh
 cd example-c
 SNODRA_SERVER_ADDRESS=localhost:7002,localhost:7012 \
-SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
+SNODRA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
 SNODRA_STORE_SQL_URL=postgres://examples:examples@localhost:5432/example_c \
 PARTNER_URL=http://localhost:8095 \
 PARTNER_WEBHOOK_SECRET=dev-only-partner-webhook-secret \
@@ -150,7 +150,7 @@ go run .
 | `SNODRA_SERVICE_NAME` | `example-c` | the service's name |
 | `SERVER_PORT` | `8093` | the HTTP port (`8080` in the image) |
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
-| `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
+| `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `kafka:19092` | Kafka, the event store |
 | `SNODRA_STORE_SQL_URL` | `postgres://examples:examples@localhost:5432/example_c` | PostgreSQL, the message store |
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every `Send` and `Query` through a hub, its own types' too; `false` answers a command, or a query that is not shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-d` | the ring neighbour |

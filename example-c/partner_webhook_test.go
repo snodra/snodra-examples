@@ -21,8 +21,8 @@ import (
 func webhookApp(t *testing.T, secret string) (*server, *atomic.Int64, *[]string) {
 	t.Helper()
 	app, err := snodra.New(
-		snodra.Service("example-c"),
-		snodra.Hubs("127.0.0.1:1"),
+		snodra.ServiceName("example-c"),
+		snodra.HubAddress("127.0.0.1:1"),
 		snodra.WithStore(snodra.NewMemoryMessageStore()),
 		snodra.WithEventStore(snodra.NewMemoryEventStore()),
 	)
@@ -31,7 +31,7 @@ func webhookApp(t *testing.T, secret string) (*server, *atomic.Int64, *[]string)
 	}
 	var handled atomic.Int64
 	var deliveries []string
-	if err := snodra.HandleEvent(app, func(ctx context.Context, e GatewayAnswered) error {
+	if err := snodra.EventHandler(app, func(ctx context.Context, e GatewayAnswered) error {
 		handled.Add(1)
 		deliveries = append(deliveries, e.PaymentID+"/"+e.Customer)
 		return nil

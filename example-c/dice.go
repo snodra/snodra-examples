@@ -25,10 +25,10 @@ func newDice(app *snodra.App) *Dice {
 
 // registerDice registers the toy's two handlers on app.
 func registerDice(app *snodra.App, dice *Dice) error {
-	if err := snodra.HandleCommand(app, dice.roll); err != nil {
+	if err := snodra.CommandHandler(app, dice.roll); err != nil {
 		return err
 	}
-	return snodra.HandleQuery(app, dice.count)
+	return snodra.QueryHandler(app, dice.count)
 }
 
 // rollValue is len(player) % 6 + 1, the length in Unicode code points.
@@ -40,7 +40,7 @@ func rollValue(player string) int64 {
 func (d *Dice) roll(ctx context.Context, cmd RollDice) (Roll, error) {
 	value := rollValue(cmd.Player)
 	event := DiceRolled{Player: cmd.Player, Value: value, At: now()}
-	if err := snodra.Publish(ctx, d.app, event, snodra.Key(cmd.Player)); err != nil {
+	if err := snodra.Publish(ctx, d.app.Events(), event, snodra.Key(cmd.Player)); err != nil {
 		return Roll{}, err
 	}
 	d.mu.Lock()

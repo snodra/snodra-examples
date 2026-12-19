@@ -25,7 +25,7 @@ like the other example services, connected to both hubs of the sandbox.
   30 seconds, and a restock that fails while it is still the SKU's ordered one marks the SKU `FAILED`.
 - **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 3;
   `examples.OrderFacts` answers the status of the order's reservation and the stock events published for it, and
-  `GET /scatter/order-facts` gathers it from every instance), the five toy events and the sixteen story events in its
+  `GET /scatter/order-facts` gathers it from every instance), the six toy events and the nineteen story events in its
   `default` processor, the audit notes in its `audit` processor and their dead letters.
 - **Its ring neighbour is `example-c`**: `/ring/command` and `/ring/query` send `examples.RollDice` and
   `examples.CountRolls` to it by wire name.
@@ -63,7 +63,7 @@ All sources are under `src/`.
 | Main: the stores, the registrations, the HTTP server, the shutdown | `main.rs` |
 | Settings (`EXAMPLES_NEIGHBOUR`, `DATABASE_URL`, `PARTNER_*`, the instance's host name) | `settings.rs` |
 | The message types, with the shared schemas as overrides (`include_str!` of `contracts/schemas/`) | `messages.rs` |
-| The order story's message types: the stock, the sixteen story events, `OrderFacts`, the restock saga's types | `story_messages.rs` |
+| The order story's message types: the stock, the nineteen story events, `OrderFacts`, the restock saga's types | `story_messages.rs` |
 | The toy: `Shout`, `Reverse` | `texts.rs` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions`, and their callers | `shared.rs` |
 | The ring: the toy of every service, the neighbour's sent by wire name; `/ring/*`, `/toy/*` | `ring.rs` |
@@ -100,7 +100,7 @@ your own:
 cd example-b
 SNODRA_SERVICE_NAME=example-b \
 SNODRA_SERVER_ADDRESS=static://localhost:7002,static://localhost:7012 \
-SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
+SNODRA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
 DATABASE_URL=postgres://examples:examples@localhost:5432/example_b \
 cargo run
 ```
@@ -110,7 +110,7 @@ cargo run
 | `SNODRA_SERVICE_NAME` | required (`example-b` in the image) | the service's name |
 | `SERVER_PORT` | `8092` | the HTTP port (`8080` in the image) |
 | `SNODRA_SERVER_ADDRESS` | `static://snodra-server:7000` | the hubs |
-| `SNODRA_KAFKA_BOOTSTRAP` | `kafka:19092` | Kafka, the event store |
+| `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `kafka:19092` | Kafka, the event store |
 | `DATABASE_URL` | `postgres://examples:examples@localhost:5432/example_b` | PostgreSQL, the message store |
 | `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's setting: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a point query not registered as shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-c` | the ring neighbour |

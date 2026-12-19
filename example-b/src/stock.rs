@@ -619,7 +619,7 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
     let (reading, listing, watching) = (stock.clone(), stock.clone(), stock.clone());
     let (reserve_events, release_events, restock_events) = (events.clone(), events.clone(), events);
     builder
-        .command::<ReserveStock, _, _>(move |cmd, _ctx| {
+        .command_handler::<ReserveStock, _, _>(move |cmd, _ctx| {
             let (stock, events) = (reserving.clone(), reserve_events.clone());
             async move {
                 at_least_one(cmd.quantity)?;
@@ -651,7 +651,7 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                 Ok(reserved.reply)
             }
         })
-        .command::<ReleaseStock, _, _>(move |cmd, _ctx| {
+        .command_handler::<ReleaseStock, _, _>(move |cmd, _ctx| {
             let (stock, events) = (releasing.clone(), release_events.clone());
             async move {
                 let released = match stock.release(&cmd.order_id) {
@@ -670,7 +670,7 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                 })
             }
         })
-        .command::<Restock, _, _>(move |cmd, _ctx| {
+        .command_handler::<Restock, _, _>(move |cmd, _ctx| {
             let (stock, events) = (restocking.clone(), restock_events.clone());
             async move {
                 at_least_one(cmd.quantity)?;
@@ -688,15 +688,15 @@ pub fn register(builder: SnodraMessagingBuilder, stock: &Stock) -> SnodraMessagi
                 Ok(done.level)
             }
         })
-        .query::<GetStockLevel, _, _>(move |q, _ctx| {
+        .query_handler::<GetStockLevel, _, _>(move |q, _ctx| {
             let level = reading.level(&q.sku);
             async move { Ok(level) }
         })
-        .streaming_query::<ListStock, _, _, _>(move |q, _ctx| {
+        .streaming_query_handler::<ListStock, _, _, _>(move |q, _ctx| {
             let items = listing.list(&q.prefix);
             async move { Ok(futures::stream::iter(items.into_iter().map(Ok))) }
         })
-        .subscription_query::<WatchStockLevel, _, _>(move |q, _ctx| {
+        .subscription_query_handler::<WatchStockLevel, _, _>(move |q, _ctx| {
             let level = watching.level(&q.sku);
             async move { Ok(level) }
         })
@@ -795,7 +795,7 @@ pub async fn call_reserve(
         sku,
         quantity,
     };
-    Ok(state.app.commands().send_command(&command, options).await?)
+    Ok(state.app.commands().send(&command, options).await?)
 }
 
 async fn release(
@@ -813,7 +813,7 @@ async fn release(
 pub async fn call_release(state: &AppState, order_id: String) -> Result<StockRelease, ApiError> {
     let options = keyed(&order_id);
     let command = ReleaseStock { order_id };
-    Ok(state.app.commands().send_command(&command, options).await?)
+    Ok(state.app.commands().send(&command, options).await?)
 }
 
 async fn restock(
@@ -835,7 +835,7 @@ pub async fn call_restock(
 ) -> Result<StockLevel, ApiError> {
     let options = keyed(&sku);
     let command = Restock { sku, quantity };
-    Ok(state.app.commands().send_command(&command, options).await?)
+    Ok(state.app.commands().send(&command, options).await?)
 }
 
 async fn get_level(
@@ -852,7 +852,7 @@ pub async fn call_level(state: &AppState, sku: String) -> Result<StockLevel, Api
     Ok(state
         .app
         .queries()
-        .send_query(&GetStockLevel { sku }, options)
+        .send(&GetStockLevel { sku }, options)
         .await?)
 }
 
@@ -885,6 +885,7 @@ pub async fn call_list(
         max_results: 0,
         priority: None,
         initial_credit: credit,
+        retry: None,
     };
     let mut stream = state
         .app
@@ -1481,39 +1482,27 @@ mod publish_tests {
             sku: "mug".into(),
             quantity: 85,
         };
-        let e = app
-            .commands()
-            .send_command(&reserve, send())
-            .await
-            .unwrap_err();
+        let e = app.commands().send(&reserve, send()).await.unwrap_err();
         assert!(retryable(&e), "{e:?}");
         assert_eq!(stock.facts("o1").0, "UNKNOWN");
         assert_eq!(stock.level("mug").level, 100);
 
         flaky.down.store(false, Ordering::SeqCst);
-        app.commands().send_command(&reserve, send()).await.unwrap();
+        app.commands().send(&reserve, send()).await.unwrap();
         assert_eq!(stock.level("mug").restock_status, "ORDERED");
 
         flaky.down.store(true, Ordering::SeqCst);
         let release = ReleaseStock {
             order_id: "o1".into(),
         };
-        let e = app
-            .commands()
-            .send_command(&release, send())
-            .await
-            .unwrap_err();
+        let e = app.commands().send(&release, send()).await.unwrap_err();
         assert!(retryable(&e), "{e:?}");
         assert_eq!(stock.facts("o1").0, "RESERVED");
         let restock = Restock {
             sku: "mug".into(),
             quantity: 100,
         };
-        let e = app
-            .commands()
-            .send_command(&restock, send())
-            .await
-            .unwrap_err();
+        let e = app.commands().send(&restock, send()).await.unwrap_err();
         assert!(retryable(&e), "{e:?}");
         let level = stock.level("mug");
         assert_eq!(
@@ -1549,7 +1538,7 @@ mod publish_tests {
         };
         let reply = app
             .commands()
-            .send_command(&reserve, SendOptions::default())
+            .send(&reserve, SendOptions::default())
             .await
             .unwrap();
         assert_eq!((reply.order_id.as_str(), reply.level), ("o1", 15));
@@ -1569,7 +1558,7 @@ mod publish_tests {
             quantity: 1,
         };
         app.commands()
-            .send_command(&next, SendOptions::default())
+            .send(&next, SendOptions::default())
             .await
             .unwrap();
         assert_eq!(stock.level("mug").restock_status, "ORDERED");

@@ -89,9 +89,11 @@ pub fn banner_saga(d: SagaDefinition<Banner>) -> SagaDefinition<Banner> {
                 },
                 None,
             )?;
-            ctx.schedule_after::<()>(TIMEOUT, TIMEOUT_DEADLINE, None)?;
+            ctx.deadlines()
+                .schedule::<()>(TIMEOUT, TIMEOUT_DEADLINE, None)?;
             if text.starts_with(POLL_PREFIX) {
-                ctx.schedule_after::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
+                ctx.deadlines()
+                    .schedule::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
             }
             Ok(())
         },
@@ -107,7 +109,8 @@ pub fn banner_saga(d: SagaDefinition<Banner>) -> SagaDefinition<Banner> {
             },
             None,
         )?;
-        ctx.schedule_after::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
+        ctx.deadlines()
+            .schedule::<()>(POLL_EVERY, POLL_DEADLINE, None)?;
         Ok(())
     })
     .on_deadline::<IgnoredAny>(TIMEOUT_DEADLINE, |s, _, ctx| {
@@ -176,12 +179,12 @@ pub fn register(
     let (printed, failed) = (outcomes.clone(), outcomes.clone());
     builder
         .saga(SAGA, banner_saga)
-        .event::<BannerPrinted, _, _>(move |e, _ctx| {
+        .event_handler::<BannerPrinted, _, _>(move |e, _ctx| {
             printed.printed(&e);
             tracing::info!("banner {} printed", e.job_id);
             async { Ok(()) }
         })
-        .event::<BannerFailed, _, _>(move |e, _ctx| {
+        .event_handler::<BannerFailed, _, _>(move |e, _ctx| {
             failed.failed(&e);
             tracing::info!("banner {} failed: {}", e.job_id, e.reason);
             async { Ok(()) }

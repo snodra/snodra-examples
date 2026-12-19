@@ -23,7 +23,7 @@ func orderFactsOf(service, instance string, payments *Payments) func(context.Con
 
 // registerFacts registers the shared query's handler on app.
 func registerFacts(app *snodra.App, service, instance string, payments *Payments) error {
-	return snodra.HandleQuery(app, orderFactsOf(service, instance, payments), snodra.Shared())
+	return snodra.QueryHandler(app, orderFactsOf(service, instance, payments), snodra.Shared())
 }
 
 // OrderFactsGather is GET /scatter/order-facts's answer.

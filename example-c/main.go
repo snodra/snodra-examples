@@ -101,7 +101,7 @@ func run(ctx context.Context, schedule ScheduleSettings) error {
 	defer func() { _ = partnerTopic.Close() }()
 
 	options := []snodra.Option{
-		snodra.Service(settings.Service),
+		snodra.ServiceName(settings.Service),
 		snodra.FromEnv(),
 		snodra.WithStore(store),
 		snodra.WithEventStore(events),

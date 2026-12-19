@@ -102,12 +102,17 @@ impl From<&ResetContext> for ResetView {
 pub fn register(builder: SnodraMessagingBuilder, audit: &Audit) -> SnodraMessagingBuilder {
     let (handler, notifier, resets) = (audit.clone(), audit.clone(), audit.clone());
     builder
-        .event_in::<AuditNote, _, _>(PROCESSOR, move |note, _ctx| {
-            let handled = handler.handle(note);
-            async move { handled }
-        })
-        .event_with::<AuditNote, _, _>(
-            EventOptions::new().processor(PROCESSOR).disallow_replay(),
+        .event_handler_with::<AuditNote, _, _>(
+            EventOptions::new().processing_group(PROCESSOR),
+            move |note, _ctx| {
+                let handled = handler.handle(note);
+                async move { handled }
+            },
+        )
+        .event_handler_with::<AuditNote, _, _>(
+            EventOptions::new()
+                .processing_group(PROCESSOR)
+                .disallow_replay(),
             move |note, _ctx| {
                 notifier.notify(note);
                 async { Ok(()) }
