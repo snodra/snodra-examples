@@ -28,7 +28,7 @@ class OrdersTest {
     fun `placing records PLACED with the amount and publishes OrderPlaced keyed by the order id`() {
         assertEquals(OrderStatus("o1", "PLACED"), place("o1", quantity = 3))
 
-        assertEquals(Order("o1", "ada", "widget", 3, 30, "PLACED", "", "", false, false, false, false), orders.of("o1"))
+        assertEquals(Order("o1", "ada", "widget", 3, 30, "PLACED", "", "", false, false, false, false, false, "", "", ""), orders.of("o1"))
         val published = buses.published.single()
         assertEquals("orders.OrderPlaced", published.type)
         assertEquals("o1", published.key)
@@ -116,7 +116,7 @@ class OrdersTest {
         orders.flag("o1", Orders.Flag.STOCK_RELEASED)
         orders.flag("o1", Orders.Flag.SHIPMENT_CANCELLED)
         orders.flag("unknown", Orders.Flag.DISPATCHED)
-        assertEquals(Order("o1", "ada", "widget", 2, 20, "PLACED", "", "", true, true, true, true), orders.of("o1"))
+        assertEquals(Order("o1", "ada", "widget", 2, 20, "PLACED", "", "", true, true, true, true, false, "", "", ""), orders.of("o1"))
         assertEquals(Order.unknown("unknown"), orders.of("unknown"))
     }
 

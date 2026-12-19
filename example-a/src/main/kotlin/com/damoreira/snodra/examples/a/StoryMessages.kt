@@ -9,8 +9,8 @@ import com.damoreira.snodra.messaging.api.SubscriptionQuery
 
 /*
  * The order story's message types as example-a sees them (contracts/messages.md, "The story"): the orders it owns, the
- * sixteen story events every service consumes (shared schemas, copied from contracts/schemas/ as overrides), the commands
- * of the other three services that its fulfilment saga sends, and the shared query examples.OrderFacts.
+ * nineteen story events every service consumes (shared schemas, copied from contracts/schemas/ as overrides), the commands
+ * of the other services that its fulfilment saga sends, and the shared query examples.OrderFacts.
  *
  * The integers of the story (quantity, amount, level) are JSON integers; `at` is kept as the text it was written as.
  */
@@ -48,7 +48,10 @@ data class ListOrders(val prefix: String) : StreamingQuery<Order>
 @MessageType("orders.WatchOrder")
 data class WatchOrder(val orderId: String) : SubscriptionQuery<Order, Order>
 
-/** An order as example-a keeps it; [reason] and [detail] are those of its cancellation, the flags its events' reactions. */
+/**
+ * An order as example-a keeps it; [reason] and [detail] are those of its cancellation, the flags its events' reactions, and
+ * `invoiced` / [invoiceStatus] / [invoiceNumber] / [creditNoteId] what its billing events set on it.
+ */
 data class Order(
     val orderId: String,
     val customer: String,
@@ -62,16 +65,21 @@ data class Order(
     val refunded: Boolean,
     val stockReleased: Boolean,
     val shipmentCancelled: Boolean,
+    val invoiced: Boolean,
+    val invoiceStatus: String,
+    val invoiceNumber: String,
+    val creditNoteId: String,
 ) {
     companion object {
         /** An order this instance does not know. */
-        fun unknown(orderId: String) = Order(orderId, "", "", 0, 0, UNKNOWN, "", "", false, false, false, false)
+        fun unknown(orderId: String) =
+            Order(orderId, "", "", 0, 0, UNKNOWN, "", "", false, false, false, false, false, "", "", "")
 
         const val UNKNOWN = "UNKNOWN"
     }
 }
 
-// ---- The sixteen story events, which every service consumes (shared schemas) ----------------------------------------
+// ---- The nineteen story events, which every service consumes (shared schemas) --------------------------------------
 
 /** Published by example-a while handling [PlaceOrder], keyed by [orderId]; starts the fulfilment saga. */
 @MessageType("orders.OrderPlaced")
@@ -136,6 +144,69 @@ data class ShipmentDelivered(val shipmentId: String, val orderId: String, val at
 /** Published by example-d: the shipment is cancelled, for [reason]. */
 @MessageType("shipping.ShipmentCancelled")
 data class ShipmentCancelled(val shipmentId: String, val orderId: String, val reason: String, val at: String) : Event
+
+/** Published by example-e: the palindrome check of [word] ([palindrome]) is done. */
+@MessageType("examples.PalindromeChecked")
+data class PalindromeChecked(val word: String, val palindrome: Boolean, val at: String) : Event
+
+/** Published by `billing.Invoicing` (example-e) when the invoicing authority answered, keyed by [orderId]; [number] is `INV-<orderId>`. */
+@MessageType("billing.InvoiceIssued")
+data class InvoiceIssued(
+    val invoiceId: String,
+    val orderId: String,
+    val customer: String,
+    val sku: String,
+    val amount: Long,
+    val number: String,
+    val at: String,
+) : Event
+
+/** Published by example-e while voiding an invoice, keyed by [orderId]. */
+@MessageType("billing.InvoiceVoided")
+data class InvoiceVoided(val invoiceId: String, val orderId: String, val reason: String, val at: String) : Event
+
+/** Published by example-e while crediting an invoice, keyed by [orderId]; [creditNoteId] is `cn-<orderId>`. */
+@MessageType("billing.CreditNoteIssued")
+data class CreditNoteIssued(
+    val creditNoteId: String,
+    val invoiceId: String,
+    val orderId: String,
+    val amount: Long,
+    val reason: String,
+    val at: String,
+) : Event
+
+// ---- The invoice of an order, asked of example-e (contracts/messages.md, "Billing (example-e)") ---------------------
+
+/**
+ * Sent for `GET /orders/{orderId}` through the hub: `billing.GetInvoice{invoiceId: inv-<orderId>}`, the order id as its
+ * routing key. example-a sends it by class and declares nothing for it: the owner is example-e.
+ */
+@MessageType("billing.GetInvoice")
+data class GetInvoice(val invoiceId: String) : Query<Invoice>
+
+/**
+ * The reply of [GetInvoice]: an invoice as example-e keeps it ([amount] an integer, every other field a string, [at] the
+ * time of its last status change). An invoice the answering instance does not know has [status] `UNKNOWN` and its
+ * strings empty.
+ */
+data class Invoice(
+    val invoiceId: String,
+    val orderId: String,
+    val paymentId: String,
+    val customer: String,
+    val sku: String,
+    val amount: Long,
+    val status: String,
+    val number: String,
+    val reason: String,
+    val creditNoteId: String,
+    val at: String,
+) {
+    companion object {
+        const val UNKNOWN = "UNKNOWN"
+    }
+}
 
 // ---- The other services' commands, sent by the fulfilment saga ------------------------------------------------------
 // Declared by their owners only: example-a sends them by wire name and declares nothing; the saga reads no reply.

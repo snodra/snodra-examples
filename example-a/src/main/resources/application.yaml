@@ -1,15 +1,22 @@
 # example-a. The defaults suit a run on the host (README.md, "Running it alone"); infra/compose.yaml sets the
-# in-network addresses.
+# in-network addresses. Every setting but the type prefix comes from the shared variables every official library
+# reads (the library authors' configuration page): the Kotlin library maps each one onto the Spring property whose
+# default names it here, and refuses the old names. A shared variable wins over the Spring property; the properties
+# stay Kotlin's own form, usable in this file.
 snodra:
   messaging:
+    # The service's name; the shared variable SNODRA_SERVICE_NAME sets this too, and must agree.
     service-name: example-a
     # Every message class carries an explicit @MessageType; the prefix only names a class without one.
     type-prefix: examples
     hub:
-      # Both hubs: every instance connects to every hub.
+      # Both hubs: every instance connects to every hub (SNODRA_SERVER_ADDRESS).
       address: ${SNODRA_SERVER_ADDRESS:static://localhost:7002,static://localhost:7012}
+      # Every command and query through a hub, this service's own types' too (SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB).
+      always-route-through-hub: ${SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB:false}
     kafka:
-      bootstrap-servers: ${SNODRA_KAFKA_BOOTSTRAP:localhost:9092}
+      # The event store (SNODRA_KAFKA_BOOTSTRAP_SERVERS).
+      bootstrap-servers: ${SNODRA_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     external:
       kafka:
         sources:
@@ -17,7 +24,7 @@ snodra:
           partner:
             topic: ${PARTNER_TOPIC:partner.example-a.events}
 examples:
-  service: ${snodra.messaging.service-name}
+  service: example-a
   instance: ${HOSTNAME:local}
   neighbour: ${EXAMPLES_NEIGHBOUR:example-b}
   partner:
@@ -30,7 +37,8 @@ spring:
   application:
     name: example-a
   mongodb:
-    uri: ${SNODRA_MONGODB_URI:mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true}
+    # The message store (the shared variable SNODRA_STORE_MONGO_URI sets this property, with this default).
+    uri: ${SNODRA_STORE_MONGO_URI:mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true}
 management:
   otlp:
     metrics:

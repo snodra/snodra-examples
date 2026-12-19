@@ -227,11 +227,13 @@ class Schedule(
         fun roundValue(service: String, run: String, r: Long): String = "$service-$run-r$r"
 
         /**
-         * The order of round [r], whose value is [v]: (customer, SKU, quantity), walking the outcomes by `r % 6`: 0 and 1
-         * paid and delivered, 2 out of stock, 3 declined, 4 the slow partner, 5 the silent partner (contracts/http.md,
-         * "GET /schedule").
+         * The order of round [r], whose value is [v]: (customer, SKU, quantity), walking the outcomes by `r % 7` (contracts/http.md,
+         * "GET /schedule"): 1 and 6 paid, invoiced and delivered, 2 out of stock, 3 declined, 4 the slow partner (paid and
+         * delivered), 5 the silent partner (the payment deadline), 0 never invoiced (the shipment's invoice deadline cancels
+         * it and the order ends `SHIPMENT_CANCELLED` / `NOT_INVOICED`).
          */
-        fun orderOf(v: String, r: Long): Triple<String, String, Int> = when (r % 6) {
+        fun orderOf(v: String, r: Long): Triple<String, String, Int> = when (r % 7) {
+            0L -> Triple("noinvoice-$v", "sku-$v", 1)
             2L -> Triple(v, "out-$v", 1)
             3L -> Triple("declined-$v", "sku-$v", 1)
             4L -> Triple("poll-$v", "sku-$v", 1)

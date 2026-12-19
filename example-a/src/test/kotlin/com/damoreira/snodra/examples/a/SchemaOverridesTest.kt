@@ -22,11 +22,13 @@ class SchemaOverridesTest {
     private val checkedIn = File(System.getProperty("contracts.schemas"))
 
     private val sharedEvents = listOf(
-        GreetingDelivered::class, TextShouted::class, TextReversed::class, DiceRolled::class, CoinFlipped::class, AuditNote::class,
+        GreetingDelivered::class, TextShouted::class, TextReversed::class, DiceRolled::class, CoinFlipped::class,
+        PalindromeChecked::class, AuditNote::class,
         OrderPlaced::class, OrderConfirmed::class, OrderCancelled::class, OrderCompleted::class,
         StockReserved::class, StockReleased::class, StockRestocked::class, StockLow::class,
         PaymentAuthorized::class, PaymentDeclined::class, PaymentCaptured::class, PaymentRefunded::class,
         ShipmentCreated::class, ShipmentDispatched::class, ShipmentDelivered::class, ShipmentCancelled::class,
+        InvoiceIssued::class, InvoiceVoided::class, CreditNoteIssued::class,
     )
     private val sharedQueries = listOf(Inventory::class, Rows::class, WatchCounter::class, OpenSubscriptions::class, OrderFacts::class)
     private val ownTypes = listOf(

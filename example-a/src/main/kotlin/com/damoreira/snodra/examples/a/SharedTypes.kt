@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component
 import java.util.concurrent.atomic.AtomicLong
 
 /*
- * example-a's share of the four shared queries, which all four services serve (`@QueryHandler(shared = true)`), so a
+ * example-a's share of the five shared queries, which all five services serve (`@QueryHandler(shared = true)`), so a
  * point query reaches one instance of any of them and a scatter-gather asks every instance of all of them
  * (contracts/messages.md, "Shared queries").
  */

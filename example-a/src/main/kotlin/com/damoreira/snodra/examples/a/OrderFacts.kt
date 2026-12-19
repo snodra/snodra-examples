@@ -4,7 +4,7 @@ import com.damoreira.snodra.messaging.handler.QueryHandler
 import org.springframework.stereotype.Component
 
 /**
- * example-a's share of `examples.OrderFacts` (contracts/messages.md, "The order facts"), which all four services serve: the
+ * example-a's share of `examples.OrderFacts` (contracts/messages.md, "The order facts"), which all five services serve: the
  * order's status on this instance and the orders events it published for it ([Orders.facts]). The gather that asks every
  * instance of every service is [SharedCaller.facts] (`GET /scatter/order-facts`).
  */

@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component
  * The plain event handlers of the order story (contracts/messages.md, "Plain event handlers"): one per story event in the
  * `default` processor, beside the fulfilment saga. Each records the event for `GET /events/seen` ([EventsSeen]), then
  * applies example-a's reaction, if it has one: a dispatched shipment, a refunded payment, released stock and a cancelled
- * shipment set the order's flag ([Orders.flag]); an order this instance does not know is left alone.
+ * shipment set the order's flag ([Orders.flag]); the billing events set the order's invoice fields ([Orders.invoice]);
+ * an order this instance does not know is left alone.
  */
 @Component
 class StoryEvents(private val seen: EventsSeen, private val orders: Orders) {
@@ -70,5 +71,35 @@ class StoryEvents(private val seen: EventsSeen, private val orders: Orders) {
     fun on(e: ShipmentCancelled, ctx: MessageContext) {
         seen.add(ctx, e)
         orders.flag(e.orderId, Orders.Flag.SHIPMENT_CANCELLED)
+    }
+
+    @EventHandler
+    fun on(e: InvoiceIssued, ctx: MessageContext) {
+        seen.add(ctx, e)
+        orders.invoice(
+            e.orderId,
+            invoiced = true,
+            invoiceStatus = Orders.ISSUED,
+            invoiceNumber = e.number,
+            creditNoteId = null,
+        )
+    }
+
+    @EventHandler
+    fun on(e: InvoiceVoided, ctx: MessageContext) {
+        seen.add(ctx, e)
+        orders.invoice(e.orderId, invoiced = null, invoiceStatus = Orders.VOIDED, invoiceNumber = null, creditNoteId = null)
+    }
+
+    @EventHandler
+    fun on(e: CreditNoteIssued, ctx: MessageContext) {
+        seen.add(ctx, e)
+        orders.invoice(
+            e.orderId,
+            invoiced = null,
+            invoiceStatus = Orders.CREDITED,
+            invoiceNumber = null,
+            creditNoteId = e.creditNoteId,
+        )
     }
 }

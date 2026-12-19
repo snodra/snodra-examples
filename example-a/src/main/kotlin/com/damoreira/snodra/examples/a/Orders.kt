@@ -15,7 +15,7 @@ import java.time.Instant
 
 /**
  * The orders example-a owns in the order story (contracts/messages.md, "Orders (example-a)"): this instance's orders in
- * memory, in the order they were placed, the handlers of the four commands and the three queries, the flags the plain event
+ * memory, in the order they were placed, the handlers of the four commands and the three queries, the flags and invoice fields the plain event
  * handlers set ([StoryEvents]) and the facts of each order for `examples.OrderFacts`.
  *
  * A command changes the state under the lock and publishes outside it: the outbox append is a database write, not part of
@@ -41,7 +41,7 @@ class Orders(private val events: EventBus, private val emitter: QueryUpdateEmitt
         val event = synchronized(lock) {
             orders[id]?.let { return OrderStatus(id, it.status) }
             val amount = cmd.quantity.toLong() * UNIT_PRICE
-            val order = Order(id, cmd.customer, cmd.sku, cmd.quantity, amount, PLACED, "", "", false, false, false, false)
+            val order = Order(id, cmd.customer, cmd.sku, cmd.quantity, amount, PLACED, "", "", false, false, false, false, false, "", "", "")
             orders[id] = order
             val event = OrderPlaced(id, cmd.customer, cmd.sku, cmd.quantity, amount, now())
             addFact(id, ORDER_PLACED, event.at)
@@ -100,6 +100,22 @@ class Orders(private val events: EventBus, private val emitter: QueryUpdateEmitt
                 Flag.STOCK_RELEASED -> order.copy(stockReleased = true)
                 Flag.SHIPMENT_CANCELLED -> order.copy(shipmentCancelled = true)
             }
+        }
+    }
+
+    /**
+     * Sets the order [orderId]'s invoice fields; `null` leaves a field as it was, `invoiced` starts `false`. An order this
+     * instance does not know is left alone, as [flag] leaves it. No update is emitted.
+     */
+    fun invoice(orderId: String, invoiced: Boolean?, invoiceStatus: String, invoiceNumber: String?, creditNoteId: String?) {
+        synchronized(lock) {
+            val order = orders[orderId] ?: return
+            orders[orderId] = order.copy(
+                invoiced = invoiced ?: order.invoiced,
+                invoiceStatus = invoiceStatus,
+                invoiceNumber = invoiceNumber ?: order.invoiceNumber,
+                creditNoteId = creditNoteId ?: order.creditNoteId,
+            )
         }
     }
 
@@ -177,6 +193,11 @@ class Orders(private val events: EventBus, private val emitter: QueryUpdateEmitt
         const val CONFIRMED = "CONFIRMED"
         const val COMPLETED = "COMPLETED"
         const val CANCELLED = "CANCELLED"
+
+        /** The order's `invoiceStatus` after a billing event's reaction. */
+        const val ISSUED = "ISSUED"
+        const val VOIDED = "VOIDED"
+        const val CREDITED = "CREDITED"
 
         const val ORDER_PLACED = "orders.OrderPlaced"
         const val ORDER_CONFIRMED = "orders.OrderConfirmed"

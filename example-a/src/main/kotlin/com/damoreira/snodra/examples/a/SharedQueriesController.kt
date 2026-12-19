@@ -37,7 +37,7 @@ data class RowsResult(val rows: List<Row>, val count: Int, val service: String?)
 data class CounterWatch(val initial: Counter, val updates: List<CounterChanged>, val complete: Boolean)
 
 /**
- * The caller side of the four shared queries (contracts/http.md, "Shared queries") and of the order facts (`examples.OrderFacts`,
+ * The caller side of the five shared queries (contracts/http.md, "Shared queries") and of the order facts (`examples.OrderFacts`,
  * "The story"), and the increment of this instance's own counter ([CounterHandler]). The calls themselves are [SharedCaller]'s, which the built-in schedule calls too.
  */
 @RestController

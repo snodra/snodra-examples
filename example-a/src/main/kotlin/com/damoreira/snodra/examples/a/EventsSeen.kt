@@ -10,9 +10,9 @@ import tools.jackson.databind.JsonNode
 data class SeenEvent(val type: String, val payload: JsonNode)
 
 /**
- * The events `GET /events/seen` shows, consumed by this service's `default` processor (no `@ProcessingGroup`): the five toy
+ * The events `GET /events/seen` shows, consumed by this service's `default` processor (no `@ProcessingGroup`): the six toy
  * events, handled here (every service's, so this instance sees its own greetings and, across the ring, everyone else's
- * toys), and the sixteen story events, which [StoryEvents] records through [add]. It keeps the last [CAPACITY] in memory,
+ * toys), and the nineteen story events, which [StoryEvents] records through [add]. It keeps the last [CAPACITY] in memory,
  * newest last.
  */
 @Component
@@ -33,6 +33,10 @@ class EventsSeen(private val codec: JsonCodec) {
 
     @EventHandler
     fun on(event: CoinFlipped, ctx: MessageContext) = add(ctx, event)
+
+    /** Published by example-e while handling `examples.CheckPalindrome`. */
+    @EventHandler
+    fun on(event: PalindromeChecked, ctx: MessageContext) = add(ctx, event)
 
     /** The events kept, of exactly [type] when given, and with a string value containing [contains] (case-sensitive) when given. */
     @Synchronized

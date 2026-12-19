@@ -58,7 +58,7 @@ data class DiceRolled(val player: String, val value: Long, val at: String) : Eve
 @MessageType("examples.CoinFlipped")
 data class CoinFlipped(val caller: String, val side: String, val at: String) : Event
 
-// ---- The shared queries, which all four services serve (shared schemas) ------------------------------------------------
+// ---- The shared queries, which all five services serve (shared schemas) ------------------------------------------------
 
 /** Shared query: how many of [item] the answering instance holds. */
 @MessageType("examples.Inventory")

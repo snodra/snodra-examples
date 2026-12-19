@@ -1,7 +1,7 @@
 # example-a
 
 The Kotlin example service: a Spring Boot application on the Snodra library for Kotlin,
-`com.damoreira.snodra:snodra-messaging` 0.10.1 from Maven Central, with the Kafka event store
+`com.damoreira.snodra:snodra-messaging` 0.13.2 from Maven Central, with the Kafka event store
 (`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). It serves the HTTP API of
 [contracts/http.md](../contracts/http.md) and the message types of [contracts/messages.md](../contracts/messages.md),
 like the other example services, connected to both hubs of the sandbox.
@@ -23,21 +23,26 @@ like the other example services, connected to both hubs of the sandbox.
   undoes in reverse what was done (the shipment, the payment, the stock). It sends the other services' commands by
   wire name, each with the order id as routing key.
 - **Its share of what every service does**: the five shared queries (`examples.Inventory` answers a count of 7;
-  `examples.OrderFacts` the order's status and the `orders.*` events published for it), the five toy events and the
-  sixteen story events in its `default` processor (a dispatched shipment, a refunded payment, released stock and a
-  cancelled shipment set the order's flags), the audit notes in its `audit` processor and their dead letters.
+  `examples.OrderFacts` the order's status and the `orders.*` events published for it), the six toy events and the
+  nineteen story events in its `default` processor (a dispatched shipment, a refunded payment, released stock and a
+  cancelled shipment set the order's flags; the billing events set its invoice fields: `billing.InvoiceIssued` marks it
+  invoiced with its `number`, `billing.InvoiceVoided` its status `VOIDED`, `billing.CreditNoteIssued` `CREDITED` with
+  the credit note's id), the audit notes in its `audit` processor and their dead letters. `GET /orders/{orderId}` also
+  asks `billing.GetInvoice{invoiceId: inv-<orderId>}` of `example-e` and answers the reply's status, number and credit
+  note in those fields; when billing is absent (no handler, no hub, a failure) the locally recorded values stand.
 - **Its ring neighbour is `example-b`**: `/ring/command` and `/ring/query` send `examples.Shout` and
   `examples.Reverse` to it by wire name.
 - **Its own traffic**: the built-in schedule sends, every 30 s to 1 min, a round of the requests its HTTP endpoints send
   (an order and its query, the toy, the ring, the shared queries and the order facts, a counter subscription, an audit
   note), so an undriven sandbox shows traffic on the hubs' dashboards. In the sandbox every command and query crosses a
   hub, those to `example-a` itself too: the order, its query, the toy and the fulfilment saga's own `orders.*` commands
-  as well as the ring, the shared queries, the order facts, the subscription and the saga's commands to the other three
-  services (`infra/compose.yaml` turns on the library's `snodra.messaging.hub.always-route-through-hub` with
+  as well as the ring, the shared queries, the order facts, the subscription and the saga's commands to the other
+  services (`infra/compose.yaml` turns on the library's `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` with
   `EXAMPLES_THROUGH_HUB`). With the library's default, off, a command, or a point query not declared shared, of a type
   `example-a` handles is answered inside it, without a hub. Its orders walk the story's outcomes by the round's number,
-  six rounds to a turn (completed twice, out of stock, declined, a slow partner, the payment deadline); `GET /schedule`
-  shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
+  seven rounds to a turn (completed twice, out of stock, declined, a slow partner, the payment deadline, never
+  invoiced: the shipment waits the invoice deadline and is cancelled `NOT_INVOICED`, so the order ends `CANCELLED` with
+  `SHIPMENT_CANCELLED`); `GET /schedule` shows its last round ([contracts/http.md](../contracts/http.md#get-schedule)).
 
 Its state is in memory (counts, counters, the events seen, the audit lists, the postcard outcomes, the orders and their
 facts) except what the library keeps in its MongoDB database `example-a` (the outbox, the processed events, the dead
@@ -69,7 +74,7 @@ All sources are under `src/main/kotlin/com/damoreira/snodra/examples/a/`.
 | The toy: `SendGreeting`, `CountGreetings` | `Greetings.kt` |
 | The shared queries: `Inventory`, `Rows`, `WatchCounter`, `OpenSubscriptions` | `SharedTypes.kt` |
 | The shared query `OrderFacts` | `OrderFacts.kt` |
-| The orders: their commands, queries, flags and facts | `Orders.kt` |
+| The orders: their commands, queries, flags, invoice fields and facts | `Orders.kt` |
 | The fulfilment saga | `FulfilmentSaga.kt` |
 | The story events in the `default` processor and their reactions | `StoryEvents.kt` |
 | The ring: the toy of every service, the neighbour's sent by wire name | `Ring.kt` |
@@ -108,8 +113,8 @@ On the host, with JDK 25, against hubs, Kafka and MongoDB of your own:
 ```sh
 cd example-a
 SNODRA_SERVER_ADDRESS=static://localhost:7002,static://localhost:7012 \
-SNODRA_KAFKA_BOOTSTRAP=localhost:9092 \
-SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true' \
+SNODRA_KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
+SNODRA_STORE_MONGO_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true' \
 ./gradlew bootRun
 ```
 
@@ -117,9 +122,9 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 |---|---|---|
 | `SERVER_PORT` | `8091` | the HTTP port (`8080` in the sandbox) |
 | `SNODRA_SERVER_ADDRESS` | `static://localhost:7002,static://localhost:7012` | the hubs |
-| `SNODRA_KAFKA_BOOTSTRAP` | `localhost:9092` | Kafka, the event store |
-| `SNODRA_MONGODB_URI` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, a replica set |
-| `SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's `snodra.messaging.hub.always-route-through-hub`: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a point query not declared shared, of its own type in-process |
+| `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka, the event store |
+| `SNODRA_STORE_MONGO_URI` | `mongodb://localhost:27017/example-a?replicaSet=rs0&directConnection=true` | MongoDB, a replica set |
+| `SNODRA_SERVER_ALWAYS_ROUTE_THROUGH_HUB` | `false` (`true` in the sandbox, from `EXAMPLES_THROUGH_HUB`) | the library's shared setting: `true` sends every command and query through a hub, its own types' too; `false` answers a command, or a point query not declared shared, of its own type in-process |
 | `EXAMPLES_NEIGHBOUR` | `example-b` | the ring neighbour |
 | `EXAMPLES_SCHEDULE`, `EXAMPLES_SCHEDULE_MIN`, `EXAMPLES_SCHEDULE_MAX` | `on`, `30s`, `60s` | the built-in schedule: a round of its own traffic every 30 s to 1 min ([contracts/http.md](../contracts/http.md#get-schedule)) |
 | `PARTNER_URL`, `PARTNER_WEBHOOK_SECRET`, `PARTNER_REPLY_WEBHOOK`, `PARTNER_TOPIC` | see [contracts/partner.md](../contracts/partner.md) | the partner |
@@ -128,7 +133,8 @@ SNODRA_MONGODB_URI='mongodb://localhost:27017/example-a?replicaSet=rs0&directCon
 ## Tests
 
 `./gradlew test` (JDK 25, no Docker): the greeting handler, the orders and the order facts on the library's in-memory
-buses, the postcard and fulfilment sagas on its saga fixture, the ring's by-name messages, the events seen, the
-schedule's settings and the outcomes its orders walk, and the schema overrides against `contracts/schemas/`. The
+buses, the billing reactions and the order GET's invoice fields on a stubbed query bus, the postcard and fulfilment
+sagas on its saga fixture, the ring's by-name messages, the events seen, the schedule's settings and the outcomes its
+orders walk, and the schema overrides against `contracts/schemas/`. The
 behaviour shared with the other services, the schedule's rounds and whole orders included, is tested over HTTP by the
 suite in [tests/](../tests/).

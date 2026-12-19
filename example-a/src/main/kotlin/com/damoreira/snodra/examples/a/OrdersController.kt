@@ -5,9 +5,11 @@ import com.damoreira.snodra.messaging.QueryBus
 import com.damoreira.snodra.messaging.SendOptions
 import com.damoreira.snodra.messaging.StreamOptions
 import com.damoreira.snodra.messaging.SubscriptionOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Component
@@ -56,7 +58,7 @@ class OrdersController(private val caller: OrderCaller) {
     suspend fun get(@PathVariable orderId: String): Order {
         val order = caller.get(id(orderId))
         if (order.status == Order.UNKNOWN) throw ApiError.notFound("no order $orderId")
-        return order
+        return caller.withInvoiceOf(order)
     }
 
     /** The orders whose id starts with [prefix], collected from the stream; [take] above 0 stops after that many. */
@@ -93,6 +95,8 @@ class OrdersController(private val caller: OrderCaller) {
  */
 @Component
 class OrderCaller(private val commands: CommandBus, private val queries: QueryBus) {
+    private val log = LoggerFactory.getLogger(OrderCaller::class.java)
+
     /** Sends `orders.PlaceOrder`; [orderId] is made as `ord-<uuid>` when null. */
     suspend fun place(orderId: String?, customer: String, sku: String, quantity: Int): OrderStatus {
         val id = orderId ?: "ord-${UUID.randomUUID()}"
@@ -104,6 +108,23 @@ class OrderCaller(private val commands: CommandBus, private val queries: QueryBu
 
     /** Sends `orders.GetOrder`. */
     suspend fun get(orderId: String): Order = queries.send(GetOrder(orderId), SendOptions(routingKey = orderId))
+
+    /**
+     * The order [GET /orders/{orderId}](OrdersController.get) answers: [order] with its `invoiceStatus`, `invoiceNumber` and
+     * `creditNoteId` as `billing.GetInvoice` (example-e) replies them, asked for `inv-<orderId>` with the order id as routing
+     * key. A reply whose status is `UNKNOWN`, and any failure of the query (no handler, no hub, a timeout, a handler that
+     * failed: billing may be absent or restarted), keeps the order's locally recorded values, so the order GET keeps working.
+     */
+    suspend fun withInvoiceOf(order: Order): Order = try {
+        val invoice = queries.send(GetInvoice("inv-${order.orderId}"), SendOptions(routingKey = order.orderId))
+        if (invoice.status == Invoice.UNKNOWN) order
+        else order.copy(invoiceStatus = invoice.status, invoiceNumber = invoice.number, creditNoteId = invoice.creditNoteId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.debug("the invoice of {} could not be asked: {}", order.orderId, e.toString())
+        order
+    }
 
     suspend fun list(prefix: String, take: Int, credit: Int): OrderList {
         val options = StreamOptions(timeout = SharedQueriesController.STREAM_IDLE_TIMEOUT, initialCredit = credit)
