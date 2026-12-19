@@ -6,12 +6,15 @@
 import { readFileSync } from 'node:fs';
 import { App, type AppOptions, type AppSettingsInput } from 'snodra-messaging';
 import { Audit, auditRoutes, registerAudit } from './audit.js';
+import { NoContent, PollInvoice, SubmitInvoice } from './billing.js';
 import { DeadLetterControl, deadLetterRoutes } from './deadletters.js';
 import { EventsSeen, eventRoutes, registerEvents } from './events.js';
 import { factsRoutes, registerFacts } from './facts.js';
 import { partnerRoutes, type Route, route } from './http.js';
 import { invoiceReactions, Invoices, invoiceRoutes, registerInvoices } from './invoices.js';
+import { invoicingSaga } from './invoicing-saga.js';
 import { Palindromes, registerPalindromes } from './palindrome.js';
+import { deliverNotification, Partner, registerPartner, registerPartnerTopic } from './partner.js';
 import { RingCaller, ringRoutes } from './ring.js';
 import { Schedule, scheduleRoutes } from './schedule.js';
 import type { Settings } from './settings.js';
@@ -37,6 +40,15 @@ export interface Service {
   readonly routes: readonly Route[];
 }
 
+/** A partner topic source provider, as the Kafka add-on's `kafkaExternalSource` builds one. */
+export type PartnerTopicProvider = {
+  readonly name?: string;
+  readonly source: string;
+  readonly subscription: string;
+  subscribe(): Promise<unknown>;
+  close?(): Promise<void>;
+};
+
 /**
  * `GET /info`: `rejection` is the message of the newest refusal of this instance's `Register` by any hub since it
  * started (the library keeps it after a hub accepts again), or `null`; `throughHub` is the library's
@@ -57,7 +69,12 @@ export function info(settings: Settings, app: App, throughHub: boolean, version:
 }
 
 /** The app of `settings` on `options`' stores, every handler registered, its routes and its schedule. */
-export function build(settings: Settings, library: AppSettingsInput, options: AppOptions): Service {
+export function build(
+  settings: Settings,
+  library: AppSettingsInput,
+  options: AppOptions,
+  partnerTopic?: PartnerTopicProvider,
+): Service {
   const app = new App(library, options);
   const shared = new Shared(settings.service, settings.instance);
   const seen = new EventsSeen();
@@ -67,6 +84,14 @@ export function build(settings: Settings, library: AppSettingsInput, options: Ap
   registerShared(app, shared);
   registerInvoices(app, invoices);
   registerFacts(app, settings.service, settings.instance, invoices);
+  const partner = new Partner(settings.partnerUrl, settings.replyWebhook, settings.partnerTopic);
+  registerPartner(app, partner, { SubmitInvoice, PollInvoice, Empty: NoContent });
+  if (partnerTopic !== undefined) {
+    // The reply topic, read as the external source `partner` over the Kafka add-on: one source for the topic and
+    // the webhook alike. Nothing subscribes before `app.start()`, so an in-memory build without a topic runs.
+    registerPartnerTopic(app, partnerTopic);
+  }
+  app.saga(invoicingSaga(invoices));
   registerEvents(app, seen, invoiceReactions(invoices));
   registerAudit(app, audit);
   const ring = new RingCaller(app, settings.service, settings.neighbour);
@@ -81,7 +106,7 @@ export function build(settings: Settings, library: AppSettingsInput, options: Ap
     ...eventRoutes(seen),
     ...sharedRoutes(app, shared),
     ...invoiceRoutes(app),
-    ...partnerRoutes(settings.partnerWebhookSecret, undefined),
+    ...partnerRoutes(settings.partnerWebhookSecret, (body) => deliverNotification(app, body)),
     ...factsRoutes(app),
     ...auditRoutes(app, audit),
     ...deadLetterRoutes(new DeadLetterControl(app.deadLetters)),

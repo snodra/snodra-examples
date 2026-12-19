@@ -84,6 +84,18 @@ export const InvoiceFailed = message('billing.InvoiceFailed', {
   shape: t.object({ invoiceId: t.string(), orderId: t.string(), reason: t.string(), at: t.string() }),
 });
 
+// --- The partner commands -------------------------------------------------------------------------------------
+
+export const SubmitInvoice = message('billing.SubmitInvoice', {
+  shape: t.object({ jobId: t.string(), customer: t.string() }),
+});
+export const PollInvoice = message('billing.PollInvoice', {
+  shape: t.object({ jobId: t.string(), attempt: t.integer() }),
+});
+/** The reply of the two partner commands: no content (`{}`). */
+export const NoContent = message('billing.NoContent', { shape: t.object({}) });
+export type InvoiceReadyValue = t.Infer<typeof InvoiceReady>;
+
 // --- The lookups, other services' types -------------------------------------------------------------------------
 
 export const GetOrder = message('orders.GetOrder', { shape: t.object({ orderId: t.string() }) });

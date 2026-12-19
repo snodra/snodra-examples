@@ -23,12 +23,17 @@ sandbox. Node 24, TypeScript compiled with `tsc`; the dependencies are the relea
   `billing.CreditNoteIssued`, and `/invoices/**`. Its `default` processor issues the invoice of a captured payment,
   voids it for a cancelled order, and credits or voids it for a refunded payment; `examples.OrderFacts` answers the
   status of the order's invoice and the billing events published for it.
+- **The invoicing saga** `billing.Invoicing`: a requested invoice is submitted to the partner as the invoicing
+  authority (`billing.SubmitInvoice`), polled every 2 s for a `poll-` customer (`billing.PollInvoice`), and issued
+  once the authority answers on `POST /partner/webhook`, on the reply topic `partner.example-e.events` or by the poll
+  (`billing.InvoiceReady`); the 30 s deadline and a failed command fail it (`billing.InvoiceFailed`), and a voided
+  invoice ends it so a late answer issues nothing.
 - **Its own traffic**: the built-in schedule, the same eleven steps as every service
   ([contracts/http.md](../contracts/http.md#get-schedule)).
 
-The `billing.Invoicing` saga, which issues a requested invoice once the invoicing authority answers, and the partner's
-answers on `POST /partner/webhook` are being added: until then an invoice stays `PENDING`, and the webhook verifies a
-delivery and answers 501.
+The `billing.Invoicing` saga and the partner's answers are on: an invoice of a `webhook-`, `topic-`, `poll-`,
+`silent-` or `crash-` customer is issued, timed out or failed as [contracts/partner.md](../contracts/partner.md)
+says, and `POST /partner/webhook` applies a verified delivery once, whichever way it comes.
 
 ## Tests
 

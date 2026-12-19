@@ -12,7 +12,7 @@
 
 import { once } from 'node:events';
 import { settingsFromEnv } from 'snodra-messaging';
-import { kafka, kafkaConfigFromEnv } from 'snodra-messaging-kafka';
+import { kafka, kafkaConfigFromEnv, kafkaExternalSource } from 'snodra-messaging-kafka';
 import { sql, sqlConfigFromEnv } from 'snodra-messaging-sql';
 import { buildServer } from './http.js';
 import { untilAborted } from './schedule.js';
@@ -35,13 +35,19 @@ async function main(settings: Settings): Promise<void> {
 
 async function run(settings: Settings, telemetry: Parameters<typeof build>[2]['telemetry']): Promise<void> {
   const library = settingsFromEnv({ ...process.env, SNODRA_SERVICE_NAME: settings.service });
-  const service = build(settings, library, {
-    // The message store: the service's own MySQL database; start applies the frozen schema.
-    store: sql(sqlConfigFromEnv()),
-    // The event store: Kafka.
-    eventStore: kafka(kafkaConfigFromEnv()),
-    ...(telemetry === undefined ? {} : { telemetry }),
-  });
+  const service = build(
+    settings,
+    library,
+    {
+      // The message store: the service's own MySQL database; start applies the frozen schema.
+      store: sql(sqlConfigFromEnv()),
+      // The event store: Kafka.
+      eventStore: kafka(kafkaConfigFromEnv()),
+      ...(telemetry === undefined ? {} : { telemetry }),
+    },
+    // The partner's reply topic, read as the external source `partner`.
+    kafkaExternalSource('partner', settings.service, { topic: settings.partnerTopic }),
+  );
   const { app } = service;
   const server = buildServer(service.routes, app);
 
