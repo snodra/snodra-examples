@@ -97,13 +97,13 @@ The pinned versions of what you will see:
 
 | Component | Version |
 |---|---|
-| Snodra Server (two hubs) | `snodra/snodra-server:0.8.1` |
+| Snodra Server (two hubs) | `snodra/snodra-server:0.11.1` |
 | Snodra event browser | `snodra/snodra-event-browser:0.5.0` |
-| Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.13.2 |
-| Rust library (`example-b`) | `snodra-messaging` 0.17.0 |
-| Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.24.1 |
-| Python library (`example-d`) | `snodra-messaging` 0.22.2 |
-| TypeScript library (`example-e`) | `snodra-messaging` 0.5.0 |
+| Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.14.0 |
+| Rust library (`example-b`) | `snodra-messaging` 0.18.2 |
+| Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.25.1 |
+| Python library (`example-d`) | `snodra-messaging` 0.23.1 |
+| TypeScript library (`example-e`) | `snodra-messaging` 0.6.0 |
 | Kafka | `apache/kafka:4.4.0` |
 | MongoDB | `mongo:8.3.17` |
 | PostgreSQL | `postgres:18` |
@@ -567,11 +567,11 @@ sequenceDiagram
 
 | Service | Language | Library | Event store | Message store | Owns | Host port |
 |---|---|---|---|---|---|---|
-| [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.13.2 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga, the orders, the fulfilment saga | 8091 |
-| [`example-b`](example-b/README.md) | Rust, axum | `snodra-messaging` 0.17.0 | Kafka | PostgreSQL, database `example_b` | the shout toy, the banner saga, the stock, the restock saga | 8092 |
-| [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.24.1 | Kafka | PostgreSQL, database `example_c` | the dice toy, the payments, the payment saga | 8093 |
-| [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.22.2 | Kafka | MongoDB, database `example-d` | the coin toy, the shipments, the shipment saga | 8094 |
-| [`example-e`](example-e/README.md) | TypeScript, `node:http` | `snodra-messaging` 0.5.0 | Kafka | MySQL, database `example_e` | the palindrome toy, the invoices, the invoicing saga | 8096 |
+| [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.14.0 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga, the orders, the fulfilment saga | 8091 |
+| [`example-b`](example-b/README.md) | Rust, axum | `snodra-messaging` 0.18.2 | Kafka | PostgreSQL, database `example_b` | the shout toy, the banner saga, the stock, the restock saga | 8092 |
+| [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.25.1 | Kafka | PostgreSQL, database `example_c` | the dice toy, the payments, the payment saga | 8093 |
+| [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.23.1 | Kafka | MongoDB, database `example-d` | the coin toy, the shipments, the shipment saga | 8094 |
+| [`example-e`](example-e/README.md) | TypeScript, `node:http` | `snodra-messaging` 0.6.0 | Kafka | MySQL, database `example_e` | the palindrome toy, the invoices, the invoicing saga | 8096 |
 | `fake-partner` | Kotlin, Spring Boot | none: not a Snodra service | none | none | the fake partner: printer, supplier, payment gateway, carrier, invoicing/tax authority | 8095 |
 
 Every example service:
@@ -614,7 +614,7 @@ whom), **publishes** that it publishes the event, and **consumes** that one of i
 
 ### example-a
 
-The Kotlin service: a Spring Boot application on `com.damoreira.snodra:snodra-messaging` 0.13.2 from Maven Central,
+The Kotlin service: a Spring Boot application on `com.damoreira.snodra:snodra-messaging` 0.14.0 from Maven Central,
 with the Kafka event store (`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). Host
 port 8091 (`EXAMPLE_A_PORT`). Its neighbour is `example-b`. Details: [example-a/README.md](example-a/README.md).
 
@@ -669,7 +669,7 @@ port 8091 (`EXAMPLE_A_PORT`). Its neighbour is `example-b`. Details: [example-a/
 
 ### example-b
 
-The Rust service: a binary on the crate `snodra-messaging` 0.17.0 from crates.io, with the Kafka event store
+The Rust service: a binary on the crate `snodra-messaging` 0.18.2 from crates.io, with the Kafka event store
 (`snodra-messaging-kafka`), the SQL message store on PostgreSQL (`snodra-messaging-sqlx`, feature `postgres`) and an
 HTTP API on axum. Host port 8092 (`EXAMPLE_B_PORT`). Its neighbour is `example-c`. Details:
 [example-b/README.md](example-b/README.md).
@@ -729,7 +729,7 @@ HTTP API on axum. Host port 8092 (`EXAMPLE_B_PORT`). Its neighbour is `example-c
 
 ### example-c
 
-The Go service: a binary on the module `github.com/snodra/snodra-messaging-go` v0.24.1, with the Kafka event store
+The Go service: a binary on the module `github.com/snodra/snodra-messaging-go` v0.25.1, with the Kafka event store
 (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`), the OpenTelemetry instrumentation
 (`.../observability`) and an HTTP API on the standard library's `net/http`. Host port 8093 (`EXAMPLE_C_PORT`). Its
 neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
@@ -774,7 +774,7 @@ neighbour is `example-d`. Details: [example-c/README.md](example-c/README.md).
 
 ### example-d
 
-The Python service: a process on the PyPI distribution `snodra-messaging` 0.22.2 (the package `snodra`), with the
+The Python service: a process on the PyPI distribution `snodra-messaging` 0.23.1 (the package `snodra`), with the
 Kafka event store (`snodra-messaging-kafka`), the MongoDB message store (`snodra-messaging-mongo`), the OpenTelemetry
 instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI and uvicorn, on Python 3.13. Host port
 8094 (`EXAMPLE_D_PORT`). Its neighbour is `example-e`. Details:
@@ -826,7 +826,7 @@ instrumentation (`snodra-messaging-observability`) and an HTTP API on FastAPI an
 
 ### example-e
 
-The TypeScript service: a process on the npm package `snodra-messaging` 0.5.0, with the Kafka event store
+The TypeScript service: a process on the npm package `snodra-messaging` 0.6.0, with the Kafka event store
 (`snodra-messaging-kafka`), the SQL message store on MySQL (`snodra-messaging-sql`, `mysql2` its dependency), the
 OpenTelemetry instrumentation (`snodra-messaging-observability`) and an HTTP API on `node:http`, no web framework,
 on Node 24. Host port 8096 (`EXAMPLE_E_PORT`). Its neighbour is `example-a`, which closes the ring. Details:
@@ -911,8 +911,8 @@ Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
 
 | Container | Image | What it is for | Host port (variable) |
 |---|---|---|---|
-| `hub` | `snodra/snodra-server:0.8.1` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
-| `hub-2` | `snodra/snodra-server:0.8.1` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
+| `hub` | `snodra/snodra-server:0.11.1` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
+| `hub-2` | `snodra/snodra-server:0.11.1` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
 | `snodra-event-browser` | `snodra/snodra-event-browser:0.5.0` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
 | `kafka` | `apache/kafka:4.4.0` | Kafka in KRaft mode, one node: the event store of every service and the partner's reply topics. | none |
 | `kafka-init` | `apache/kafka:4.4.0` | One-shot job: creates `snodra.events` (6 partitions, 30 days retention). | none |

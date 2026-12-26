@@ -1,7 +1,7 @@
 # example-e
 
 The TypeScript example service: a process on the Snodra library for TypeScript, the npm package `snodra-messaging`
-0.5.0, with the Kafka event store (`snodra-messaging-kafka`), the SQL message store on MySQL (`snodra-messaging-sql`,
+0.6.0, with the Kafka event store (`snodra-messaging-kafka`), the SQL message store on MySQL (`snodra-messaging-sql`,
 `mysql2` its dependency) and the OpenTelemetry instrumentation (`snodra-messaging-observability`), and an HTTP API on
 `node:http` (no web framework). It serves the HTTP API of [contracts/http.md](../contracts/http.md) and the message
 types of [contracts/messages.md](../contracts/messages.md), like the other example services, connected to both hubs of

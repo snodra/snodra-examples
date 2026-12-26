@@ -179,10 +179,10 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
-    { name = "snodra-messaging", specifier = "~=0.22.2" },
-    { name = "snodra-messaging-kafka", specifier = "~=0.22.2" },
-    { name = "snodra-messaging-mongo", specifier = "~=0.22.2" },
-    { name = "snodra-messaging-observability", specifier = "~=0.22.2" },
+    { name = "snodra-messaging", specifier = "~=0.23.1" },
+    { name = "snodra-messaging-kafka", specifier = "~=0.23.1" },
+    { name = "snodra-messaging-mongo", specifier = "~=0.23.1" },
+    { name = "snodra-messaging-observability", specifier = "~=0.23.1" },
     { name = "uvicorn" },
 ]
 
@@ -574,55 +574,55 @@ wheels = [
 
 [[package]]
 name = "snodra-messaging"
-version = "0.22.2"
+version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "grpcio" },
     { name = "protobuf" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/98/20/96f9955a9c800e701b1942607d06c7e1a132cdfa33705513ee1cf112f27e/snodra_messaging-0.22.2.tar.gz", hash = "sha256:a5c4d75e4bac24efecb932e36022034d8a5cfa816a2e51106b30273361e30b5a", size = 600786, upload-time = "2026-12-17T13:21:52.607Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/a8/b8456ca3df1443e48dd42bf110bd649e019dc76b9a35013b5675db48d44a/snodra_messaging-0.23.1.tar.gz", hash = "sha256:d420f705e40f3a66de9081b86941e3b7c3230376d47c9585dc13a1e9d5b50440", size = 610253, upload-time = "2026-12-26T13:17:35.176Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f7/d8/65938291076418936233a2aae2e97af9dd0f7acbb80a196d0330c67e4af8/snodra_messaging-0.22.2-py3-none-any.whl", hash = "sha256:9e871c5c22e50afcfd796f8b0406356145524a0b832da847834dd710ebdc5599", size = 382305, upload-time = "2026-12-17T13:21:51.093Z" },
+    { url = "https://files.pythonhosted.org/packages/11/3a/141682a7a672d94589d635ebb7c73f34b9ff521a42e8c3520dc22e75ec0d/snodra_messaging-0.23.1-py3-none-any.whl", hash = "sha256:0fd394872c97072aa0e3627c6f761de688bac5afe91347833c285bd4e6ec6347", size = 389048, upload-time = "2026-12-26T13:17:33.829Z" },
 ]
 
 [[package]]
 name = "snodra-messaging-kafka"
-version = "0.22.2"
+version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiokafka" },
     { name = "snodra-messaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/86/de1b5b0abef568a081ddbda7f8354ea752755b0cb46da52167db49076bae/snodra_messaging_kafka-0.22.2.tar.gz", hash = "sha256:92cf65d379da51c146ad7a4965a8ed7d8b13d7b9465399ac102d33f118119316", size = 45726, upload-time = "2026-12-17T13:21:48.527Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/5c/92a471f2ae2cc40aecf97927204a42df9b9a343f604bfb809c1c2c31ce07/snodra_messaging_kafka-0.23.1.tar.gz", hash = "sha256:1aaee64cff994225cfefcbd3d73a626e29295512884faa75d44953a403b1d3cb", size = 45725, upload-time = "2026-12-26T13:17:29.84Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b4/99/85b902d059fb11a317182c707af0c82ec0eaa9ee8fa4204e476feaa035a0/snodra_messaging_kafka-0.22.2-py3-none-any.whl", hash = "sha256:5c4cd7d245ef1fc6d633a2b15aa8b186fa98f6a9f7e3050ce3690edbcc26be1c", size = 30824, upload-time = "2026-12-17T13:21:47.257Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/fa/7b10fd757d65911be34fd4890cdd1b7ae2ebaa22e90ec654d0c8c0b2fe77/snodra_messaging_kafka-0.23.1-py3-none-any.whl", hash = "sha256:e011ee3a54b0d5cbd1bd764da8a3ba44a3cf6ac1f35f9ddbfcca28a04188dfe8", size = 30821, upload-time = "2026-12-26T13:17:28.583Z" },
 ]
 
 [[package]]
 name = "snodra-messaging-mongo"
-version = "0.22.2"
+version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pymongo" },
     { name = "snodra-messaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/84/199c9c07b9b162101f377f89c27ee084c430a76a7dc75f43f3dc6367466c/snodra_messaging_mongo-0.22.2.tar.gz", hash = "sha256:fcef7dbdc27df0f5e9d8b46c0528a93a488ca65ecfb910f4c1bc2f7afea99195", size = 40388, upload-time = "2026-12-17T13:21:53.272Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/b2/5b8ca64c67d23a6e02b2f32fd4544c4b76ca75ab9cad65f8703b6e8ea82d/snodra_messaging_mongo-0.23.1.tar.gz", hash = "sha256:d9481f33cb8cca4b87ceda9f3001e0ee93d97a5a74105a4c24ccbc3ad6bd8f0f", size = 40388, upload-time = "2026-12-26T13:17:29.936Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/09/2d/d11c6c8b297ad4e4c4a902a3d1f05b65abfe971da241605ab379584ba432/snodra_messaging_mongo-0.22.2-py3-none-any.whl", hash = "sha256:995d3ece4e52f8c84133c412a07fab716e28e41cfc4a42bf8771a1eb5175c388", size = 27993, upload-time = "2026-12-17T13:21:52.282Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/fa/679eddae32a8f0af41243d7d1e87afb20656bf11a231f27bb13e06b5018a/snodra_messaging_mongo-0.23.1-py3-none-any.whl", hash = "sha256:df58fa8620c8307777a1f23bc2e9a100a7541baf4e76b7617c84c5856dc0f442", size = 27991, upload-time = "2026-12-26T13:17:28.931Z" },
 ]
 
 [[package]]
 name = "snodra-messaging-observability"
-version = "0.22.2"
+version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "snodra-messaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4d/ca/48023a96358efed4e9059b68c75fbd97304bc7ba324d96560d10a723cbb9/snodra_messaging_observability-0.22.2.tar.gz", hash = "sha256:88b59ff2f5848be0b70af07ac6300dc5248a0b61ec816e21c50d751dd282d125", size = 14451, upload-time = "2026-12-17T13:21:52.449Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6b/a1/4e6d91244d68db2528c927954c806a346406137363ea85ecf2a784529255/snodra_messaging_observability-0.23.1.tar.gz", hash = "sha256:955f4f23a6bddc38ab9d3dfedf92bc4ba0dd5c92881c8b4905578fb79da4fc92", size = 14790, upload-time = "2026-12-26T13:17:29.611Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/d3/94d24c4a959ed2db5b53d6431d64af74f2fed469c10cfc167bcb6ad8f1ff/snodra_messaging_observability-0.22.2-py3-none-any.whl", hash = "sha256:bdc9d766e2e0013cedcbab0522399170b607fed97e99cb649d066fe44246d33f", size = 10943, upload-time = "2026-12-17T13:21:51.094Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/16/d7e5cff53e2940335098d7576d2e6ea1356fd1304183a0bcd4ef046aaef0/snodra_messaging_observability-0.23.1-py3-none-any.whl", hash = "sha256:a45f5f8bdb3b37055c6f9c89217e76056374a2b88b6390f8757ea210936bc921", size = 11086, upload-time = "2026-12-26T13:17:28.208Z" },
 ]
 
 [[package]]

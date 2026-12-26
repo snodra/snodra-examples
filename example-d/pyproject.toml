@@ -6,10 +6,10 @@ requires-python = ">=3.13,<3.14"
 license = "Apache-2.0"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
-    "snodra-messaging~=0.22.2",
-    "snodra-messaging-kafka~=0.22.2",
-    "snodra-messaging-mongo~=0.22.2",
-    "snodra-messaging-observability~=0.22.2",
+    "snodra-messaging~=0.23.1",
+    "snodra-messaging-kafka~=0.23.1",
+    "snodra-messaging-mongo~=0.23.1",
+    "snodra-messaging-observability~=0.23.1",
     "fastapi",
     "uvicorn",
     "httpx2>=2.16.2",

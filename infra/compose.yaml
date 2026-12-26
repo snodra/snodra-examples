@@ -183,7 +183,7 @@ services:
   # never the token. Without it the hubs start with the controls disabled (403).
   # ---------------------------------------------------------------------------
   hub:
-    image: snodra/snodra-server:0.8.1
+    image: snodra/snodra-server:0.11.1
     hostname: snodra-server
     ports:
       - "${HUB_GRPC_PORT:-7002}:7000"
@@ -214,7 +214,7 @@ services:
     restart: unless-stopped
 
   hub-2:
-    image: snodra/snodra-server:0.8.1
+    image: snodra/snodra-server:0.11.1
     hostname: snodra-server-2
     ports:
       - "${HUB2_GRPC_PORT:-7012}:7000"

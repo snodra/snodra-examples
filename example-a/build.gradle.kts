@@ -13,7 +13,7 @@ plugins {
 extra["kotlin.version"] = "2.4.21"
 
 /** The Snodra library and its add-ons, one version for all. */
-val snodraVersion = "0.13.2"
+val snodraVersion = "0.14.0"
 
 kotlin {
     jvmToolchain(25)

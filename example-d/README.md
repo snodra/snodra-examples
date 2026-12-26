@@ -1,7 +1,7 @@
 # example-d
 
 The Python example service: a process on the Snodra library for Python, the PyPI distribution `snodra-messaging`
-0.22.2 (the package `snodra`), with the Kafka event store (`snodra-messaging-kafka`), the MongoDB message store
+0.23.1 (the package `snodra`), with the Kafka event store (`snodra-messaging-kafka`), the MongoDB message store
 (`snodra-messaging-mongo`) and the OpenTelemetry instrumentation (`snodra-messaging-observability`), and an HTTP API on
 FastAPI and uvicorn. It serves the HTTP API of [contracts/http.md](../contracts/http.md) and the message types of
 [contracts/messages.md](../contracts/messages.md), like the other example services, connected to both hubs of the

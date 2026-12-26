@@ -2636,9 +2636,9 @@ dependencies = [
 
 [[package]]
 name = "snodra-messaging"
-version = "0.17.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd87c19a22068cbf66c12091a5c0dc520c307bc82b6c1f1e73734d0f7bd61b13"
+checksum = "9c224d92e113e410945feab151cdd55b9d7b797d7dfd025cacbd916255e3f1a0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2668,9 +2668,9 @@ dependencies = [
 
 [[package]]
 name = "snodra-messaging-kafka"
-version = "0.17.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c49ac4b2f109e0aa24da21cc97556c34c2a5a845126e6a9131c8a3327adffadd"
+checksum = "70fe388a3665e2cb092553ed7fc5403f2505578b45ae2f22939e3ce7ecb5e97f"
 dependencies = [
  "futures",
  "rdkafka",
@@ -2683,9 +2683,9 @@ dependencies = [
 
 [[package]]
 name = "snodra-messaging-macros"
-version = "0.17.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f172f42c2bf9026cc36f7bca5f26cd128e91bfcb0775991f96660b6d85c5ff8"
+checksum = "dd58f0cbcff0ca9ff76d42fd17d545a9a154de1cccc9bf3895b0b366cbedf1d7"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2694,9 +2694,9 @@ dependencies = [
 
 [[package]]
 name = "snodra-messaging-sqlx"
-version = "0.17.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35d1743da60a4df9db1c3749123bd062954d21dc2fec0edf72488b3bb12f813c"
+checksum = "04ee095140cb032e1569e8ee3366912e61d99ef0b53e985f961513a4e27a388e"
 dependencies = [
  "chrono",
  "futures",

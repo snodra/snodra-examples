@@ -1,7 +1,7 @@
 # example-c
 
 The Go example service: a binary on the Snodra library for Go, the module `github.com/snodra/snodra-messaging-go`
-v0.24.1, with the Kafka event store (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`) and the
+v0.25.1, with the Kafka event store (`.../kafka`), the SQL message store on PostgreSQL (`.../sql`) and the
 OpenTelemetry instrumentation (`.../observability`), and an HTTP API on the standard library's `net/http`. It serves
 the HTTP API of [contracts/http.md](../contracts/http.md) and the message types of
 [contracts/messages.md](../contracts/messages.md), like the other example services, connected to both hubs of the

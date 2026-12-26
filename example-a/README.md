@@ -1,7 +1,7 @@
 # example-a
 
 The Kotlin example service: a Spring Boot application on the Snodra library for Kotlin,
-`com.damoreira.snodra:snodra-messaging` 0.13.2 from Maven Central, with the Kafka event store
+`com.damoreira.snodra:snodra-messaging` 0.14.0 from Maven Central, with the Kafka event store
 (`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). It serves the HTTP API of
 [contracts/http.md](../contracts/http.md) and the message types of [contracts/messages.md](../contracts/messages.md),
 like the other example services, connected to both hubs of the sandbox.

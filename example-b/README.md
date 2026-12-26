@@ -1,6 +1,6 @@
 # example-b
 
-The Rust example service: a binary on the Snodra library for Rust, the crate `snodra-messaging` 0.17.0 from
+The Rust example service: a binary on the Snodra library for Rust, the crate `snodra-messaging` 0.18.2 from
 crates.io, with the Kafka event store (`snodra-messaging-kafka`) and the SQL message store on PostgreSQL
 (`snodra-messaging-sqlx`, feature `postgres`), and an HTTP API on axum. It serves the HTTP API of
 [contracts/http.md](../contracts/http.md) and the message types of [contracts/messages.md](../contracts/messages.md),
