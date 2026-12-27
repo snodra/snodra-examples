@@ -267,9 +267,7 @@ services:
   # and keeps deprecation, retirement and an audit; the dashboards' Catalogue page shows its history, last checks and
   # audit, and takes its actions with the write token. Enforcement is the add-on's default, warn: an incompatible
   # registration is accepted, and its instance gets an INCOMPATIBLE notice. It connects to both hubs.
-  #
-  # TODO: switch to `image: snodra/snodra-catalog:0.2.0` once the image is published on Docker Hub; until then it is
-  # built from the repository's release tag (no checkout needed).
+  # The published image; it can also be built from the release tag (build: https://github.com/snodra/snodra-catalog.git#v0.3.0).
   # ---------------------------------------------------------------------------
   # One-shot job: creates the add-on's database catalog when it is missing. Not in postgres/init.sql, which runs on
   # the first start only: a sandbox whose volume predates the add-on gets the database too. Safe to re-run.
@@ -288,8 +286,7 @@ services:
     restart: "no"
 
   snodra-catalog:
-    build:
-      context: https://github.com/snodra/snodra-catalog.git#v0.2.0
+    image: snodra/snodra-catalog:0.3.0
     environment:
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
       SNODRA_CATALOG_DATABASE_URL: postgres://examples:examples@postgres:5432/catalog

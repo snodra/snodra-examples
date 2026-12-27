@@ -73,7 +73,7 @@ make up
 ```
 
 `make up` generates the sandbox's dev-only secrets (the hubs' write token, in the git-ignored `infra/.secrets/`),
-builds the five images (and the catalogue add-on's, from its release tag on GitHub), starts the sandbox, waits until every container is healthy and prints the addresses. The first
+builds the five images, starts the sandbox, waits until every container is healthy and prints the addresses. The first
 run takes several minutes, because it downloads the images and builds the services, and the builds need memory: give
 the Docker VM a few gigabytes, or a build may stop when it runs out.
 
@@ -99,7 +99,7 @@ The pinned versions of what you will see:
 |---|---|
 | Snodra Server (two hubs) | `snodra/snodra-server:0.15.0` |
 | Snodra event browser | `snodra/snodra-event-browser:0.5.0` |
-| Snodra schema catalogue add-on | `snodra-catalog` 0.2.0, built from its release tag `v0.2.0` (`snodra/snodra-catalog:0.2.0` once it is on Docker Hub) |
+| Snodra schema catalogue add-on | `snodra/snodra-catalog:0.3.0` |
 | Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.14.0 |
 | Rust library (`example-b`) | `snodra-messaging` 0.18.2 |
 | Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.25.1 |
@@ -912,10 +912,10 @@ Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
 
 | Container | Image | What it is for | Host port (variable) |
 |---|---|---|---|
-| `hub` | `snodra/snodra-server:0.11.1` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
-| `hub-2` | `snodra/snodra-server:0.11.1` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
+| `hub` | `snodra/snodra-server:0.15.0` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
+| `hub-2` | `snodra/snodra-server:0.15.0` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
 | `snodra-event-browser` | `snodra/snodra-event-browser:0.5.0` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
-| `snodra-catalog` | built from `https://github.com/snodra/snodra-catalog.git#v0.2.0` | The schema catalogue add-on: records every contract version the hubs accept (database `catalog` on `postgres`), checks each new version under its type's compatibility policy (`BACKWARD` by default, enforcement `warn`), and keeps deprecation, retirement and an audit; connected to both hubs. Once the image is published, compose uses `image: snodra/snodra-catalog:0.2.0` instead of the build. | none |
+| `snodra-catalog` | `snodra/snodra-catalog:0.3.0` | The schema catalogue add-on: records every contract version the hubs accept (database `catalog` on `postgres`), checks each new version under its type's compatibility policy (`BACKWARD` by default, enforcement `warn`), and keeps deprecation, retirement and an audit; connected to both hubs. It can also be built from its release tag (`https://github.com/snodra/snodra-catalog.git#v0.3.0`). | none |
 | `catalog-db-init` | `postgres:18` | One-shot job: creates the database `catalog` of the add-on when it is missing. | none |
 | `kafka` | `apache/kafka:4.4.0` | Kafka in KRaft mode, one node: the event store of every service and the partner's reply topics. | none |
 | `kafka-init` | `apache/kafka:4.4.0` | One-shot job: creates `snodra.events` (6 partitions, 30 days retention). | none |
