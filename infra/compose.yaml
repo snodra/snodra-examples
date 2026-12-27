@@ -1,4 +1,4 @@
-# The Snodra examples sandbox: two hubs, the event browser, Kafka, MongoDB, PostgreSQL, MySQL and Grafana (otel-lgtm).
+# The Snodra examples sandbox: two hubs, the event browser, the schema catalogue add-on, Kafka, MongoDB, PostgreSQL, MySQL and Grafana (otel-lgtm).
 #
 # Use it through the Makefile at the repository root (`make up`, `make down`, ...), which runs
 # scripts/dev-hub-pki.sh first and always names the compose project `snodra-examples`:
@@ -173,7 +173,8 @@ services:
   # Two hubs (snodra-server). Stateless, they never talk to each other: every service connects to both
   # (SNODRA_SERVER_ADDRESS=static://hub:7000,hub-2:7000), and stopping either leaves the calls running through the
   # other. Each dashboard reads the other from the browser (SNODRA_SERVER_PEERS, both dashboards as the browser
-  # reaches them) and flags where they disagree. The schema catalogue is on (the server's default).
+  # reaches them) and flags where they disagree. The schema catalogue is on (the server's default), and the snodra-catalog
+  # add-on below gives it history, compatibility checks, deprecation and an audit.
   #
   # Dashboards: http://localhost:7001/ and http://localhost:7011/. gRPC is published on 7002 and 7012, because
   # macOS's AirPlay receiver owns port 7000.
@@ -183,7 +184,7 @@ services:
   # never the token. Without it the hubs start with the controls disabled (403).
   # ---------------------------------------------------------------------------
   hub:
-    image: snodra/snodra-server:0.11.1
+    image: snodra/snodra-server:0.13.1
     hostname: snodra-server
     ports:
       - "${HUB_GRPC_PORT:-7002}:7000"
@@ -214,7 +215,7 @@ services:
     restart: unless-stopped
 
   hub-2:
-    image: snodra/snodra-server:0.11.1
+    image: snodra/snodra-server:0.13.1
     hostname: snodra-server-2
     ports:
       - "${HUB2_GRPC_PORT:-7012}:7000"
@@ -258,6 +259,52 @@ services:
         condition: service_healthy
       otel-lgtm:
         condition: service_started
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # The schema catalogue add-on: a hub client that records every contract version the hubs accept in PostgreSQL
+  # (database catalog), checks each new document version under its type's compatibility policy (BACKWARD by default)
+  # and keeps deprecation, retirement and an audit; the dashboards' Catalogue page shows its history, last checks and
+  # audit, and takes its actions with the write token. Enforcement is the add-on's default, warn: an incompatible
+  # registration is accepted, and its instance gets an INCOMPATIBLE notice. It connects to both hubs.
+  #
+  # TODO: switch to `image: snodra/snodra-catalog:0.1.1` once the image is published on Docker Hub; until then it is
+  # built from the repository's release tag (no checkout needed).
+  # ---------------------------------------------------------------------------
+  # One-shot job: creates the add-on's database catalog when it is missing. Not in postgres/init.sql, which runs on
+  # the first start only: a sandbox whose volume predates the add-on gets the database too. Safe to re-run.
+  catalog-db-init:
+    image: postgres:18
+    environment:
+      PGPASSWORD: examples
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        psql -h postgres -U examples -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'catalog'" | grep -q 1 \
+          || psql -h postgres -U examples -d postgres -c "CREATE DATABASE catalog"
+    restart: "no"
+
+  snodra-catalog:
+    build:
+      context: https://github.com/snodra/snodra-catalog.git#v0.1.1
+    environment:
+      SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
+      SNODRA_CATALOG_DATABASE_URL: postgres://examples:examples@postgres:5432/catalog
+      SNODRA_OTLP_ENDPOINT: http://otel-lgtm:4317
+    depends_on:
+      hub:
+        condition: service_healthy
+      hub-2:
+        condition: service_healthy
+      catalog-db-init:
+        condition: service_completed_successfully
+      otel-lgtm:
+        condition: service_started
+    # The image's HEALTHCHECK (`snodra-catalog --health-check`): SERVING once a hub has it registered and the database
+    # answers.
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------

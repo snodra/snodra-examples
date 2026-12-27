@@ -73,7 +73,7 @@ make up
 ```
 
 `make up` generates the sandbox's dev-only secrets (the hubs' write token, in the git-ignored `infra/.secrets/`),
-builds the five images, starts the sandbox, waits until every container is healthy and prints the addresses. The first
+builds the five images (and the catalogue add-on's, from its release tag on GitHub), starts the sandbox, waits until every container is healthy and prints the addresses. The first
 run takes several minutes, because it downloads the images and builds the services, and the builds need memory: give
 the Docker VM a few gigabytes, or a build may stop when it runs out.
 
@@ -97,8 +97,9 @@ The pinned versions of what you will see:
 
 | Component | Version |
 |---|---|
-| Snodra Server (two hubs) | `snodra/snodra-server:0.11.1` |
+| Snodra Server (two hubs) | `snodra/snodra-server:0.13.1` |
 | Snodra event browser | `snodra/snodra-event-browser:0.5.0` |
+| Snodra schema catalogue add-on | `snodra-catalog` 0.1.1, built from its release tag `v0.1.1` (`snodra/snodra-catalog:0.1.1` once it is on Docker Hub) |
 | Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.14.0 |
 | Rust library (`example-b`) | `snodra-messaging` 0.18.2 |
 | Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.25.1 |
@@ -115,9 +116,9 @@ The hub's dashboard is at <http://localhost:7001/>. Its pages, and what the sche
 | Page | Address | What you see |
 |---|---|---|
 | Overview | <http://localhost:7001/#/overview> | The traffic graph and the requests by sender and type: the ring between the five services, each service's requests to its own toy and story types and its sagas' commands, the shared queries (`examples.OrderFacts` among them) and the fulfilment saga's commands from `example-a` to the other four, from the first round of each service, within a minute of `make up` returning. |
-| Services | <http://localhost:7001/#/services> | The five example services and the event browser, one live instance each, as soon as `make up` returns. |
+| Services | <http://localhost:7001/#/services> | The five example services, the event browser and the catalogue add-on, one live instance each, as soon as `make up` returns. |
 | Types | <http://localhost:7001/#/types> | Every command and query type with its owners at once, the order story's included; the senders and the request counts appear with the first rounds. Which types get traffic is listed below. |
-| Catalogue | <http://localhost:7001/#/catalog> | The contracts (schemas) each service declares for the types it handles and the events it consumes, the order story's commands and queries under their owner and its nineteen events under all five services, as soon as `make up` returns. |
+| Catalogue | <http://localhost:7001/#/catalog> | The contracts (schemas) each service declares for the types it handles and the events it consumes, the order story's commands and queries under their owner and its nineteen events under all five services, as soon as `make up` returns. With the `snodra-catalog` add-on each row has its **Last check** (`new` for the sandbox's first version of each contract), the History section lists the versions it recorded that are no longer live, the Audit tab who registered what, and the Deprecate, Retire and Policy actions take the write token in `infra/.secrets/hub-control/dashboard-write.token`. |
 | Processors | <http://localhost:7001/#/processors> | The `default` and `audit` event processors of each service, with their consumer groups, state, lag and counts, which move with every round; each `default` processor lists the nineteen story events. |
 | Dead letters | <http://localhost:7001/#/dead-letters> | The audit notes that fail on purpose. Every sixth round of a service publishes one, and every service parks it. After each service's sixth round, 3 to 6 minutes after `make up`, every `audit` processor holds five letters, one per publishing service, and the count grows by five every 3 to 6 minutes after that. The order story parks nothing. |
 | Events | <http://localhost:7001/#/events> | The records of the `snodra.events` topic: the toy events, the audit notes, the sagas' events and the order story's events, from the first round. An order's events are keyed by its id, so a search by key shows one order's whole story; `curl -s localhost:8091/orders` lists the orders `example-a`'s schedule placed, with their ids and how each ended. |
@@ -914,11 +915,13 @@ Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
 | `hub` | `snodra/snodra-server:0.11.1` | The first hub: routes the commands and queries, serves the dashboard. | 7001 HTTP and dashboard (`HUB_HTTP_PORT`), 7002 gRPC (`HUB_GRPC_PORT`) |
 | `hub-2` | `snodra/snodra-server:0.11.1` | The second hub, independent of the first: stopping either leaves the calls running through the other. | 7011 HTTP and dashboard (`HUB2_HTTP_PORT`), 7012 gRPC (`HUB2_GRPC_PORT`) |
 | `snodra-event-browser` | `snodra/snodra-event-browser:0.5.0` | Reads `snodra.events` and serves the dashboards' Events page, connected to both hubs. | none |
+| `snodra-catalog` | built from `https://github.com/snodra/snodra-catalog.git#v0.1.1` | The schema catalogue add-on: records every contract version the hubs accept (database `catalog` on `postgres`), checks each new version under its type's compatibility policy (`BACKWARD` by default, enforcement `warn`), and keeps deprecation, retirement and an audit; connected to both hubs. Once the image is published, compose uses `image: snodra/snodra-catalog:0.1.1` instead of the build. | none |
+| `catalog-db-init` | `postgres:18` | One-shot job: creates the database `catalog` of the add-on when it is missing. | none |
 | `kafka` | `apache/kafka:4.4.0` | Kafka in KRaft mode, one node: the event store of every service and the partner's reply topics. | none |
 | `kafka-init` | `apache/kafka:4.4.0` | One-shot job: creates `snodra.events` (6 partitions, 30 days retention). | none |
 | `partner-topic-init` | `apache/kafka:4.4.0` | One-shot job: creates the partner's reply topics, `partner.example-a.events` to `partner.example-e.events` (1 partition, 1 day retention). | none |
 | `mongodb` | `mongo:8.3.17` | A single-node replica set `rs0`: the message store of `example-a` and `example-d`. | none |
-| `postgres` | `postgres:18` | The message store of `example-b` and `example-c` (databases `example_b` and `example_c`, created by `infra/postgres/init.sql`). | none |
+| `postgres` | `postgres:18` | The message store of `example-b` and `example-c` (databases `example_b` and `example_c`, created by `infra/postgres/init.sql`), and the catalogue add-on's database `catalog`. | none |
 | `mysql` | `mysql:8.4` | The message store of `example-e` (database `example_e`, created by the image on its first start). | none |
 | `otel-lgtm` | `grafana/otel-lgtm:0.38.1` | The OTLP receiver, Prometheus, Tempo, Loki and Grafana with the Snodra dashboards (from `infra/grafana/`). | 3000 (`GRAFANA_PORT`) |
 | `fake-partner` | built from `fake-partner/Dockerfile` | The fake partner: printer, supplier, payment gateway, carrier and invoicing/tax authority. | 8095 (`FAKE_PARTNER_PORT`) |
@@ -930,7 +933,7 @@ Every container of the compose project `snodra-examples` (`infra/compose.yaml`):
 
 The hubs publish gRPC on 7002 and 7012 rather than 7000, because macOS's AirPlay receiver owns port 7000. Kafka
 (`kafka:19092`), MongoDB (`mongodb:27017`), PostgreSQL (`postgres:5432`), MySQL (`mysql:3306`), the OTLP receiver
-(`otel-lgtm:4317` gRPC, `otel-lgtm:4318` HTTP) and the event browser are deliberately not published on the host: they
+(`otel-lgtm:4317` gRPC, `otel-lgtm:4318` HTTP), the event browser and the catalogue add-on are deliberately not published on the host: they
 are reached inside the compose network only. The PostgreSQL and MySQL credentials (`examples`/`examples`), the
 partner's webhook secret (`dev-only-partner-webhook-secret`) and the hubs' write token are dev-only values for this
 sandbox; never reuse them.
@@ -1008,7 +1011,7 @@ From `infra/compose.yaml` and `fake-partner/src/main/resources/application.yaml`
 | `PARTNER_PRINT_DELAY` | not set | `1s` | how long printing takes: after it a `webhook-`, `topic-` or unprefixed job is notified (to the reply target it named, if any) and reads `DONE` |
 | `PARTNER_POLL_DELAY` | not set | `5s` | how long a `poll-` job stays `PENDING` (it is never notified) |
 
-### The hubs and the event browser
+### The hubs and the add-ons
 
 From `infra/compose.yaml`; both hubs get the same settings.
 
@@ -1026,10 +1029,14 @@ From `infra/compose.yaml`; both hubs get the same settings.
 | `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | event browser | `kafka:19092` | Kafka |
 | `SNODRA_EVENT_BROWSER_SOURCES` | event browser | `snodra.events` | the topics it reads |
 | `SNODRA_OTLP_ENDPOINT` | event browser | `http://otel-lgtm:4317` | where its metrics go |
+| `SNODRA_SERVER_ADDRESS` | catalogue add-on | `static://hub:7000,hub-2:7000` | the hubs |
+| `SNODRA_CATALOG_DATABASE_URL` | catalogue add-on | `postgres://examples:examples@postgres:5432/catalog` | its PostgreSQL database |
+| `SNODRA_OTLP_ENDPOINT` | catalogue add-on | `http://otel-lgtm:4317` | where its metrics go |
 
 ## The tests
 
-The suite in [tests/](tests/) is written in Python with pytest. It checks the sandbox over HTTP: the example services'
+The suite in [tests/](tests/) is written in Python with pytest. It checks the sandbox over HTTP (and over the first hub's
+gRPC port, with the Python library, for the catalogue probe): the example services'
 API, the hubs' JSON API and Prometheus through Grafana; the disruptive tests also run make and Docker Compose. It runs
 with uv, which installs its dependencies on the first run.
 
@@ -1042,7 +1049,8 @@ make test-clean # checks that make down leaves nothing behind; brings the sandbo
 `make test` and `make test-all` first run `make quiet`, because the tests need a sandbox that sends nothing on its own,
 and run `make up` afterwards when the schedule was on. Their exit status is pytest's. The tests cover the contracts,
 the behaviour every service has in common (parity), the ring, the topology and the schema catalogue as the hubs see
-them, the partner sagas (the postcards, the banners and the story's restock, payment, shipment and invoicing sagas,
+them (with the catalogue add-on: a probe registers a breaking version of a type of its own, which the hubs accept with
+an `incompatible` last check and an `INCOMPATIBLE` notice, `tests/test_catalogue_addon.py`), the partner sagas (the postcards, the banners and the story's restock, payment, shipment and invoicing sagas,
 each with every way the partner answers), the order story, the schedule, `make scale`, and the metrics in Grafana. They
 take several minutes: on one machine, about 15 minutes for `make test` and about 17 for `make test-all`, which adds
 the disruptive cases (the `crash-` partner of every partner saga, a stopped `example-c` holding an order, `make

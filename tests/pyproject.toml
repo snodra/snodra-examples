@@ -1,12 +1,13 @@
 [project]
 name = "snodra-examples-tests"
 version = "0.0.0"
-description = "End-to-end tests of the Snodra examples sandbox, over HTTP only"
+description = "End-to-end tests of the Snodra examples sandbox, over HTTP (and the Python library for the catalogue probe)"
 requires-python = ">=3.13"
 dependencies = [
     "httpx>=0.28",
     "jsonschema>=4.23",
     "pytest>=8.3",
+    "snodra-messaging~=0.23.2",
 ]
 
 [tool.uv]

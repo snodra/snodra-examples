@@ -40,6 +40,25 @@ class Hub:
         catalog = self._get("catalog")
         return catalog["entries"] + catalog["events"]
 
+    def catalogue_addon(self) -> dict:
+        """The schema catalogue add-on as this hub sees it: `GET catalog`, its `addon` (`state` absent, live or lost,
+        `uncheckedRegistrations`, `policies`, `catalogAdmin`, ...)."""
+        return self._get("catalog")["addon"]
+
+    def catalogue_entries(self, type_: str) -> list[dict]:
+        """The live contracts of one command or query type: `GET catalog/{type}`, its `entries[]` (each with
+        `payloadVersion`, `responseVersion`, `lifecycle` and `lastCheck`); empty when the type has none (404)."""
+        response = self._client.get(f"catalog/{type_}")
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        return response.json()["entries"]
+
+    def catalogue_history(self, type_: str) -> list[dict]:
+        """The versions of one type the catalogue add-on recorded, newest first (one page): `GET catalog/history`,
+        `versions[]` (each `type`, `kind`, `payloadVersion`, `responseVersion`, `services`, ...)."""
+        return self._get("catalog/history", params={"type": type_})["versions"]
+
     def instances(self, service: str) -> list[dict]:
         """The live instances of one service (`instanceId`, `commandTypes`, `queryTypes`, `processors`, ...)."""
         for entry in self.services():

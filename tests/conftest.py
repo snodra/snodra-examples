@@ -1,4 +1,5 @@
-"""Shared fixtures of the sandbox tests. The tests speak HTTP only: to the example services and to the hubs' JSON API.
+"""Shared fixtures of the sandbox tests. The tests speak HTTP: to the example services and to the hubs' JSON API
+(and test_catalogue_addon.py registers probe services over gRPC with the Python library).
 
 Environment:
   EXAMPLE_A_URL ... EXAMPLE_E_URL   the services' base URLs (default http://localhost:8091 ... 8094, 8096)
