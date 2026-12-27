@@ -97,7 +97,7 @@ The pinned versions of what you will see:
 
 | Component | Version |
 |---|---|
-| Snodra Server (two hubs) | `snodra/snodra-server:0.14.0` |
+| Snodra Server (two hubs) | `snodra/snodra-server:0.15.0` |
 | Snodra event browser | `snodra/snodra-event-browser:0.5.0` |
 | Snodra schema catalogue add-on | `snodra-catalog` 0.2.0, built from its release tag `v0.2.0` (`snodra/snodra-catalog:0.2.0` once it is on Docker Hub) |
 | Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.14.0 |
