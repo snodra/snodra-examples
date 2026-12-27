@@ -55,7 +55,7 @@ class Hub:
         return response.json()["entries"]
 
     def catalogue_history(self, type_: str) -> list[dict]:
-        """The versions of one type the catalogue add-on recorded, newest first (one page): `GET catalog/history`,
+        """The versions of one type the catalogue add-on recorded, in version order (one page): `GET catalog/history`,
         `versions[]` (each `type`, `kind`, `payloadVersion`, `responseVersion`, `services`, ...)."""
         return self._get("catalog/history", params={"type": type_})["versions"]
 

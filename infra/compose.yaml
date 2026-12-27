@@ -184,7 +184,7 @@ services:
   # never the token. Without it the hubs start with the controls disabled (403).
   # ---------------------------------------------------------------------------
   hub:
-    image: snodra/snodra-server:0.13.1
+    image: snodra/snodra-server:0.14.0
     hostname: snodra-server
     ports:
       - "${HUB_GRPC_PORT:-7002}:7000"
@@ -215,7 +215,7 @@ services:
     restart: unless-stopped
 
   hub-2:
-    image: snodra/snodra-server:0.13.1
+    image: snodra/snodra-server:0.14.0
     hostname: snodra-server-2
     ports:
       - "${HUB2_GRPC_PORT:-7012}:7000"
@@ -268,7 +268,7 @@ services:
   # audit, and takes its actions with the write token. Enforcement is the add-on's default, warn: an incompatible
   # registration is accepted, and its instance gets an INCOMPATIBLE notice. It connects to both hubs.
   #
-  # TODO: switch to `image: snodra/snodra-catalog:0.1.1` once the image is published on Docker Hub; until then it is
+  # TODO: switch to `image: snodra/snodra-catalog:0.2.0` once the image is published on Docker Hub; until then it is
   # built from the repository's release tag (no checkout needed).
   # ---------------------------------------------------------------------------
   # One-shot job: creates the add-on's database catalog when it is missing. Not in postgres/init.sql, which runs on
@@ -289,7 +289,7 @@ services:
 
   snodra-catalog:
     build:
-      context: https://github.com/snodra/snodra-catalog.git#v0.1.1
+      context: https://github.com/snodra/snodra-catalog.git#v0.2.0
     environment:
       SNODRA_SERVER_ADDRESS: static://hub:7000,hub-2:7000
       SNODRA_CATALOG_DATABASE_URL: postgres://examples:examples@postgres:5432/catalog
