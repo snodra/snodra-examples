@@ -100,7 +100,7 @@ The pinned versions of what you will see:
 | Snodra Server (two hubs) | `snodra/snodra-server:0.15.0` |
 | Snodra event browser | `snodra/snodra-event-browser:0.5.0` |
 | Snodra schema catalogue add-on | `snodra/snodra-catalog:0.3.0` |
-| Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.14.0 |
+| Kotlin library (`example-a`) | `com.damoreira.snodra:snodra-messaging` 0.15.0 |
 | Rust library (`example-b`) | `snodra-messaging` 0.18.2 |
 | Go library (`example-c`) | `github.com/snodra/snodra-messaging-go` v0.25.1 |
 | Python library (`example-d`) | `snodra-messaging` 0.23.1 |
@@ -568,7 +568,7 @@ sequenceDiagram
 
 | Service | Language | Library | Event store | Message store | Owns | Host port |
 |---|---|---|---|---|---|---|
-| [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.14.0 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga, the orders, the fulfilment saga | 8091 |
+| [`example-a`](example-a/README.md) | Kotlin, Spring Boot | `com.damoreira.snodra:snodra-messaging` 0.15.0 | Kafka | MongoDB, database `example-a` | the greetings toy, the postcard saga, the orders, the fulfilment saga | 8091 |
 | [`example-b`](example-b/README.md) | Rust, axum | `snodra-messaging` 0.18.2 | Kafka | PostgreSQL, database `example_b` | the shout toy, the banner saga, the stock, the restock saga | 8092 |
 | [`example-c`](example-c/README.md) | Go, `net/http` | `github.com/snodra/snodra-messaging-go` v0.25.1 | Kafka | PostgreSQL, database `example_c` | the dice toy, the payments, the payment saga | 8093 |
 | [`example-d`](example-d/README.md) | Python, FastAPI | `snodra-messaging` 0.23.1 | Kafka | MongoDB, database `example-d` | the coin toy, the shipments, the shipment saga | 8094 |
@@ -615,7 +615,7 @@ whom), **publishes** that it publishes the event, and **consumes** that one of i
 
 ### example-a
 
-The Kotlin service: a Spring Boot application on `com.damoreira.snodra:snodra-messaging` 0.14.0 from Maven Central,
+The Kotlin service: a Spring Boot application on `com.damoreira.snodra:snodra-messaging` 0.15.0 from Maven Central,
 with the Kafka event store (`snodra-messaging-kafka`) and the MongoDB message store (`snodra-messaging-mongo`). Host
 port 8091 (`EXAMPLE_A_PORT`). Its neighbour is `example-b`. Details: [example-a/README.md](example-a/README.md).
 
